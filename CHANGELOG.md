@@ -4,6 +4,12 @@
 
 - Nothing yet.
 
+## 0.4.1 (2026-11-30)
+
+- Save Auto-detected articles with Live Photos enabled, including X Articles discovered after opening a status link (#40).
+- Protect shared Photos originals and preserve recovery receipts when re-downloading or cleaning up staged copies (#39).
+- Prevent batch shutdown from hanging and keep completed background reads complete after cancellation or interruption (#39).
+
 ## 0.4.0 (2026-11-27)
 
 - Add X Article Photos (`--photos`, `--as article --photos`, and `linkget config --x-article-photos`) to render X Articles and promoted `/status/ID` long posts offline in headless Chromium into Apple Photos PNGs, while preserving `photos` state and `--folder` overrides in `linkget retry` (#36).
