@@ -782,8 +782,6 @@ def download_article_target(args, target, setup_results, evidence, started, *, p
         photo_mode = False
     if getattr(args, "date_now", False) and not photo_mode:
         raise ValueError("--date-now applies to Photos imports only, not article downloads.")
-    if getattr(args, "live_photos", False):
-        raise ValueError("--live-photos cannot be used with article downloads.")
     if getattr(args, "audio", False) or getattr(args, "audio_format", None):
         raise ValueError("Article pages do not contain downloadable audio.")
     if getattr(args, "clip", None) or getattr(args, "max_duration", None) or getattr(args, "max_size", None):
@@ -1745,8 +1743,6 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             )
             if args.date_now and not will_photo_x:
                 raise ValueError("--date-now applies to Photos imports only, not article downloads.")
-            if args.live_photos:
-                raise ValueError("--live-photos cannot be used with article downloads.")
             if args.audio:
                 raise ValueError("Article pages do not contain downloadable audio.")
         if not (is_article_run or args.audio or args.video or args.photo_only) and (

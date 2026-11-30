@@ -1020,7 +1020,7 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
             # Promoted temporary stage must be cleaned cleanly
             self.assertFalse(created_stages[-1].exists())
 
-            # 2. Explicit --photos on promoted X Article renders PNG and imports to Photos
+            # 2. Auto can render an X Article into Photos even with Live Photos enabled.
             with patch.object(cli.sys, 'platform', 'darwin'), \
                  patch.object(cli, 'preflight'), \
                  patch.object(cli.article_image, 'render', side_effect=lambda bundle, *a, **kw: (
@@ -1031,6 +1031,7 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
                 code, out, err = self.run_cli(
                     'https://x.com/404jsh/status/2124506790020948428',
                     '--photos',
+                    '--live-photos',
                     '--browser', 'none',
                     '--json',
                 )
@@ -1045,6 +1046,7 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
                 code, out, err = self.run_cli(
                     'https://x.com/404jsh/status/2124506790020948428',
                     '--article-folder', str(self.root / 'only-this-run'),
+                    '--live-photos',
                     '--browser', 'none',
                     '--json',
                 )
@@ -1101,12 +1103,12 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
              patch.object(article_archive, 'build_opener', return_value=web_opener), \
              patch.object(web_article.socket, 'getaddrinfo', return_value=[(2, 1, 6, '', ('93.184.216.34', 0))]):
 
-            # Batch with --article --no-assets
+            # Auto detects an article-only batch even with Live Photos enabled.
             batch_out = self.root / 'web-batch'
             code, out, err = self.run_cli(
                 'batch',
                 'https://example.com/guide',
-                '--article',
+                '--live-photos',
                 '--no-assets',
                 '--folder', str(batch_out),
                 '--browser', 'none',
