@@ -879,13 +879,14 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
             return cli.ownership.FileProof.observe(png)
 
         with patch.object(cli.sys, 'platform', 'darwin'), \
+             patch.object(cli, 'find_tool', return_value=None), \
              patch.object(cli, '_acquire_article_for_download', return_value={'title': 'A photo article'}) as acquire, \
              patch.object(article_archive, 'write_article_bundle', return_value=({}, [])), \
              patch.object(cli.article_image, 'render', side_effect=render) as renderer, \
              patch.object(cli.destinations.subprocess, 'run',
                           return_value=CompletedProcess([], 0, '1:0:1\n' + identifier, '')) as importer:
             with patch.object(photos, 'library_directory', side_effect=PermissionError('Permission denied')):
-                code, out, err = self.run_cli(url, '--photos', '--browser', 'none', '--json')
+                code, out, err = self.run_cli(url, '--photos', '--live-photos', '--browser', 'none', '--json')
             self.assertEqual(code, 1, err)
             result = json.loads(out)
             self.assertEqual(result['error']['category'], 'photos_verification_pending')

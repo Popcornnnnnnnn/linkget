@@ -1860,6 +1860,9 @@ def restore_options(args, journal, tokens):
             flags.add("--folder")
         if not any(token.split("=", 1)[0] in flags for token in tokens) and name in saved:
             setattr(args, name, saved[name])
+    if args.verify:
+        # Verification reads existing Photos copies and does not prepare Live Photo pairs.
+        args.live_photos = False
     if args._explicit_folder or args._explicit_photos:
         args.folder_from_default = False
     if getattr(args, "audio_format", None) is not None:
