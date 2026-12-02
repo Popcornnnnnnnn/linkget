@@ -31,6 +31,14 @@ class BrowserReadError(RuntimeError):
         self.next_step = next_step
 
 
+class PhotosVerificationPending(RuntimeError):
+    """Photos returned a receipt, but its managed copies could not be verified."""
+    def __init__(self, detail, recovery_command=None):
+        super().__init__(f'Photos import returned a receipt. Managed-copy verification is pending.\n{detail}')
+        self.next_step = (f'Resolve the verification error, then run {recovery_command}.'
+                          if recovery_command else 'Keep the staged originals and review the Photos import before retrying.')
+
+
 _URL = re.compile(r'https?://[^\s<>"\']+', re.I)
 _HEADER = re.compile(r'\b(authorization|proxy-authorization|cookies?|set-cookie)["\']?\s*[:=]\s*[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*', re.I)
 _SECRET_KEY = (
@@ -367,8 +375,11 @@ def _typed_chain(error):
 def classify(error, *, phase=None):
     """Use affirmative observations and typed failures; otherwise report Unknown."""
     message = redact(error) or 'The operation failed without diagnostic details.'
-    signals, flags, denied = _evidence(error)
     chain = list(_typed_chain(error))
+    photos_error = next((cause for cause in chain if isinstance(cause, PhotosVerificationPending)), None)
+    if photos_error is not None:
+        return Failure('photos_verification_pending', 'Photos verification', message, photos_error.next_step)
+    signals, flags, denied = _evidence(error)
     browser_error = next((cause for cause in chain if isinstance(cause, BrowserReadError)), None)
     if browser_error is not None:
         return Failure('browser_state', 'Browser state', message, redact(browser_error.next_step))

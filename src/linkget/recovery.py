@@ -6,14 +6,14 @@ from urllib.parse import urlsplit
 
 if __package__:
     from . import jobs, media_limits, staging, transfers, ownership
-    from .failures import redact
+    from .failures import PhotosVerificationPending, redact
     from .photos import originals_directory, originals_lock, prune_receipt, referenced_originals, verify_library_copies, digest
     from .media import inspect_files
     from .live import prepare_pairs, save_pairs
     from .output import saving_activity, batch_media
 else:
     import jobs, media_limits, staging, transfers, ownership
-    from failures import redact
+    from failures import PhotosVerificationPending, redact
     from photos import originals_directory, originals_lock, prune_receipt, referenced_originals, verify_library_copies, digest
     from media import inspect_files
     from live import prepare_pairs, save_pairs
@@ -96,7 +96,8 @@ def remove_verified(records, root, *, protect_shared=False, removed_paths=None, 
     return removed
 
 
-def restore(journal, args, status, save_folder, import_photos, claimed=False, indices=None, audio_folder_resolver=None, records=None):
+def restore(journal, args, status, save_folder, import_photos, claimed=False, indices=None,
+            audio_folder_resolver=None, records=None, on_failure=None):
     failures = 0
     with nullcontext() if claimed else journal.claim():
         indices = (sorted(set(journal.incomplete() + (journal.needs_verification() if args.verify else [])))
@@ -257,8 +258,13 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                     entry["status"] = "completed"
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
                 failures += 1
+                if on_failure is not None:
+                    on_failure(error)
                 entry["error"] = redact(error)
                 status("Kept", f"Item {index}: {redact(error)}", "33")
+                if isinstance(error, PhotosVerificationPending):
+                    entry["next_step"] = error.next_step
+                    status("Next", error.next_step)
             finally:
                 if records is not None:
                     records.append(entry)

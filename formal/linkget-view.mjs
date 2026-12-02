@@ -11,13 +11,13 @@ export const colors = {
 
 const classify = (v) => {
   const crossTaskLoss =
-    ((v.recA === "unverified" || v.recB === "unverified") && v.orig1 !== "present") ||
+    ((["unverified", "verification_pending"].includes(v.recA) || v.recB === "unverified") && v.orig1 !== "present") ||
     (Boolean(v.recAOrig2) && v.orig2 !== "present");
   const receiptDrop =
     v.mode === "photos" &&
     v.orig1 === "present" &&
     v.ownerA &&
-    ((v.recA !== "unverified" && v.recA !== "verified_kept") || !v.recAId);
+    (!["unverified", "verification_pending", "verified_kept"].includes(v.recA) || !v.recAId);
   const dualOwner = v.ownerA && v.ownerB;
   const coordDeadlock = v.batchCoord === "failed" && !v.batchCancelled;
   const readRegression =
@@ -40,7 +40,7 @@ const classify = (v) => {
 export const state = (v) => {
   const b = classify(v);
   if (b.crossTaskLoss) return "Shared original deleted while receipt unverified";
-  if (b.receiptDrop) return "Unverified Photos receipt lost on redownload";
+  if (b.receiptDrop) return "Unverified Photos receipt lost";
   if (b.dualOwner) return "Two tasks claim shared original ownership";
   if (b.coordDeadlock) return "Batch coordinator crashed without cancelling workers";
   if (b.readRegression) return "Completed read task or job regressed";
@@ -50,6 +50,7 @@ export const state = (v) => {
 
   if (v.mode === "photos") {
     if (v.recA === "cleared") return "Photos originals verified and cleaned";
+    if (v.recA === "verification_pending") return "Task A imported; managed-copy verification pending";
     if (v.recA === "verified_kept" && v.recB === "unverified") {
       return "Task A cleaned unique original; shared kept";
     }
@@ -130,8 +131,12 @@ export const step = (action, from, to) => {
       return "Task B observes shared original";
     case "TaskARedownload":
       return "Task A retries with redownload";
+    case "TaskAVerificationPending":
+      return "managed-copy check fails; keep receipt and originals";
     case "TaskARemoveOrig2":
-      return "Task A unlinks orig 2 and prunes receipt";
+      return from.recA === "verification_pending"
+        ? "verification-only recovery checks copies and cleans unique original"
+        : "Task A unlinks orig 2 and prunes receipt";
     case "TaskARemoveOrig1":
       return "Task A verifies and unlinks shared orig 1";
     case "TaskBVerify":

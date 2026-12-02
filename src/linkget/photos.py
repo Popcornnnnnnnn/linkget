@@ -174,6 +174,13 @@ def library_directory():
     return library
 
 
+def asset_uuid(identifier):
+    asset = identifier.partition("/")[0]
+    if re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", asset):
+        return asset.upper()
+    return None
+
+
 def verify_library_copies(files, identifiers):
     """Require identical local originals belonging to the returned Photos items.
 
@@ -185,10 +192,10 @@ def verify_library_copies(files, identifiers):
     root = library_directory().resolve() / "originals"
     assets = []
     for identifier in identifiers:
-        asset = identifier.split("/")[0]
-        if not re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", asset):
+        asset = asset_uuid(identifier)
+        if asset is None:
             raise RuntimeError("Photos returned an invalid saved item identifier.")
-        assets.append(asset.upper())
+        assets.append(asset)
     # A Photos bucket can contain thousands of files. Enumerate each needed
     # bucket once, indexing only the requested assets (including Live pairs).
     candidates = {asset: [] for asset in assets}
@@ -217,7 +224,7 @@ def verify_library_copies(files, identifiers):
         if matched is None:
             raise RuntimeError("Photos has not saved a verified copy of " + source.name
                                + ". Enable Photos > Settings > General > Copy items to the Photos library;"
-                               + " use File > Consolidate for referenced items, then retry.")
+                               + " use File > Consolidate for referenced items, then verify again.")
         checked.append(matched)
     for proof in checked:
         proof.verify()

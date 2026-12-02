@@ -1,6 +1,6 @@
 \* TLA+ specification of linkget's critical media, batch, and detached read-task lifecycles.
 \*
-\* Code mapping (verified at sync_commit 9f871e49f1a5e8f5c126163696e2d2472e00e2a9):
+\* Code mapping (verified at sync_commit 7047dd7f93e862235e1ae24cedefc14d6623a5d8):
 \*   - Photos shared original staging, receipt recording, redownload preservation, and cleanup:
 \*       src/linkget/ownership.py    (copy, FileProof.remove)
 \*       src/linkget/photos.py       (originals_lock, referenced_originals, retain_originals, prune_receipt)
@@ -27,7 +27,7 @@ VARIABLES
     orig2,           \* "absent", "present", "deleted"
     ownerA,          \* BOOLEAN: Task A holds creation-time FileProof (created=True)
     ownerB,          \* BOOLEAN: Task B holds creation-time FileProof (created=True)
-    recA,            \* "none", "unverified", "verified_kept", "cleared"
+    recA,            \* "none", "unverified", "verification_pending", "verified_kept", "cleared"
     recAOrig2,       \* BOOLEAN: Task A receipt still lists orig2
     recAId,          \* BOOLEAN: Task A recoverable receipt retains its Photos import identifier
     recB,            \* "none", "unverified", "cleared"
@@ -120,7 +120,7 @@ TaskBStage ==
 
 TaskARedownload ==
     /\ mode = "photos"
-    /\ recA \in {"unverified", "verified_kept"}
+    /\ recA \in {"unverified", "verification_pending", "verified_kept"}
     /\ ~redownloadTried
     \* _import_photos keeps existing recoverable receipt when identifiers exist until retry succeeds.
     /\ redownloadTried' = TRUE
@@ -128,14 +128,23 @@ TaskARedownload ==
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
+TaskAVerificationPending ==
+    /\ mode = "photos"
+    /\ recA = "unverified"
+    \* The import returned identifiers. A managed-copy verification error leaves the receipt and originals available.
+    /\ recA' = "verification_pending"
+    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recAOrig2, recAId, recB, redownloadTried,
+                   batchCoord, workerWait, batchCancelled,
+                   readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
+
 TaskARemoveOrig2 ==
     /\ mode = "photos"
-    /\ recA \in {"unverified", "verified_kept"}
+    /\ recA \in {"unverified", "verification_pending", "verified_kept"}
     /\ orig1 = "present"
     /\ orig2 = "present"
     /\ recAOrig2 = TRUE
     /\ ownerA = TRUE
-    \* Cleanup removes orig2 and immediately prunes recAOrig2 before attempting orig1 (safe under transient error).
+    \* Normal verification or recover --verify succeeds, then cleanup removes orig2 and immediately prunes recAOrig2.
     /\ orig2' = "deleted"
     /\ recAOrig2' = FALSE
     /\ recA' = "verified_kept"
@@ -358,6 +367,7 @@ Next ==
     \/ StartRead
     \/ TaskBStage
     \/ TaskARedownload
+    \/ TaskAVerificationPending
     \/ TaskARemoveOrig2
     \/ TaskARemoveOrig1
     \/ TaskBVerify
@@ -382,12 +392,12 @@ Next ==
 \* ---- Safety Invariants ----
 
 NoCrossTaskOriginalLoss ==
-    /\ ((recA = "unverified" \/ recB = "unverified") => orig1 = "present")
+    /\ ((recA \in {"unverified", "verification_pending"} \/ recB = "unverified") => orig1 = "present")
     /\ (recAOrig2 => orig2 = "present")
 
 NoUnverifiedReceiptLoss ==
     (mode = "photos" /\ orig1 = "present" /\ ownerA) =>
-        (recA \in {"unverified", "verified_kept"} /\ recAId)
+        (recA \in {"unverified", "verification_pending", "verified_kept"} /\ recAId)
 
 SingleOriginalOwner ==
     ~(ownerA /\ ownerB)

@@ -122,6 +122,8 @@ Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when
 
 Common `error.category` values: `rate_limit` (`retryable: true`), `network` (`retryable: true`), `login_required`, `login_expired`, `website_check`, `access_refused`, `unavailable`, `unsupported`, `browser_state`, `postprocessing`, `extractor_failure`, `unknown`.
 
+`photos_verification_pending` means Photos returned an import receipt and Linkget kept the originals after the managed-copy check failed. The save still exits `1` with `retryable: false`. Follow `error.next_step` when it supplies `linkget recover TASK --verify` (with `--item N` for a batch). That command checks the retained receipt without downloading or importing again.
+
 ## Guardrails
 
 - Wrap every URL in single quotes (`'...'`) so shell does not expand `&`, `?`, or `;`.
