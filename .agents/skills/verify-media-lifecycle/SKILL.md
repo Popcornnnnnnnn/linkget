@@ -9,7 +9,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
 
 ## Coverage and Sync Record
 
-- `sync_commit`: `162cbb2640cf35840a69005c5a8a15f0137e4d5b`
+- `sync_commit`: `7047dd7f93e862235e1ae24cedefc14d6623a5d8`
 - **Covered files and symbols:**
   - `src/linkget/photos.py`: `originals_lock`, `referenced_originals`, `retain_originals`, `prune_receipt`
   - `src/linkget/jobs.py`: `Journal.update` (`pending_receipt`, `receipt`)
@@ -25,7 +25,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
   - `src/linkget/read_formats.py`: `write_text`
 - **Check for code drift since last sync:**
   ```sh
-  git diff 162cbb2640cf35840a69005c5a8a15f0137e4d5b..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
+  git diff 7047dd7f93e862235e1ae24cedefc14d6623a5d8..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
   ```
 
 If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecycle.tla` and confirm it accurately models `HEAD` (including a mutation check) before moving `sync_commit` forward.
@@ -45,7 +45,7 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 - **Assumptions:** `fcntl.flock` on `.originals.lock`, `.lock`, and `.worker.lock` provides mutual exclusion on local POSIX filesystems; atomic rename/link (`os.replace` / `os.link`) is indivisible; `FileProof.verify()` detects in-place tampering.
 - **Out of scope:** Network/extractor retries, cookie/session recovery flows, AppleScript/Photos internal database locking, and ffmpeg/whisper subprocess internals.
 
-## Verified Status at `162cbb2640cf35840a69005c5a8a15f0137e4d5b`
+## Verified Status at `7047dd7f93e862235e1ae24cedefc14d6623a5d8`
 
 - **Model check (`LinkgetMediaLifecycle`):** TLC explores **57 states / 105 steps** (28 chart states, 48 arrows). All 6 invariants and `NoDeadlock` **hold** (`exit 0`).
 - **Mutation proof:** Clearing `recAId` in `TaskAVerificationPending` breaks `NoUnverifiedReceiptLoss` in 2 steps (`exit 1`).
