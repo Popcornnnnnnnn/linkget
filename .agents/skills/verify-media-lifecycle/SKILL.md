@@ -9,7 +9,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
 
 ## Coverage and Sync Record
 
-- `sync_commit`: `9f871e49f1a5e8f5c126163696e2d2472e00e2a9`
+- `sync_commit`: `162cbb2640cf35840a69005c5a8a15f0137e4d5b`
 - **Covered files and symbols:**
   - `src/linkget/photos.py`: `originals_lock`, `referenced_originals`, `retain_originals`, `prune_receipt`
   - `src/linkget/jobs.py`: `Journal.update` (`pending_receipt`, `receipt`)
@@ -25,7 +25,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
   - `src/linkget/read_formats.py`: `write_text`
 - **Check for code drift since last sync:**
   ```sh
-  git diff 9f871e49f1a5e8f5c126163696e2d2472e00e2a9..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
+  git diff 162cbb2640cf35840a69005c5a8a15f0137e4d5b..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
   ```
 
 If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecycle.tla` and confirm it accurately models `HEAD` (including a mutation check) before moving `sync_commit` forward.
@@ -33,7 +33,7 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 ## Verified Properties (Invariants)
 
 1. **`NoCrossTaskOriginalLoss`:** Neither a shared content-addressed file in `originals/` (`orig1`) nor an unremoved receipt entry (`recAOrig2 => orig2 = "present"`) is deleted while still referenced by an active Photos receipt; per-file pruning immediately updates the persisted receipt after each unlinked file (`TaskARemoveOrig2`).
-2. **`NoUnverifiedReceiptLoss`:** Retrying a task with `--redownload` never drops an existing recoverable Photos receipt or overwrites its verified import identifiers on a duplicate skip (`saved_positions` check + `pending_receipt`) while staged originals remain on disk.
+2. **`NoUnverifiedReceiptLoss`:** A failed managed-copy check preserves the Photos import identifiers for verification-only recovery. Retrying a task with `--redownload` never drops an existing recoverable Photos receipt or overwrites its verified import identifiers on a duplicate skip (`saved_positions` check + `pending_receipt`) while staged originals remain on disk.
 3. **`SingleOriginalOwner`:** Concurrent staging of the same original grants creation-time cleanup ownership (`created=True`) to at most one task.
 4. **`NoCoordShutdownDeadlock` (and `NoDeadlock`):** An unhandled exception in the batch coordinator always sets `state["cancelled"]` before `executor.shutdown(wait=True)`, waking any worker blocked in `batch_interaction()`; per-file Photos cleanup pruning ensures follow-up verification reaches completion cleanly after partial failures or shared-original holds.
 5. **`MonotonicReadTerminal`:** Once a detached read task reaches a terminal status (`completed`, `cancelled`, `failed`, `interrupted`) or a read job commits `completed` in `.read-job.json`, neither concurrent cancellation, refresh, post-commit interrupts (`worker` `finally`), nor hard-crash `refresh()` reconciliation regress the status away from `completed`.
@@ -45,16 +45,17 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 - **Assumptions:** `fcntl.flock` on `.originals.lock`, `.lock`, and `.worker.lock` provides mutual exclusion on local POSIX filesystems; atomic rename/link (`os.replace` / `os.link`) is indivisible; `FileProof.verify()` detects in-place tampering.
 - **Out of scope:** Network/extractor retries, cookie/session recovery flows, AppleScript/Photos internal database locking, and ffmpeg/whisper subprocess internals.
 
-## Verified Status at `9f871e49f1a5e8f5c126163696e2d2472e00e2a9`
+## Verified Status at `162cbb2640cf35840a69005c5a8a15f0137e4d5b`
 
-- **Model check (`LinkgetMediaLifecycle`):** TLC explores **51 states / 86 steps** (27 chart states, 42 arrows). All 6 invariants and `NoDeadlock` **hold** (`exit 0`).
-- **Mutation proofs (all exited `1`):**
+- **Model check (`LinkgetMediaLifecycle`):** TLC explores **57 states / 105 steps** (28 chart states, 48 arrows). All 6 invariants and `NoDeadlock` **hold** (`exit 0`).
+- **Mutation proof:** Clearing `recAId` in `TaskAVerificationPending` breaks `NoUnverifiedReceiptLoss` in 2 steps (`exit 1`).
+- **Prior mutation proofs at `9f871e49f1a5e8f5c126163696e2d2472e00e2a9` (all exited `1`):**
   1. Clearing `recAId` on `TaskARedownload` breaks `NoUnverifiedReceiptLoss` in 2 steps (`exit 1`).
   2. Deleting `orig2` in `TaskARemoveOrig2` without immediately clearing `recAOrig2` breaks `NoCrossTaskOriginalLoss` in 2 steps and `NoDeadlock` in 5 steps (`exit 1`).
   3. Removing `recB /= "unverified"` in `TaskARemoveOrig1` breaks `NoCrossTaskOriginalLoss` and `NoDeadlock` in 4 steps (`exit 1`).
   4. Dropping `~workerLock` in `ReadRefresh` breaks `NoStaleInterruptWhileLocked` in 3 steps (`exit 1`).
   5. Regressing `readStatus` to `"cancelled"` in `ReadPostCommitInterrupt` breaks `MonotonicReadTerminal` in 5 steps (`exit 1`).
-- **Regression tests:** Replayed offline in `tests/test_lifecycle_invariants.py` (full suite: 670 tests run, 6 skipped, 0 failures).
+- **Regression tests:** Replayed offline in `tests/test_lifecycle_invariants.py`. `tests/test_recovery.py` checks that verification-only recovery keeps the staged source and receipt until the managed copy matches. The full suite ran 674 tests with 6 skipped and no failures.
 
 Treat any violation of these invariants or `NoDeadlock` as a release blocker.
 
