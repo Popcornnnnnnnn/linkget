@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from linkget import accounts, article_archive, cli, inspect_url, mcp_server, read_store, rendered_page, web_article, x_article
+from linkget import accounts, article_archive, cli, inspect_url, jobs, mcp_server, photos, read_store, rendered_page, web_article, x_article
 
 
 def _png_bytes(width=120, height=80):
@@ -863,6 +863,47 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
         # Normal web URL with --photos is classified as web_article and refused cleanly
         self.assertEqual(code, 1)
         self.assertIn('Articles cannot be imported into Photos', json.loads(out)['error']['message'])
+
+    def test_x_article_reports_receipt_when_managed_verification_is_denied(self):
+        url = 'https://x.com/404jsh/article/2124506790020948428'
+        fallback = self.root / 'articles'
+        self.assertEqual(self.run_cli('config', '--article-folder', str(fallback))[0], 0)
+        identifier = '90FA4F22-C80E-43F2-A2AF-FE5BA03A989E/L0/001'
+        library = self.root / 'Test.photoslibrary'
+        managed = library / 'originals/9/90FA4F22-C80E-43F2-A2AF-FE5BA03A989E.png'
+        managed.parent.mkdir(parents=True)
+
+        def render(bundle, assets, node, browser, *, filename, ffmpeg):
+            png = bundle / filename
+            png.write_bytes(_png_bytes())
+            return cli.ownership.FileProof.observe(png)
+
+        with patch.object(cli.sys, 'platform', 'darwin'), \
+             patch.object(cli, '_acquire_article_for_download', return_value={'title': 'A photo article'}) as acquire, \
+             patch.object(article_archive, 'write_article_bundle', return_value=({}, [])), \
+             patch.object(cli.article_image, 'render', side_effect=render) as renderer, \
+             patch.object(cli.destinations.subprocess, 'run',
+                          return_value=CompletedProcess([], 0, '1:0:1\n' + identifier, '')) as importer:
+            with patch.object(photos, 'library_directory', side_effect=PermissionError('Permission denied')):
+                code, out, err = self.run_cli(url, '--photos', '--browser', 'none', '--json')
+            self.assertEqual(code, 1, err)
+            result = json.loads(out)
+            self.assertEqual(result['error']['category'], 'photos_verification_pending')
+            task_id = result['task_id']
+            self.assertIn(f'linkget recover {task_id} --verify', result['error']['next_step'])
+            self.assertEqual(Path(result['article_png']).read_bytes(), _png_bytes())
+            row = jobs.Journal.load(task_id).data['items'][0]
+            self.assertEqual(row['receipt']['identifiers'], [identifier])
+            retained = Path(row['receipt']['staged'][0]['path'])
+            managed.write_bytes(retained.read_bytes())
+            with patch.object(photos, 'library_directory', return_value=library):
+                code, out, err = self.run_cli('recover', task_id, '--verify')
+            self.assertEqual(code, 0, err)
+            self.assertIn('Photos originals match', out)
+        acquire.assert_called_once()
+        renderer.assert_called_once()
+        importer.assert_called_once()
+        self.assertFalse(retained.exists())
 
     def test_x_article_photos_retry_preserves_photos_and_folder_override(self):
         url = 'https://x.com/404jsh/article/2124506790020948428'

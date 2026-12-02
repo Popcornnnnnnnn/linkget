@@ -1,8 +1,10 @@
 """Task recovery acceptance using isolated files; no network or personal library."""
 import contextlib
+import errno
 import io
 import json
 from pathlib import Path
+from subprocess import CompletedProcess
 import tempfile
 import threading
 import unittest
@@ -447,6 +449,90 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(self.run_cli("recover", task.identifier, "--verify")[0], 0)
         self.assertFalse(staged.exists())
         self.assertEqual(managed.read_bytes(), (URL + "1").encode())
+
+    def test_photos_permission_error_reports_pending_verification_and_recovers_without_import(self):
+        identifier = "90FA4F22-C80E-43F2-A2AF-FE5BA03A989E/L0/001"
+        library = self.root / "Test.photoslibrary"
+        managed = library / "originals/9/90FA4F22-C80E-43F2-A2AF-FE5BA03A989E.jpg"
+        managed.parent.mkdir(parents=True)
+        url = URL + "1"
+        imported = CompletedProcess([], 0, "1:0:1\n" + identifier, "")
+        with patch.object(cli.sys, "platform", "darwin"), \
+                patch.object(cli, "download_pixiv", side_effect=self.downloaded) as download, \
+                patch.object(destinations.subprocess, "run", return_value=imported) as importer:
+            with patch.object(photos, "library_directory", side_effect=PermissionError(errno.EACCES, "Permission denied")):
+                code, out, err = self.run_cli(url, "--photos", "--browser", "none", "--json")
+            self.assertEqual(code, 1, err)
+            result = json.loads(out)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["error"]["category"], "photos_verification_pending")
+            self.assertFalse(result["error"]["retryable"])
+            self.assertIn("Photos import returned a receipt", result["error"]["message"])
+            self.assertIn("Permission denied", result["error"]["message"])
+            task = jobs.Journal.load(result["task_id"])
+            self.assertIn(f"linkget recover {task.identifier} --verify", result["error"]["next_step"])
+            row = task.data["items"][0]
+            self.assertEqual(row["status"], "failed")
+            self.assertEqual(row["receipt"]["identifiers"], [identifier])
+            retained = Path(row["receipt"]["staged"][0]["path"])
+            staged = Path(row["ready"]["files"][0]["path"])
+            self.assertEqual(retained.read_bytes(), url.encode())
+            self.assertEqual(staged.read_bytes(), url.encode())
+
+            with patch.object(photos, "library_directory", return_value=library):
+                self.assertEqual(self.run_cli("recover", task.identifier, "--verify")[0], 1)
+                self.assertEqual(jobs.Journal.load(task.identifier).data["items"][0]["receipt"], row["receipt"])
+                self.assertTrue(retained.is_file())
+                managed.write_bytes(url.encode())
+                code, out, err = self.run_cli("recover", task.identifier, "--verify")
+            self.assertEqual(code, 0, err)
+            self.assertIn("Photos originals match", out)
+        download.assert_called_once()
+        importer.assert_called_once()
+        self.assertEqual(jobs.Journal.load(task.identifier).data["items"][0]["status"], "completed")
+        self.assertFalse(retained.exists())
+        self.assertFalse(staged.exists())
+
+    def test_photos_import_without_receipt_and_transfer_failure_use_other_diagnostics(self):
+        for downloaded, imported, expected in (
+                (self.downloaded, CompletedProcess([], 0, "1:0:1", ""), "postprocessing"),
+                (self.downloaded, CompletedProcess([], 0, "1:0:1\ninvalid-id", ""), "postprocessing"),
+                (RuntimeError("HTTP 404"), None, "unavailable")):
+            with self.subTest(category=expected), patch.object(cli.sys, "platform", "darwin"), \
+                    patch.object(cli, "download_pixiv", side_effect=downloaded), \
+                    patch.object(destinations.subprocess, "run", return_value=imported) as importer, \
+                    patch.object(photos, "library_directory", return_value=self.root / "Test.photoslibrary"):
+                code, out, err = self.run_cli(URL + "1", "--photos", "--browser", "none", "--json")
+                self.assertEqual(code, 1, err)
+                error = json.loads(out)["error"]
+                self.assertEqual(error["category"], expected)
+                self.assertNotIn("--verify", error["next_step"])
+                self.assertNotIn("Photos import returned a receipt", error["message"])
+                self.assertEqual(importer.call_count, int(imported is not None))
+
+    def test_failed_batch_save_retry_reports_verification_for_each_item(self):
+        with patch.object(cli, "download_pixiv", side_effect=self.downloaded), \
+                patch.object(cli, "save_folder", side_effect=OSError("disk full")):
+            code, _, err = self.run_cli("batch", URL + "1", URL + "2", "--browser", "none",
+                                        "--folder", str(self.root / "out"))
+        self.assertEqual(code, 1, err)
+        task = self.task()
+        imported = CompletedProcess([], 0, "1:0:1\n90FA4F22-C80E-43F2-A2AF-FE5BA03A989E/L0/001", "")
+        with patch.object(cli.sys, "platform", "darwin"), \
+                patch.object(cli, "download_pixiv") as download, \
+                patch.object(destinations.subprocess, "run", return_value=imported), \
+                patch.object(photos, "library_directory", side_effect=PermissionError("Permission denied")):
+            code, out, err = self.run_cli("retry", task.identifier, "--photos")
+        self.assertEqual(code, 1, err)
+        download.assert_not_called()
+        self.assertNotIn(f"linkget retry {task.identifier}", out + err)
+        task = jobs.Journal.load(task.identifier)
+        for index, row in enumerate(task.data["items"], 1):
+            command = f"linkget recover {task.identifier} --item {index} --verify"
+            self.assertIn(command, out + err)
+            self.assertEqual(row["failure"]["category"], "photos_verification_pending")
+            self.assertIn(command, row["failure"]["next_step"])
 
     def test_legacy_verified_original_reports_zero_removed_and_one_kept(self):
         task = self.failed_save()

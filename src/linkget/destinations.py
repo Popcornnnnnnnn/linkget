@@ -4,12 +4,14 @@ import re
 import shutil
 import subprocess
 if __package__:
-    from .photos import originals_directory, originals_lock, prune_receipt, referenced_originals
+    from .failures import PhotosVerificationPending
+    from .photos import asset_uuid, originals_directory, originals_lock, prune_receipt, referenced_originals
     from .hashing import digest_session
     from .live import retain_pairs
     from . import jobs, transfers, staging, ownership
 else:
-    from photos import originals_directory, originals_lock, prune_receipt, referenced_originals
+    from failures import PhotosVerificationPending
+    from photos import asset_uuid, originals_directory, originals_lock, prune_receipt, referenced_originals
     from hashing import digest_session
     from live import retain_pairs
     import jobs, transfers, staging, ownership
@@ -173,8 +175,9 @@ def _import_photos(files, date_now, live_pairs, retain_originals, verify_library
             or any(index < 1 or index > len(unique) for index in indexes)):
         raise RuntimeError("Photos returned an unexpected item count. Original files have been kept.")
     returned_ids = identifier_text.split("\t") if identifier_text else []
-    if (recoverable_existing
-            and _same_receipt_files(existing_receipt.get("files", []), receipt.get("files", []))):
+    same_receipt_files = recoverable_existing and _same_receipt_files(
+        existing_receipt.get("files", []), receipt.get("files", []))
+    if same_receipt_files:
         existing_ids = list(existing_receipt.get("identifiers", []))
         saved_positions = set(indexes)
         if len(existing_ids) == len(unique):
@@ -198,7 +201,19 @@ def _import_photos(files, date_now, live_pairs, retain_originals, verify_library
     try:
         managed = verify_library_copies(ownership.FileList(unique, unique_proofs), receipt["identifiers"])
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-        raise RuntimeError(str(error) + "\nOriginals are safe in: " + str(originals_directory())) from error
+        detail = f"{error}\nOriginals are safe in: {originals_directory()}"
+        if len(returned_ids) == len(unique) and all(asset_uuid(identifier) for identifier in receipt["identifiers"]):
+            command = None
+            # Verification-only recovery reads the saved receipt, even when a retry has a pending receipt.
+            if current_item is not None and (
+                not recoverable_existing
+                or (same_receipt_files and existing_receipt["identifiers"] == receipt["identifiers"])
+            ):
+                journal, index = current_item
+                item_option = f" --item {index}" if len(journal.data["items"]) > 1 else ""
+                command = f"linkget recover {journal.identifier}{item_option} --verify"
+            raise PhotosVerificationPending(detail, command) from error
+        raise RuntimeError(detail) from error
     if jobs.active() and recoverable_existing:
         jobs.record(receipt=receipt, pending_receipt=None)
     # Verification consumes the same evidence; it never creates new authority.

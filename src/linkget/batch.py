@@ -275,12 +275,18 @@ def _run(args, pairs, records, download, first_run, status, journal):
                 status("Folder", panel.destination)
     completed = sum(result == 0 for result in results.values())
     failed = sorted(index for index, result in results.items() if result not in {0, 130})
+    verification_pending = any(
+        (journal.data["items"][index - 1].get("failure") or {}).get("category") == "photos_verification_pending"
+        for index in failed
+    )
     if state["cancelled"].is_set():
         status("Batch", f"{completed} completed · {len(failed)} failed · {len(links) - completed - len(failed)} not completed", "33")
-        status("Retry", "linkget retry " + journal.identifier, "33")
+        if not verification_pending:
+            status("Retry", "linkget retry " + journal.identifier, "33")
         return 130
     status("Batch", f"{completed} completed · {len(failed)} failed", "33" if failed else "32")
     if failed:
         status("Failed items", ", ".join(map(str, failed)), "33")
-        status("Retry", "linkget retry " + journal.identifier, "33")
+        if not verification_pending:
+            status("Retry", "linkget retry " + journal.identifier, "33")
     return 1 if failed else 0

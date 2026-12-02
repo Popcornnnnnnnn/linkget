@@ -1812,7 +1812,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             with journal.claim(), jobs.item(journal, 1):
                 code = download(args, first_run(args) or {}, records)
                 jobs.record(status="completed" if code == 0 else "cancelled" if code == 130 else "failed")
-            if code:
+            failure_info = journal.data["items"][0].get("failure") or {}
+            if code and failure_info.get("category") != "photos_verification_pending":
                 status("Retry", "linkget retry " + journal.identifier, "33")
             if args.report:
                 write_report(args.report, VERSION, records, code)
@@ -2027,16 +2028,15 @@ def download(args, setup_results, records=None, media_consumer=None):
                 result = recovery.restore(journal, args, status, save_folder, import_photos,
                                           claimed=True, indices=[index],
                                           audio_folder_resolver=resolve_audio_folder,
-                                          records=restore_records)
+                                          records=restore_records,
+                                          on_failure=lambda error: record_failure(args, error, phase))
                 evidence.update(ready.get("evidence", {}), status="completed" if result == 0 else "failed")
                 if restore_records:
                     for key in ("saved_count", "skipped_count", "audio_mode"):
                         if key in restore_records[0]:
                             evidence[key] = restore_records[0][key]
                     if result != 0 and restore_records[0].get("error"):
-                        err = RuntimeError(restore_records[0]["error"])
-                        record_failure(args, err, phase)
-                        evidence["failure"] = classify(err, phase=phase).category
+                        evidence["failure"] = journal.data["items"][index - 1]["failure"]["category"]
                 return result
         if args.link:
             url = args.link

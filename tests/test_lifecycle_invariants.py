@@ -990,8 +990,9 @@ class LifecycleInvariantTests(unittest.TestCase):
         with jobs.item(task, 1), patch.object(
             destinations.subprocess, "run", return_value=CompletedProcess([], 0, "0:1\n" + self.identifier_b, "")
         ), patch.object(photos, "library_directory", return_value=library):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(destinations.PhotosVerificationPending) as pending:
                 destinations.import_photos([redl_source], False, None, photos.retain_originals, photos.verify_library_copies)
+        self.assertIn(f"linkget recover {task.identifier} --verify", pending.exception.next_step)
         self.assertEqual(
             jobs.Journal.load(task.identifier).data["items"][0]["receipt"]["identifiers"],
             [self.identifier_a],
@@ -1001,8 +1002,9 @@ class LifecycleInvariantTests(unittest.TestCase):
         with jobs.item(task, 1), patch.object(
             destinations.subprocess, "run", return_value=CompletedProcess([], 0, "1:0:1\n" + self.identifier_b, "")
         ), patch.object(photos, "library_directory", return_value=library):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(destinations.PhotosVerificationPending) as pending:
                 destinations.import_photos([redl_source], False, None, photos.retain_originals, photos.verify_library_copies)
+        self.assertNotIn("--verify", pending.exception.next_step)
         self.assertEqual(
             jobs.Journal.load(task.identifier).data["items"][0]["receipt"]["identifiers"],
             [self.identifier_a],
