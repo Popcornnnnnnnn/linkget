@@ -827,6 +827,31 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
                     fallback.assert_not_called()
                     self.assertIn('Section Heading', photo.call_args.args[1]['text'])
 
+    def test_x_photo_saves_with_post_metadata_and_a_media_sidecar(self):
+        post_id = '2124506790020948428'
+        image = base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+        )
+        folder = self.root / 'downloads'
+
+        def run_engine(command, **kwargs):
+            self.assertIn('--write-info-json', command)
+            media_dir = Path(command[command.index('--directory') + 1])
+            post = {'tweet_id': post_id, 'count': 1}
+            (media_dir / 'info.json').write_text(json.dumps(post))
+            (media_dir / 'photo.png').write_bytes(image)
+            (media_dir / 'photo.png.json').write_text(json.dumps({**post, 'num': 1}))
+            return CompletedProcess(command, 0)
+
+        with patch.object(cli, 'find_tool', return_value='gallery-dl'), \
+             patch.object(cli, 'run_process', side_effect=run_engine):
+            code, out, err = self.run_cli(
+                f'https://x.com/404jsh/status/{post_id}', '--folder', str(folder), '--browser', 'none', '--json',
+            )
+        self.assertEqual(code, 0, err + out)
+        self.assertEqual(json.loads(out)['saved_count'], 1)
+        self.assertEqual((folder / 'photo.png').read_bytes(), image)
+
     def test_x_article_photo_default_stages_privately_and_unified_overrides(self):
         out_root = self.root / 'articles'
         url = 'https://x.com/404jsh/article/2124506790020948428'

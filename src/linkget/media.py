@@ -156,6 +156,9 @@ def gallery_evidence(directory, domain, remove=True):
     """Read only known extractor fields; never copy engine URLs or account data."""
     metadata = {}
     for path in directory.glob("*.json"):
+        if domain == "x.com" and path.name == "info.json":
+            # gallery-dl writes this once per post for article detection.
+            continue
         try:
             item = json.loads(path.read_text())
         except (ValueError, OSError):
