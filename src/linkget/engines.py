@@ -290,6 +290,11 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
             command.extend(["-o", "extractor.module-sources=" + json.dumps(sources),
                             "-o", "extractor.instagram.audio=false",
                             "-o", "extractor.instagram.previews=false"])
+        elif domain == "x.com" and not audio_only:
+            # Keep the full post metadata even when an article has no files
+            # for gallery-dl to download. Linkget handles article assets.
+            command.extend(["--write-info-json", "-o", "extractor.twitter.text-tweets=true",
+                            "-o", "extractor.twitter.articles=false"])
         elif domain == "tiktok.com":
             command.extend(["-o", "extractor.tiktok.audio=false", "-o", "extractor.tiktok.covers=false",
                             "-o", "extractor.tiktok.subtitles=false", "-o", "extractor.tiktok.videos=true",

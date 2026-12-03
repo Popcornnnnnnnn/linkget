@@ -94,6 +94,33 @@ class PhotosSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "verified copy"):
                 photos.verify_library_copies([source], [self.identifier])
 
+    def test_changing_managed_copy_is_checked_again_without_importing_twice(self):
+        source = self.file("download", b"original bytes")
+        library = self.root / "Photos.photoslibrary"
+        managed = library / "originals/9/90FA4F22-C80E-43F2-A2AF-FE5BA03A989E.jpeg"
+        managed.parent.mkdir(parents=True)
+        managed.write_bytes(source.read_bytes())
+        response = CompletedProcess([], 0, "1:0:1\n" + self.identifier, "")
+        observe = photos.ownership.FileProof.observe
+        managed_checks = 0
+
+        def observe_after_import(path, *args, **kwargs):
+            nonlocal managed_checks
+            if path == managed.resolve():
+                managed_checks += 1
+                if managed_checks == 1:
+                    raise RuntimeError("A verified file was replaced or changed; originals were kept.")
+            return observe(path, *args, **kwargs)
+
+        with patch.object(cli.subprocess, "run", return_value=response) as importer, \
+             patch.object(photos, "library_directory", return_value=library), \
+             patch.object(photos.ownership.FileProof, "observe", side_effect=observe_after_import), \
+             patch.object(photos.time, "sleep") as pause:
+            self.assertEqual(cli.import_photos([source], False), ([source], 0))
+        importer.assert_called_once()
+        pause.assert_called_once()
+        self.assertEqual(managed_checks, 2)
+
     def test_missing_identifiers_keep_staging_files(self):
         source = self.file("download", b"original bytes")
         with patch.object(cli.subprocess, "run", return_value=CompletedProcess([], 0, "1:0:1", "")):

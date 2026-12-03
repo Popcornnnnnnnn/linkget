@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 
 if __package__:
     from .hashing import digest
@@ -181,6 +182,18 @@ def asset_uuid(identifier):
     return None
 
 
+class _ManagedCopyChanging(RuntimeError):
+    pass
+
+
+@contextmanager
+def _checking_managed_copy():
+    try:
+        yield
+    except (FileNotFoundError, RuntimeError) as error:
+        raise _ManagedCopyChanging(str(error)) from error
+
+
 def verify_library_copies(files, identifiers):
     """Require identical local originals belonging to the returned Photos items.
 
@@ -196,6 +209,19 @@ def verify_library_copies(files, identifiers):
         if asset is None:
             raise RuntimeError("Photos returned an invalid saved item identifier.")
         assets.append(asset)
+
+    # Photos can still be updating a managed file when the import returns.
+    # Retry the read-only check against the same library and asset identifiers.
+    for delay in (0.15, 0.35, 0.75, None):
+        try:
+            return _verify_managed_copies(files, assets, root)
+        except _ManagedCopyChanging:
+            if delay is None:
+                raise
+            time.sleep(delay)
+
+
+def _verify_managed_copies(files, assets, root):
     # A Photos bucket can contain thousands of files. Enumerate each needed
     # bucket once, indexing only the requested assets (including Live pairs).
     candidates = {asset: [] for asset in assets}
@@ -213,19 +239,21 @@ def verify_library_copies(files, identifiers):
                         else ownership.FileProof.observe(source))
         matched = None
         for target in candidates[asset]:
-            if target.is_symlink() or not target.is_file() or target.stat().st_size != source_proof.identity[2]:
-                continue
-            candidate = ownership.FileProof.observe(target)
-            if candidate.sha256 == source_proof.sha256:
-                candidate.verify(fresh=True)
-                matched = candidate
-                break
+            with _checking_managed_copy():
+                if target.is_symlink() or not target.is_file() or target.stat().st_size != source_proof.identity[2]:
+                    continue
+                candidate = ownership.FileProof.observe(target)
+                if candidate.sha256 == source_proof.sha256:
+                    candidate.verify(fresh=True)
+                    matched = candidate
+                    break
         source_proof.verify(fresh=True)
         if matched is None:
             raise RuntimeError("Photos has not saved a verified copy of " + source.name
                                + ". Enable Photos > Settings > General > Copy items to the Photos library;"
                                + " use File > Consolidate for referenced items, then verify again.")
         checked.append(matched)
-    for proof in checked:
-        proof.verify()
+    with _checking_managed_copy():
+        for proof in checked:
+            proof.verify()
     return ownership.FileList([proof.path for proof in checked], checked)
