@@ -813,7 +813,8 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
                     (media_dir / 'info.json').write_text(json.dumps(post))
                     return CompletedProcess(command, 0)
 
-                with patch.object(cli, 'find_tool', return_value='gallery-dl'), \
+                with patch.object(cli.sys, 'platform', 'darwin'), \
+                     patch.object(cli, 'find_tool', return_value='gallery-dl'), \
                      patch.object(cli, 'run_process', side_effect=run_engine), \
                      patch.object(cli, '_acquire_x_article', return_value={'title': 'Full article'}) as fallback, \
                      patch.object(cli, 'download_x_article_photo', return_value=0) as photo:
