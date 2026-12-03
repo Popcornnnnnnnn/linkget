@@ -123,9 +123,9 @@ async function render() {
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   const page = (method, params) => send(method, params, sessionId);
   const width = 800;
-  const scale = 3;
+  const preferredScale = 3;
   await page("Emulation.setDeviceMetricsOverride", {
-    width, height: 600, deviceScaleFactor: scale, mobile: false,
+    width, height: 600, deviceScaleFactor: preferredScale, mobile: false,
   });
   await page("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-color-scheme", value: "light" }],
@@ -154,8 +154,15 @@ async function render() {
     if (!result.ready) await new Promise((resolve) => setTimeout(resolve, 30));
   } while (!result?.ready);
   const height = result.height;
-  if (height * scale > 65535 || width * height * scale ** 2 > 120_000_000) {
-    throw new Error("This article is too long for one full-resolution PNG.");
+  // Use the largest scale that fits the image budget. Sixteenths keep the
+  // width and every 4000 CSS-pixel tile boundary on exact output pixels.
+  const maxScale = Math.min(preferredScale, 65535 / height, Math.sqrt(120_000_000 / (width * height)));
+  const scale = Math.floor(maxScale * 16) / 16;
+  if (!scale) throw new Error("The article is too long to render as one PNG. Save it as an offline article instead.");
+  if (scale !== preferredScale) {
+    await page("Emulation.setDeviceMetricsOverride", {
+      width, height: 600, deviceScaleFactor: scale, mobile: false,
+    });
   }
   // Chromium can wrap its rendered surface on very tall captures even when
   // the returned PNG has the requested dimensions. Render shorter bands.
@@ -169,7 +176,7 @@ async function render() {
       clip: { x: 0, y, width, height: rows, scale: 1 },
     });
     const png = Buffer.from(data, "base64");
-    checkSize(png, width * scale, rows * scale);
+    checkSize(png, width * scale, Math.round(rows * scale));
     const file = join(profile, `tile-${tiles.length}.png`);
     writeFileSync(file, png);
     tiles.push(file);
@@ -188,14 +195,14 @@ async function render() {
       throw new Error("Could not join the article image sections.");
     }
     png = readFileSync(joined);
-    checkSize(png, width * scale, height * scale);
+    checkSize(png, width * scale, Math.round(height * scale));
   }
   writeFileSync(output, png, { flag: "wx", mode: 0o600 });
 }
 
 function checkSize(png, width, height) {
   if (png.length < 24 || png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
-    throw new Error("The browser did not capture the entire article at full resolution.");
+    throw new Error("The browser did not capture the entire article at the requested image size.");
   }
 }
 

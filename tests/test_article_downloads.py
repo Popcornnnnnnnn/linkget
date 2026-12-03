@@ -35,6 +35,33 @@ def _mp4_bytes():
 @unittest.skipUnless(os.environ.get('LINKGET_TEST_ARTICLE_RENDERER') == '1',
                      'requires the local Neo, Node.js, and FFmpeg installation')
 class ArticleImageRenderTests(unittest.TestCase):
+    def test_oversized_article_fits_one_png_without_losing_the_last_photo(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary)
+            assets = bundle / 'assets'
+            assets.mkdir()
+            (assets / 'red.png').write_bytes(base64.b64decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+            ))
+            (bundle / 'article.html').write_text(
+                '<!doctype html><meta charset="utf-8"><main><article>'
+                '<div style="height:34001px">Start of the article</div>'
+                '<img style="height:80px" src="assets/red.png" loading="lazy"></article></main>'
+            )
+            ffmpeg = cli.find_tool('ffmpeg')
+            png = cli.article_image.render(bundle, [], cli.find_tool('node'), 'neo', ffmpeg=ffmpeg)
+            with png.open() as stream:
+                width, height = struct.unpack('>II', stream.read(24)[16:24])
+            self.assertLess(width, 2400)
+            self.assertLessEqual(height, 65535)
+            self.assertLessEqual(width * height, 120_000_000)
+            pixels = subprocess.check_output([
+                ffmpeg, '-v', 'error', '-i', str(png.path), '-vf', f'crop=1:ih:{width // 2}:0',
+                '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
+            ])
+            self.assertIn(b'\xff\x00\x00' * 100, pixels[-300 * 3:])
+            self.assertNotIn(b'\xff\x00\x00', pixels[:-300 * 3])
+
     def test_long_png_keeps_a_photo_below_the_chromium_surface_limit(self):
         with tempfile.TemporaryDirectory() as temporary:
             bundle = Path(temporary)
