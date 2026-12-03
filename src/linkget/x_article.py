@@ -972,6 +972,16 @@ def _article_post_metadata(post):
     }
 
 
+def article_from_post(post, url):
+    wrapper = post.get('article')
+    if not isinstance(wrapper, dict) or not wrapper:
+        return None
+    results = wrapper.get('article_results')
+    result = results.get('result') if isinstance(results, dict) else None
+    return parse_raw_article(result if isinstance(result, dict) else wrapper,
+                             _article_post_metadata(post), canonical_url=canonical_x_url(url))
+
+
 def fetch_via_gallery_dl(url, gallery_dl_bin, *, cookie_path=None, timeout=45):
     """Fetch one X status/article URL via gallery-dl -j without downloading files.
 
@@ -982,7 +992,6 @@ def fetch_via_gallery_dl(url, gallery_dl_bin, *, cookie_path=None, timeout=45):
     status_url = status_url_for_gallery_dl(url)
     if status_url is None:
         raise XArticleError('Direct /i/article/ID links require a browser reader rather than gallery-dl.')
-    canonical = canonical_x_url(url)
     m = _STATUS_PATH_RE.fullmatch(urlsplit(status_url).path)
     target_tweet_id = m.group(2) if m else None
 
@@ -1032,13 +1041,4 @@ def fetch_via_gallery_dl(url, gallery_dl_bin, *, cookie_path=None, timeout=45):
             raise XArticleError('This X post is unavailable, deleted, or could not be loaded.')
         return None
 
-    art_wrapper = tdata.get('article')
-    if not isinstance(art_wrapper, dict) or not art_wrapper:
-        return None
-
-    if isinstance(art_wrapper.get('article_results'), dict) and isinstance(art_wrapper['article_results'].get('result'), dict):
-        result = art_wrapper['article_results']['result']
-    else:
-        result = art_wrapper
-
-    return parse_raw_article(result, _article_post_metadata(tdata), canonical_url=canonical)
+    return article_from_post(tdata, url)

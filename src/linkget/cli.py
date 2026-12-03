@@ -716,7 +716,7 @@ def download_x_article_photo(args, article, evidence, started):
             bundle = Path(directory) / "bundle"
             bundle.mkdir()
             clean, _ = article_archive.write_article_bundle(
-                bundle, article, mode="download", ffprobe_bin=find_tool("ffprobe"),
+                bundle, article, mode="download", ffprobe_bin=find_tool("ffprobe"), parallel_images=True,
             )
             evidence.update(assets_downloaded=clean.get("assets_downloaded", 0),
                             assets_failed=clean.get("assets_failed", 0))
@@ -2264,21 +2264,28 @@ def download(args, setup_results, records=None, media_consumer=None):
                     x_log_text = (stage / "download.log").read_text(errors="replace")
                     x_article_detected = "Error while processing article data" in x_log_text
                     probed_x_article = None
-                    if not x_article_detected:
-                        m_tid = re.search(r"/status/(\d+)", url)
-                        target_tid = m_tid.group(1) if m_tid else None
-                        for sidecar in sorted(media_dir.rglob("*.json")):
-                            if sidecar.is_symlink() or not sidecar.is_file():
-                                continue
+                    target_tid = re.search(r"/status/(\d+)", url).group(1)
+                    for sidecar in sorted(media_dir.rglob("*.json")):
+                        if sidecar.is_symlink() or not sidecar.is_file():
+                            continue
+                        try:
+                            sidecar_data = json.loads(sidecar.read_text(errors="replace"))
+                        except (ValueError, OSError):
+                            continue
+                        if (not isinstance(sidecar_data, dict)
+                                or not isinstance(sidecar_data.get("article"), dict)
+                                or not sidecar_data["article"]):
+                            continue
+                        post_id = str(sidecar_data.get("tweet_id") or "")
+                        if post_id not in {"", target_tid}:
+                            continue
+                        x_article_detected = True
+                        if post_id == target_tid:
                             try:
-                                sidecar_data = json.loads(sidecar.read_text(errors="replace"))
-                            except (ValueError, OSError):
-                                continue
-                            if (isinstance(sidecar_data, dict)
-                                    and isinstance(sidecar_data.get("article"), dict)
-                                    and sidecar_data["article"]
-                                    and (target_tid is None or str(sidecar_data.get("tweet_id") or "") in {"", target_tid})):
-                                x_article_detected = True
+                                probed_x_article = x_article.article_from_post(sidecar_data, url)
+                            except x_article.XArticleError:
+                                continue  # The saved response may only be a preview.
+                            if probed_x_article is not None:
                                 break
                     if (not x_article_detected and cookie_path is not None and not needs_login(x_log_text)
                             and not any(p.is_file() and not p.is_symlink() and p.suffix.lower() in (MEDIA | AUDIO)

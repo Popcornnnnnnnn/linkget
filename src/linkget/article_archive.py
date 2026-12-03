@@ -1,5 +1,7 @@
 """Unified article classification, SSRF-safe asset download, and offline archive writer."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import partial
 import hashlib
 import html
 import http.client
@@ -412,6 +414,7 @@ def download_article_assets(
     resolve_dns=None,
     ffprobe_bin=None,
     reuse_matching=False,
+    parallel_images=False,
 ):
     """Download declared images/videos safely into <bundle_dir>/assets/.
 
@@ -430,6 +433,38 @@ def download_article_assets(
     img_seq = 0
     vid_seq = 0
 
+    def next_stem(role, media_type):
+        nonlocal img_seq, vid_seq
+        if role in {'cover', 'avatar'}:
+            return role
+        if media_type == 'video':
+            vid_seq += 1
+            return f'video-{vid_seq:03d}'
+        img_seq += 1
+        return f'img-{img_seq:03d}'
+
+    fetch = partial(
+        _download_one_asset, assets_dir=assets_dir, article_url=article_url, opener=opener,
+        should_resolve=should_resolve, ffprobe_bin=ffprobe_bin, reuse_matching=reuse_matching,
+    )
+    prefetched = {}
+    if (parallel_images and not reuse_matching and opener is None and media_items
+            and 1 < len(media_items) <= MAX_TOTAL_MEDIA_BYTES // MAX_IMAGE_BYTES
+            and all(isinstance(item, dict) and item.get('media_type') == 'image'
+                    and isinstance(item.get('original_url'), str)
+                    and item['original_url'].startswith(('https://', 'http://'))
+                    and not item.get('poster_url') for item in media_items)):
+        urls = {item['original_url'] for item in media_items}
+        reserved_stems = [item['role'] for item in media_items if item.get('role') in {'cover', 'avatar'}]
+        # In a fresh bundle these transfers have disjoint filenames. Reserving
+        # MAX_IMAGE_BYTES per image keeps the total budget safe in parallel.
+        if len(urls) == len(media_items) and len(reserved_stems) == len(set(reserved_stems)):
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                for item in media_items:
+                    url = item['original_url']
+                    role = item.get('role') or 'inline'
+                    prefetched[url] = executor.submit(fetch, url, role, 'image', next_stem(role, 'image'))
+
     for item in media_items or []:
         if not isinstance(item, dict):
             continue
@@ -446,31 +481,12 @@ def download_article_assets(
                 asset_map[f'id:{media_id}'] = local_rel
             continue
 
-        if role == 'cover':
-            stem = 'cover'
-        elif role == 'avatar':
-            stem = 'avatar'
-        elif media_type == 'video':
-            vid_seq += 1
-            stem = f'video-{vid_seq:03d}'
-        else:
-            img_seq += 1
-            stem = f'img-{img_seq:03d}'
-
         try:
-            record = _download_one_asset(
-                orig_url,
-                role,
-                media_type,
-                stem,
-                assets_dir,
-                article_url=article_url,
-                opener=opener,
-                should_resolve=should_resolve,
-                remaining_budget=remaining_budget,
-                ffprobe_bin=ffprobe_bin,
-                reuse_matching=reuse_matching,
-            )
+            if prefetched:
+                record = prefetched[orig_url].result()
+            else:
+                stem = next_stem(role, media_type)
+                record = fetch(orig_url, role, media_type, stem, remaining_budget=remaining_budget)
             remaining_budget -= record['size_bytes']
             if media_id:
                 record['media_id'] = media_id
@@ -499,19 +515,7 @@ def download_article_assets(
         if isinstance(poster_url, str) and poster_url.startswith(('http://', 'https://')) and poster_url not in seen_urls:
             poster_stem = f'{stem}-poster'
             try:
-                p_rec = _download_one_asset(
-                    poster_url,
-                    'poster',
-                    'image',
-                    poster_stem,
-                    assets_dir,
-                    article_url=article_url,
-                    opener=opener,
-                    should_resolve=should_resolve,
-                    remaining_budget=remaining_budget,
-                    ffprobe_bin=ffprobe_bin,
-                    reuse_matching=reuse_matching,
-                )
+                p_rec = fetch(poster_url, 'poster', 'image', poster_stem, remaining_budget=remaining_budget)
                 remaining_budget -= p_rec['size_bytes']
                 if media_id:
                     asset_map[f'id:{media_id}-poster'] = p_rec['local_path']
@@ -926,6 +930,7 @@ def _prepare_archive_core(
     resolve_dns=None,
     ffprobe_bin=None,
     retry_safe=False,
+    parallel_images=False,
 ):
     """Download assets, re-render links, and write source/HTML artifacts into ``bundle_path``."""
     working = dict(article)
@@ -951,6 +956,7 @@ def _prepare_archive_core(
             resolve_dns=resolve_dns,
             ffprobe_bin=ffprobe_bin,
             reuse_matching=retry_safe,
+            parallel_images=parallel_images,
         )
         if working.get('content_state'):
             rerendered = x_article.render_content_state(working, asset_map=asset_map)
@@ -1078,6 +1084,7 @@ def write_article_bundle(
     opener=None,
     resolve_dns=None,
     ffprobe_bin=None,
+    parallel_images=False,
 ):
     """Write a complete offline article archive into ``bundle_dir``.
 
@@ -1098,6 +1105,7 @@ def write_article_bundle(
         opener=opener,
         resolve_dns=resolve_dns,
         ffprobe_bin=ffprobe_bin,
+        parallel_images=parallel_images,
     )
 
     md_filename = 'content.md' if mode == 'read' else 'article.md'

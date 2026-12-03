@@ -12,6 +12,7 @@ from subprocess import CompletedProcess
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -54,7 +55,7 @@ class ArticleImageRenderTests(unittest.TestCase):
                 width, height = struct.unpack('>II', stream.read(24)[16:24])
             self.assertLess(width, 2400)
             self.assertLessEqual(height, 65535)
-            self.assertLessEqual(width * height, 120_000_000)
+            self.assertLessEqual(width * height, 70_000_000)
             pixels = subprocess.check_output([
                 ffmpeg, '-v', 'error', '-i', str(png.path), '-vf', f'crop=1:ih:{width // 2}:0',
                 '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-',
@@ -584,6 +585,28 @@ class WebArticleUpgradesTests(unittest.TestCase):
 
 
 class ArticleArchiveTests(unittest.TestCase):
+    def test_parallel_images_keep_manifest_order_and_asset_ids(self):
+        items = [{
+            'original_url': f'https://example.com/{index}.png', 'media_type': 'image', 'media_id': str(index),
+        } for index in range(4)]
+        started = Barrier(4, timeout=5)
+
+        def fetch(url, role, media_type, stem, **kwargs):
+            started.wait()
+            if url.endswith('/1.png'):
+                raise OSError('Missing image')
+            return {'role': role, 'media_type': media_type, 'original_url': url,
+                    'status': 'downloaded', 'local_path': f'assets/{stem}.png', 'size_bytes': 1}
+
+        with tempfile.TemporaryDirectory() as root, \
+             patch.object(article_archive, '_download_one_asset', side_effect=fetch):
+            assets, manifest, limitations = article_archive.download_article_assets(root, items, parallel_images=True)
+        self.assertEqual([record['media_id'] for record in manifest], ['0', '1', '2', '3'])
+        self.assertEqual([record['status'] for record in manifest], ['downloaded', 'failed', 'downloaded', 'downloaded'])
+        self.assertEqual(assets['id:2'], 'assets/img-003.png')
+        self.assertNotIn('id:1', assets)
+        self.assertEqual(len(limitations), 1)
+
     def test_classify_article_target_boundaries(self):
         self.assertIsNone(article_archive.classify_article_target('https://x.com/user/status/123'))
         self.assertEqual(
@@ -775,6 +798,33 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
             cli.main(['--photos', '--article', '--no-assets', 'https://x.com/404jsh/status/1'])
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.main(['inspect', 'https://example.com/a', '--no-assets'])
+
+    def test_auto_x_article_reuses_complete_matching_post_metadata(self):
+        url = 'https://x.com/404jsh/status/2124506790020948428'
+        for preview in (False, True):
+            with self.subTest(preview=preview):
+                post = _sample_x_graphql_item()
+                if preview:
+                    post['article']['article_results']['result'].pop('content_state')
+
+                def run_engine(command, **kwargs):
+                    self.assertIn('--write-info-json', command)
+                    media_dir = Path(command[command.index('--directory') + 1])
+                    (media_dir / 'info.json').write_text(json.dumps(post))
+                    return CompletedProcess(command, 0)
+
+                with patch.object(cli, 'find_tool', return_value='gallery-dl'), \
+                     patch.object(cli, 'run_process', side_effect=run_engine), \
+                     patch.object(cli, '_acquire_x_article', return_value={'title': 'Full article'}) as fallback, \
+                     patch.object(cli, 'download_x_article_photo', return_value=0) as photo:
+                    code, out, err = self.run_cli(url, '--photos', '--browser', 'none', '--json')
+                self.assertEqual(code, 0, err + out)
+                if preview:
+                    fallback.assert_called_once()
+                    self.assertEqual(photo.call_args.args[1]['title'], 'Full article')
+                else:
+                    fallback.assert_not_called()
+                    self.assertIn('Section Heading', photo.call_args.args[1]['text'])
 
     def test_x_article_photo_default_stages_privately_and_unified_overrides(self):
         out_root = self.root / 'articles'

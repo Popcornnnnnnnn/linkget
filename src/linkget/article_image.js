@@ -154,9 +154,9 @@ async function render() {
     if (!result.ready) await new Promise((resolve) => setTimeout(resolve, 30));
   } while (!result?.ready);
   const height = result.height;
-  // Use the largest scale that fits the image budget. Sixteenths keep the
-  // width and every 4000 CSS-pixel tile boundary on exact output pixels.
-  const maxScale = Math.min(preferredScale, 65535 / height, Math.sqrt(120_000_000 / (width * height)));
+  // Very tall images need fewer pixels for Photos to decode and index.
+  // Sixteenths keep the width and each 4000 CSS-pixel boundary aligned.
+  const maxScale = Math.min(preferredScale, 65535 / height, Math.sqrt(70_000_000 / (width * height)));
   const scale = Math.floor(maxScale * 16) / 16;
   if (!scale) throw new Error("The article is too long to render as one PNG. Save it as an offline article instead.");
   if (scale !== preferredScale) {
@@ -172,7 +172,7 @@ async function render() {
   for (let y = 0; y < height; y += tileHeight) {
     const rows = Math.min(tileHeight, height - y);
     const { data } = await page("Page.captureScreenshot", {
-      format: "png", captureBeyondViewport: true,
+      format: "png", captureBeyondViewport: true, optimizeForSpeed: height > tileHeight,
       clip: { x: 0, y, width, height: rows, scale: 1 },
     });
     const png = Buffer.from(data, "base64");
@@ -189,7 +189,7 @@ async function render() {
         "-hide_banner", "-loglevel", "error", "-nostdin",
         ...tiles.flatMap((file) => ["-i", file]),
         "-filter_complex", `vstack=inputs=${tiles.length}`,
-        "-frames:v", "1", "-threads", "1", joined,
+        "-frames:v", "1", "-threads", "1", "-compression_level", "3", joined,
       ], { timeout: 20000 });
     } catch {
       throw new Error("Could not join the article image sections.");
