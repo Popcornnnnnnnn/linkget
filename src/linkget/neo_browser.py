@@ -410,7 +410,9 @@ def _evaluate_value(result, expected_page=None):
     """Decode one complete MCP page-data envelope; never read an offload file."""
     structured = result.get('structuredContent')
     if isinstance(structured, dict):
-        if structured.get('writtenToFile') is True or ('output' in structured and 'value' not in structured):
+        # Neo reports changed=false, settled=false for read-only scripts;
+        # _page_script enforces DOM readiness and ownership independently.
+        if structured.get('writtenToFile') is True or 'output' in structured:
             raise NeoBrowserError('Neo evaluate did not return complete inline JSON; truncated/offloaded content is unavailable.')
         if 'value' in structured:
             if expected_page is not None and (type(structured.get('page')) is not int or structured.get('page') != expected_page):
@@ -419,7 +421,11 @@ def _evaluate_value(result, expected_page=None):
             if not isinstance(value, dict):
                 raise NeoBrowserError('Neo evaluate returned an invalid DOM envelope.')
             return value
+        if expected_page is not None:
+            raise NeoBrowserError('Neo evaluate did not return a page-bound structured result.')
         return structured
+    if expected_page is not None:
+        raise NeoBrowserError('Neo evaluate did not return a page-bound structured result.')
     blocks = result.get('content')
     if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict) or blocks[0].get('type') != 'text':
         raise NeoBrowserError('Neo evaluate did not return one complete inline JSON result.')
@@ -616,6 +622,8 @@ def read_dom(url, javascript, timeout=45):
             raise NeoBrowserError('Not enough bounded time remains to extract and clean the Neo content page.')
         wait_ms = min(MAX_WAIT_MS, max(100, evaluate_ms - 1000))
         eval_page = identity['pageId'] if identity else page_id
+        # Neo evaluate_in_page caps inline output at 150000 UTF-8 bytes;
+        # larger payloads offload to disk and are rejected by _evaluate_value.
         extracted = _evaluate_value(client.call('evaluate_in_page', {
             'page': eval_page, 'code': _page_script(url, javascript, token, wait_ms),
             'maxChars': 150000, 'timeout': evaluate_ms}, timeout=evaluate_ms / 1000 + 1), expected_page=eval_page)

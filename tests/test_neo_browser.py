@@ -167,10 +167,17 @@ class RPCTransportTests(unittest.TestCase):
         for bad in (
             {'structuredContent': {'page': 18, 'changed': False, 'settled': False, 'value': envelope}},
             {'structuredContent': {'page': True, 'changed': False, 'settled': False, 'value': envelope}},
+            {'structuredContent': {'page': 17.0, 'changed': False, 'settled': False, 'value': envelope}},
+            {'structuredContent': {'page': '17', 'changed': False, 'settled': False, 'value': envelope}},
             {'structuredContent': {'changed': False, 'settled': False, 'value': envelope}},
             {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'value': None}},
+            {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'value': ['not-a-dict']}},
             {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'writtenToFile': True, 'path': '/tmp/offload.json'}},
+            {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'writtenToFile': True, 'value': envelope}},
             {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'output': {'id': 'offload-1'}}},
+            {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'output': {'id': 'offload-1'}, 'value': envelope}},
+            {'structuredContent': envelope},
+            {'content': [{'type': 'text', 'text': json.dumps(envelope)}]},
         ):
             with self.subTest(bad=bad), self.assertRaises(neo.NeoBrowserError):
                 neo._evaluate_value(bad, expected_page=17)
@@ -500,6 +507,9 @@ new AsyncFunction('browser','console',code)(browser,{log:()=>{}}).then(value=>pr
         unrelated = self.run_code(code, {'initialUrl': URL, 'executeDom': True})
         self.assertEqual(unrelated['value']['cleanup'], 'unknown_cleanup')
         self.assertFalse(unrelated['closed'])
+        wrong_page = self.run_code(code, {'initialUrl': URL, 'executeDom': True, 'ownerToken': 'fixture-token', 'evaluatedPage': 18})
+        self.assertEqual(wrong_page['value']['cleanup'], 'unknown_cleanup')
+        self.assertFalse(wrong_page['closed'])
         proven = self.run_code(code, {'initialUrl': URL, 'executeDom': True, 'ownerToken': 'fixture-token'})
         self.assertEqual(proven['value']['cleanup'], 'closed')
         self.assertTrue(proven['closed'])
