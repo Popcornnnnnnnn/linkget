@@ -160,13 +160,35 @@ class RPCTransportTests(unittest.TestCase):
             with self.subTest(malformed=len(malformed)), self.assertRaises(neo.NeoBrowserError):
                 neo._evaluate_value({'content': [{'type': 'text', 'text': malformed}]})
 
+    def test_structured_evaluate_in_page_envelope_unwraps_value_and_fails_closed(self):
+        envelope = {'owner': True, 'url': URL, 'stage': 'complete', 'dom': DOM}
+        wrapped = {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'value': envelope}}
+        self.assertEqual(neo._evaluate_value(wrapped, expected_page=17), envelope)
+        for bad in (
+            {'structuredContent': {'page': 18, 'changed': False, 'settled': False, 'value': envelope}},
+            {'structuredContent': {'page': True, 'changed': False, 'settled': False, 'value': envelope}},
+            {'structuredContent': {'page': 17.0, 'changed': False, 'settled': False, 'value': envelope}},
+            {'structuredContent': {'page': '17', 'changed': False, 'settled': False, 'value': envelope}},
+            {'structuredContent': {'changed': False, 'settled': False, 'value': envelope}},
+            {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'value': None}},
+            {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'value': ['not-a-dict']}},
+            {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'writtenToFile': True, 'path': '/tmp/offload.json'}},
+            {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'writtenToFile': True, 'value': envelope}},
+            {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'output': {'id': 'offload-1'}}},
+            {'structuredContent': {'page': 17, 'changed': False, 'settled': False, 'output': {'id': 'offload-1'}, 'value': envelope}},
+            {'structuredContent': envelope},
+            {'content': [{'type': 'text', 'text': json.dumps(envelope)}]},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(neo.NeoBrowserError):
+                neo._evaluate_value(bad, expected_page=17)
+
     def test_unknown_evaluate_result_is_not_replayed(self):
         client = FakeClient(neo.DEFAULT_ENDPOINT, time.monotonic() + 45)
         client.results = [run_result({'ok': True}), run_result({'cleanup': 'closed'})]
         client.evaluate_reply = neo.NeoBrowserError('evaluation result unknown')
         with patch.object(neo, '_RPCClient', return_value=client), self.assertRaisesRegex(neo.NeoBrowserError, 'Cleanup result: closed'):
             neo.read_dom(URL, EXTRACTOR)
-        self.assertEqual(sum(name == 'evaluate' for name, _, _ in client.calls), 1)
+        self.assertEqual(sum(name == 'evaluate_in_page' for name, _, _ in client.calls), 1)
         self.assertEqual(sum(name == 'tabs' and args.get('action') == 'new' for name, args, _ in client.calls), 1)
 
 
@@ -194,10 +216,12 @@ class FakeClient:
                 raise self.creation
             return self.creation
         if name != 'run':
-            if name == 'evaluate':
+            if name == 'evaluate_in_page':
                 if isinstance(self.evaluate_reply, BaseException):
                     raise self.evaluate_reply
-                return self.evaluate_reply or {'structuredContent': {'dom': self.dom, 'owner': True, 'url': URL, 'stage': 'complete'}}
+                return self.evaluate_reply or {'structuredContent': {
+                    'page': arguments.get('page'), 'changed': False, 'settled': False,
+                    'value': {'dom': self.dom, 'owner': True, 'url': URL, 'stage': 'complete'}}}
             return {}
         value = self.results.pop(0) if self.results else run_result({'cleanup': 'closed'})
         if isinstance(value, BaseException):
@@ -223,9 +247,11 @@ class ReadDomTests(unittest.TestCase):
             'kind': 'browseros_neo_mcp', 'reader_revision': 1, 'temporary_tab_cleanup': 'closed',
             'credentials_exported': False, 'server_version': '0.0.69'})
         names = [name for name, _, _ in client.calls]
-        self.assertEqual(names, ['name_session', 'tabs', 'tabs', 'run', 'evaluate', 'run'])
+        self.assertEqual(names, ['name_session', 'tabs', 'tabs', 'run', 'evaluate_in_page', 'run'])
         code = client.calls[3][1]['code']
         self.assertNotIn('browser.open(', code)
+        self.assertNotIn('.evaluate(', code)
+        self.assertIn('.evaluateInPage(', code)
         self.assertEqual(code.count('browser.page(initial.pageId)'), 1)
         self.assertNotIn('.goto(', code)
         self.assertTrue(client.calls[2][1]['url'].startswith(URL + '#linkget-neo-'))
@@ -234,7 +260,7 @@ class ReadDomTests(unittest.TestCase):
         evaluation = client.calls[4][1]
         self.assertIn('PerformanceObserver', evaluation['code'])
         self.assertIn('MutationObserver', evaluation['code'])
-        self.assertEqual(evaluation['maxChars'], 200000)
+        self.assertEqual(evaluation['maxChars'], 150000)
         self.assertLess(evaluation['timeout'], 30000)
 
     def test_cancellation_uses_owned_cleanup_and_reraises(self):
@@ -261,7 +287,7 @@ class ReadDomTests(unittest.TestCase):
         client.evaluate_reply = neo._SessionLost('reader session expired')
         with patch.object(neo, '_RPCClient', return_value=client), self.assertRaisesRegex(neo.NeoBrowserError, 'Cleanup result: closed'):
             neo.read_dom(URL, EXTRACTOR)
-        evaluation = next(args for name, args, _ in client.calls if name == 'evaluate')
+        evaluation = next(args for name, args, _ in client.calls if name == 'evaluate_in_page')
         self.assertEqual(evaluation['page'], 18)
         cleanup = client.calls[-1][1]['code']
         self.assertIn('confirmedId = null', cleanup)
@@ -286,7 +312,7 @@ class ReadDomTests(unittest.TestCase):
             run_result({'cleanup':'unknown_cleanup'}),run_result({'cleanup':'closed'})])
         self.assertEqual(output['text'],DOM['text'])
         self.assertEqual(output['browser_controller']['temporary_tab_cleanup'],'closed')
-        self.assertEqual(sum(name=='evaluate' for name,_,_ in client.calls),1)
+        self.assertEqual(sum(name=='evaluate_in_page' for name,_,_ in client.calls),1)
         self.assertEqual(sum(name=='tabs' and args.get('action')=='new' for name,args,_ in client.calls),1)
         self.assertEqual(sum('.close()' in args.get('code','') for name,args,_ in client.calls),1)
 
@@ -407,12 +433,13 @@ global.PerformanceObserver=class{constructor(fn){this.fn=fn;}observe(){}disconne
 const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
 const page={id:17,goto:async url=>{current=url;if(behavior.gotoError)throw Error('navigation failed');},
  waitForSelector:async selector=>{if(behavior.waitError)throw Error('target wait failed');return {matched:!behavior.targetMissing};},
- evaluate:async source=>{if(behavior.evaluateError)throw Error('evaluation failed');
+ get evaluate(){throw Error('page.evaluate is not part of this SDK');},
+ evaluateInPage:async source=>{if(behavior.evaluateError)throw Error('evaluation failed');
    const value=behavior.executeDom?await new AsyncFunction(source)():behavior.missingValue?undefined:{owned:true};
-   if(behavior.navigated){current='https://user.example/work';navigated=true;}return {page:behavior.evaluatedPage||17,value};},
+   if(behavior.navigated){current='https://user.example/work';navigated=true;}return {page:behavior.evaluatedPage||17,value,changed:false,settled:false};},
  close:async()=>{closed=true;}};
 const browser={open:async url=>{opened++;throw Error('run must not create a page');},
- page:id=>({...page,id,close:async()=>{closed=true;closeIds.push(id);}}),
+ page:id=>{const handle=Object.create(page);handle.id=id;handle.close=async()=>{closed=true;closeIds.push(id);};return handle;},
  pages:{list:async()=>{
    if(closed)return behavior.afterClosePages||[];
    if(behavior.pageLists)return behavior.pageLists[Math.min(listCalls++,behavior.pageLists.length-1)];
@@ -480,6 +507,9 @@ new AsyncFunction('browser','console',code)(browser,{log:()=>{}}).then(value=>pr
         unrelated = self.run_code(code, {'initialUrl': URL, 'executeDom': True})
         self.assertEqual(unrelated['value']['cleanup'], 'unknown_cleanup')
         self.assertFalse(unrelated['closed'])
+        wrong_page = self.run_code(code, {'initialUrl': URL, 'executeDom': True, 'ownerToken': 'fixture-token', 'evaluatedPage': 18})
+        self.assertEqual(wrong_page['value']['cleanup'], 'unknown_cleanup')
+        self.assertFalse(wrong_page['closed'])
         proven = self.run_code(code, {'initialUrl': URL, 'executeDom': True, 'ownerToken': 'fixture-token'})
         self.assertEqual(proven['value']['cleanup'], 'closed')
         self.assertTrue(proven['closed'])

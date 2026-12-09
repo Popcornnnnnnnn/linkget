@@ -351,8 +351,8 @@ def _page_script(url, javascript, token, wait_ms):
 
 
 def _read_script(url, javascript, token, wait_ms, page_id):
-    # The SDK's evaluate result defaults to 5000 inline bytes. Only the small
-    # ownership proof is evaluated here; content uses the explicit evaluate RPC.
+    # The SDK's evaluateInPage result defaults to 5000 inline bytes. Only the small
+    # ownership proof is evaluated here; content uses the explicit evaluate_in_page RPC.
     parts = urlsplit(url)
     selector = ('[data-e2e="player-container"]' if parts.hostname == 'www.douyin.com' else
                 'article .ContentItem-time, article .Post-Time' if parts.hostname == 'zhuanlan.zhihu.com' else
@@ -392,7 +392,7 @@ try {
   else {
     stage = 'dom_evaluation_failed';
     console.log('linkget_stage: dom_evaluation_failed');
-    evaluated = await page.evaluate(PROOF_CODE);
+    evaluated = await page.evaluateInPage(PROOF_CODE);
     if (evaluated.page !== page.id) failure = 'dom_identity_mismatch';
     else if (evaluated.value === undefined || evaluated.value === null) failure = 'dom_eval_missing';
     else if (evaluated.value.owned !== true) failure = 'dom_identity_mismatch';
@@ -406,11 +406,26 @@ return {ok: !failure, error: failure, stage: failure || 'ready', identity,
         'SELECTOR_VALUE', json.dumps(selector)).replace('PAGE_ID', str(page_id)).replace('PROOF_CODE', json.dumps(proof_code))
 
 
-def _evaluate_value(result):
+def _evaluate_value(result, expected_page=None):
     """Decode one complete MCP page-data envelope; never read an offload file."""
     structured = result.get('structuredContent')
     if isinstance(structured, dict):
+        # Neo reports changed=false, settled=false for read-only scripts;
+        # _page_script enforces DOM readiness and ownership independently.
+        if structured.get('writtenToFile') is True or 'output' in structured:
+            raise NeoBrowserError('Neo evaluate did not return complete inline JSON; truncated/offloaded content is unavailable.')
+        if 'value' in structured:
+            if expected_page is not None and (type(structured.get('page')) is not int or structured.get('page') != expected_page):
+                raise NeoBrowserError('Neo content read failed at stage: dom_identity_mismatch.')
+            value = structured['value']
+            if not isinstance(value, dict):
+                raise NeoBrowserError('Neo evaluate returned an invalid DOM envelope.')
+            return value
+        if expected_page is not None:
+            raise NeoBrowserError('Neo evaluate did not return a page-bound structured result.')
         return structured
+    if expected_page is not None:
+        raise NeoBrowserError('Neo evaluate did not return a page-bound structured result.')
     blocks = result.get('content')
     if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict) or blocks[0].get('type') != 'text':
         raise NeoBrowserError('Neo evaluate did not return one complete inline JSON result.')
@@ -479,7 +494,7 @@ if (receipt && physical(receipt,receipt)) {
     const matches = [];
     for (const item of pages.filter(page => page.ownership !== 'user' && page.url === expected)) {
       try {
-        const checked = await browser.page(item.pageId).evaluate('return {owned:document.documentElement?.dataset.linkgetNeoReadOwner === ' + JSON.stringify(token) + '};');
+        const checked = await browser.page(item.pageId).evaluateInPage('return {owned:document.documentElement?.dataset.linkgetNeoReadOwner === ' + JSON.stringify(token) + '};');
         if (checked.page === item.pageId && checked.value?.owned === true) matches.push(item);
       } catch (_) {}
     }
@@ -606,9 +621,12 @@ def read_dom(url, javascript, timeout=45):
         if evaluate_ms < 1000:
             raise NeoBrowserError('Not enough bounded time remains to extract and clean the Neo content page.')
         wait_ms = min(MAX_WAIT_MS, max(100, evaluate_ms - 1000))
-        extracted = _evaluate_value(client.call('evaluate', {
-            'page': identity['pageId'] if identity else page_id, 'code': _page_script(url, javascript, token, wait_ms),
-            'maxChars': 200000, 'timeout': evaluate_ms}, timeout=evaluate_ms / 1000 + 1))
+        eval_page = identity['pageId'] if identity else page_id
+        # Neo evaluate_in_page caps inline output at 150000 UTF-8 bytes;
+        # larger payloads offload to disk and are rejected by _evaluate_value.
+        extracted = _evaluate_value(client.call('evaluate_in_page', {
+            'page': eval_page, 'code': _page_script(url, javascript, token, wait_ms),
+            'maxChars': 150000, 'timeout': evaluate_ms}, timeout=evaluate_ms / 1000 + 1), expected_page=eval_page)
         if extracted.get('owner') is not True or extracted.get('url') != url:
             raise NeoBrowserError('Neo content read failed at stage: dom_identity_mismatch.')
         stage = extracted.get('stage')
