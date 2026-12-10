@@ -18,6 +18,17 @@ flowchart LR
     D -->|"--folder / --audio"| F["本地文件夹 (+ 实况照片或带标签音频)"]
 ```
 
+## 让 AI Agent 帮你安装
+
+直接把下面这段话发给 **Claude Code、Codex、Cursor 或任意编程 Agent**，让它帮你装好 `linkget`、信任 Homebrew tap、配好默认保存路径（以及可选的 `linkget mcp` / Raycast 扩展），并用 `linkget doctor` 验证：
+
+```text
+帮我在 Mac 上安装并配置 https://github.com/Popcornnnnnnnn/linkget。按仓库里的 README.zh-CN.md 和 docs/INSTALL.md 执行：通过 Homebrew 信任并安装 Popcornnnnnnnn/tap/linkget，问我偏好的默认保存路径（照片 / 文件夹 / 文章目录）以及是否需要接入 `linkget mcp`，最后运行 `linkget doctor` 验证可用。
+```
+
+<details>
+<summary><strong>手动安装与 CLI 快速开始（供 Agent 或手动排查参考）</strong></summary>
+
 ## 安装
 
 需要 macOS 与 [Homebrew](https://brew.sh/)（会自动安装 Python、`gallery-dl`、`yt-dlp`、`ffmpeg` 与 `deno`）：
@@ -52,6 +63,8 @@ linkget read 'URL' --folder ./notes                  # 在后台提取字幕、�
 开发版默认自动识别链接内容。可用 `--as photo`、`--as video` 或 `--as article` 指定要保存的内容，再用 `--photos` 选择 Apple 照片，或用 `--folder PATH` 选择本地文件夹。文章默认保存到文件夹（可通过 `linkget config --article-folder ~/path/to/Vault/Clippings` 直接归档至 Obsidian 等笔记库），X Articles 也可通过 `--photos` 或 `linkget config --x-article-photos` 渲染为高清长图并导入 Apple 照片。`--video` 和 `--article` 仍可作为快捷选项。
 
 视频模式可以尝试列表以外的网站。可用性取决于安装的 yt-dlp 版本和网站提供的 MP4 格式。
+
+</details>
 
 ## 操作演示
 
