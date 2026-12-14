@@ -63,6 +63,8 @@ linkget read 'URL' --folder ./notes                  # 在后台提取字幕、�
 
 ![终端演示：LinkGet 归档网页并列出保存的文件](docs/demos/save-article.gif)
 
+终端下载时会显示当前文件的进度，图集可按已完成的文件数显示进度。总量未知时，活动条旁会显示已写入的大小。Raycast 的 Save Link 和 Status Board 也会显示进度。对于没有附件的普通 X 帖子，LinkGet 会检查它直接引用的帖子。
+
 ## 核心命令
 
 | 命令 | 用途 |

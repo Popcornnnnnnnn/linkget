@@ -31,6 +31,7 @@ import {
 import {
   detectArticleFolderFromFiles,
   formatMachineFilenameTitle,
+  progressText,
   inferTitleFromArchiveFolder,
   isPhotosLibraryFile,
   type MediaSummary,
@@ -48,6 +49,7 @@ import {
   resolveEffectiveArticleFolder,
   resolveLinkgetBinary,
   retryTask,
+  runningProgress,
   runClean,
   setArticleFolderConfig,
   setDefaultDestinationConfig,
@@ -613,13 +615,73 @@ export default function StatusBoardCommand() {
     void refresh();
   }, [refresh]);
 
+  const [live, setLive] = useState(new Map<string, string>());
+  const running = entries.some(
+    ({ task }) => task.kind === "download" && task.status === "running",
+  );
+  useEffect(() => {
+    if (!running || isLoading) return;
+    const controller = new AbortController();
+    const poll = setInterval(() => {
+      const events = runningProgress();
+      setLive(
+        new Map(
+          Array.from(events, ([id, e]) => [
+            id,
+            progressText(e, formatBytes(e.bytes)),
+          ]),
+        ),
+      );
+    }, 500);
+    let timer: ReturnType<typeof setTimeout>;
+    const update = async () => {
+      try {
+        const res = await listTasks(
+          { limit: 50 },
+          { binaryPath: prefs.linkgetPath, signal: controller.signal },
+        );
+        if (
+          !controller.signal.aborted &&
+          res.ok &&
+          res.tasks &&
+          entries.some(
+            ({ task }) =>
+              task.kind === "download" &&
+              task.status === "running" &&
+              !res.tasks?.some(
+                (next) => next.id === task.id && next.status === "running",
+              ),
+          )
+        ) {
+          void refresh();
+          return;
+        }
+      } catch {
+        // Keep the last successful task list across a transient refresh error.
+      }
+      if (!controller.signal.aborted) timer = setTimeout(update, 2000);
+    };
+    timer = setTimeout(update, 2000);
+    return () => {
+      controller.abort();
+      clearInterval(poll);
+      clearTimeout(timer);
+    };
+  }, [running, isLoading, prefs.linkgetPath, entries, refresh]);
+
   const handleRetry = async (taskId: string) => {
     const toast = await showToast({
       style: Toast.Style.Animated,
       title: `Retrying ${taskId}…`,
     });
     try {
-      const res = await retryTask(taskId, { binaryPath: prefs.linkgetPath });
+      const res = await retryTask(taskId, {
+        binaryPath: prefs.linkgetPath,
+        onProgress: (e) => {
+          toast.message = progressText(e, formatBytes(e.bytes));
+        },
+      });
+      toast.message = undefined;
       if (res.ok) {
         toast.style = Toast.Style.Success;
         toast.title = "Retry Completed";
@@ -1190,7 +1252,9 @@ export default function StatusBoardCommand() {
                   accessories.push({
                     tag: {
                       value:
-                        entry.task.status === "queued" ? "Queued" : "Running",
+                        entry.task.status === "queued"
+                          ? "Queued"
+                          : (live.get(entry.task.id) ?? "Running"),
                       color: Color.Blue,
                     },
                   });

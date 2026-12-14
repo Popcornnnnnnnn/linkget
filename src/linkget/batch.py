@@ -13,14 +13,14 @@ PROGRESS_INTERVAL = 5
 if __package__:
     from .runtime import _batch, check_batch_cancelled, is_interactive, json_mode, non_interactive
     from .failures import retry_delay
-    from . import jobs
-    from .output import downloaded_bytes, format_size, BatchPanel
+    from . import jobs, progress
+    from .output import downloaded_bytes, format_size, measurement, BatchPanel
     from .links import ResolutionCache
 else:
     from runtime import _batch, check_batch_cancelled, is_interactive, json_mode, non_interactive
     from failures import retry_delay
-    import jobs
-    from output import downloaded_bytes, format_size, BatchPanel
+    import jobs, progress
+    from output import downloaded_bytes, format_size, measurement, BatchPanel
     from links import ResolutionCache
 
 
@@ -166,7 +166,9 @@ def _run(args, pairs, records, download, first_run, status, journal):
     try:
         queued = list(pairs)
         pending = set()
-        next_progress = time.monotonic() + (0.2 if panel else PROGRESS_INTERVAL)
+        events = progress.enabled()
+        interval = 0.2 if panel or events else PROGRESS_INTERVAL
+        next_progress = time.monotonic() + interval
         while pending or queued:
             if state['cancelled'].is_set():
                 queued.clear()
@@ -204,7 +206,13 @@ def _run(args, pairs, records, download, first_run, status, journal):
                 with state["output"]:
                     if panel:
                         panel.render()
-                    for index, entry in ([] if panel else list(state["progress"].items())):
+                    if events:
+                        entry = state["progress"].get(1) if len(journal.data["items"]) == 1 else None
+                        size, percent = 0, None
+                        if entry and entry["meter"]:
+                            size, percent = measurement(entry["directory"], entry["meter"])
+                        progress.emit(journal, entry["phase"] if entry else "Downloading", size, percent)
+                    for index, entry in ([] if panel or events else list(state["progress"].items())):
                         _batch.state, _batch.item = state, (index, len(journal.data["items"]))
                         try:
                             size = ""
@@ -217,7 +225,7 @@ def _run(args, pairs, records, download, first_run, status, journal):
                         finally:
                             del _batch.state
                             del _batch.item
-                next_progress = time.monotonic() + (0.2 if panel else PROGRESS_INTERVAL)
+                next_progress = time.monotonic() + interval
             done, pending = wait(pending, timeout=0.05, return_when=FIRST_COMPLETED)
             for future in done:
                 if not future.cancelled():

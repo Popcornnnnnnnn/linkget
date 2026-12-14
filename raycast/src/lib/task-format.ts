@@ -1,3 +1,4 @@
+import type { DownloadProgress } from "./cli";
 import os from "node:os";
 import path from "node:path";
 
@@ -218,4 +219,25 @@ export function shortenHomePath(targetPath: string): string {
     return `~/${targetPath.slice(home.length + 1)}`;
   }
   return targetPath;
+}
+
+export function progressText(
+  event: DownloadProgress,
+  size: string,
+  tick = Date.now(),
+): string {
+  const { percent, done, total, phase } = event;
+  const width = 12;
+  const step = Math.floor(tick / 250) % 20;
+  const filled = percent === null ? 2 : Math.floor((width * percent) / 100);
+  const offset = percent === null ? Math.min(step, 20 - step) : 0;
+  const bar =
+    "░".repeat(offset) +
+    "█".repeat(filled) +
+    "░".repeat(width - offset - filled);
+  const count =
+    total > 1 ? `${done}/${total} saved` : event.bytes ? size : phase;
+  return [bar, percent === null ? "" : `${percent}%`, count]
+    .filter(Boolean)
+    .join("  ");
 }

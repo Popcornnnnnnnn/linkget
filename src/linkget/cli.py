@@ -715,9 +715,10 @@ def download_x_article_photo(args, article, evidence, started):
         with tempfile.TemporaryDirectory(prefix="linkget-article-") as directory:
             bundle = Path(directory) / "bundle"
             bundle.mkdir()
-            clean, _ = article_archive.write_article_bundle(
-                bundle, article, mode="download", ffprobe_bin=find_tool("ffprobe"), parallel_images=True,
-            )
+            with activity("Downloading", bundle / "assets"):
+                clean, _ = article_archive.write_article_bundle(
+                    bundle, article, mode="download", ffprobe_bin=find_tool("ffprobe"), parallel_images=True,
+                )
             evidence.update(assets_downloaded=clean.get("assets_downloaded", 0),
                             assets_failed=clean.get("assets_failed", 0))
             phase = "save"
@@ -818,13 +819,14 @@ def download_article_target(args, target, setup_results, evidence, started, *, p
 
     bundle_dir = article_archive.allocate_bundle_dir(parent_folder, article)
     try:
-        clean, written = article_archive.write_article_bundle(
-            bundle_dir,
-            article,
-            mode="download",
-            download_assets=not bool(getattr(args, "no_assets", False)),
-            ffprobe_bin=find_tool("ffprobe"),
-        )
+        with activity("Downloading", bundle_dir / "assets"):
+            clean, written = article_archive.write_article_bundle(
+                bundle_dir,
+                article,
+                mode="download",
+                download_assets=not bool(getattr(args, "no_assets", False)),
+                ffprobe_bin=find_tool("ffprobe"),
+            )
     except BaseException:
         try:
             if bundle_dir.exists() and not any(bundle_dir.iterdir()):
@@ -2174,6 +2176,7 @@ def download(args, setup_results, records=None, media_consumer=None):
         tried_browser = used_browser or domain in setup_results
         browser_item = provided_item
         tried_douyin_page = False
+        quote_parent = None
         attempt = 0
         log_writer = None
         while True:
@@ -2200,6 +2203,10 @@ def download(args, setup_results, records=None, media_consumer=None):
                         command = (command_for(args, url, engine, domain, media_dir, tools, cookie_path, audio_only=True)
                                    if audio_mode else
                                    command_for(args, url, engine, domain, media_dir, tools, cookie_path))
+                    if quote_parent:
+                        command.remove("--write-info-json")
+                        command[1:1] = ["-o", "extractor.twitter.quoted=true",
+                                        "--post-filter", "quote_id == " + quote_parent]
                     if engine == "yt-dlp":
                         info_path = stage / "video-info.json"
                         if info_path.exists() and metadata_proof is not None:
@@ -2223,7 +2230,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                         quality = selected_quality(info_path, audio_only=True) if audio_mode else selected_quality(info_path)
                         if quality:
                             status("Quality", quality)
-                    with activity("Downloading", media_dir):
+                    with activity("Downloading", media_dir, log=log if command else None) as meter:
                         if engine in {"douyin", "xiaohongshu", "kuaishou", "pixiv"}:
                             try:
                                 if engine == "douyin":
@@ -2253,6 +2260,8 @@ def download(args, setup_results, records=None, media_consumer=None):
                                 raise
                             result = None
                         else:
+                            if meter:
+                                meter.configure(engine, command)
                             result = run_process(command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
                 if result is not None and result.returncode:
                     tail = (stage / "download.log").read_text(errors="replace").splitlines()[-8:]
@@ -2260,10 +2269,11 @@ def download(args, setup_results, records=None, media_consumer=None):
                     if needs_login(log_text):
                         raise LoginRequired(f"{site} authentication response:\n" + log_text)
                     raise RuntimeError("Download failed.\n" + log_text)
-                if engine == "gallery-dl" and domain == "x.com" and not audio_mode and x_article.is_x_status_url(url):
+                if engine == "gallery-dl" and domain == "x.com" and not audio_mode and not quote_parent and x_article.is_x_status_url(url):
                     x_log_text = (stage / "download.log").read_text(errors="replace")
                     x_article_detected = "Error while processing article data" in x_log_text
                     probed_x_article = None
+                    empty_post = False
                     target_tid = re.search(r"/status/(\d+)", url).group(1)
                     for sidecar in sorted(media_dir.rglob("*.json")):
                         if sidecar.is_symlink() or not sidecar.is_file():
@@ -2272,6 +2282,9 @@ def download(args, setup_results, records=None, media_consumer=None):
                             sidecar_data = json.loads(sidecar.read_text(errors="replace"))
                         except (ValueError, OSError):
                             continue
+                        if (sidecar == media_dir / "info.json" and isinstance(sidecar_data, dict)
+                                and str(sidecar_data.get("tweet_id")) == target_tid and sidecar_data.get("count") == 0):
+                            empty_post = True
                         if (not isinstance(sidecar_data, dict)
                                 or not isinstance(sidecar_data.get("article"), dict)
                                 or not sidecar_data["article"]):
@@ -2333,6 +2346,14 @@ def download(args, setup_results, records=None, media_consumer=None):
                             prefetched_article=probed_x_article,
                             cookie_path=cookie_path,
                         )
+                    # Guest metadata may omit quoted_id. Ask for just the direct quote,
+                    # only after ruling out the requested post's own media and article.
+                    if (empty_post and not needs_login(x_log_text)
+                            and all(p.name == "info.json" for p in media_dir.iterdir())):
+                        quote_parent = target_tid
+                        attempt += 1
+                        status("Source", "Checking the quoted X post")
+                        continue
                 if media_consumer is not None:
                     if __package__:
                         from .read_formats import source_metadata
@@ -2363,9 +2384,17 @@ def download(args, setup_results, records=None, media_consumer=None):
                     report = (stage / "download.log").read_text(errors="replace")
                     if needs_login(report):
                         raise LoginRequired(f"{site} requires a signed-in account to download this post.")
+                    if quote_parent:
+                        raise RuntimeError("No downloadable media on this X post or its direct quote.")
                     if domain == "tiktok.com":
                         raise RuntimeError("TikTok returned no downloadable media. Open the post in your browser and check its availability or website verification, then retry.")
                     raise RuntimeError("No audio was downloaded from this post." if audio_mode else "No photos or videos were downloaded from this post.")
+                if quote_parent:
+                    for path in files:
+                        sidecar = media_dir / (path.name + ".json")
+                        if (sidecar.is_symlink() or not sidecar.is_file()
+                                or str(json.loads(sidecar.read_text()).get("quote_id")) != quote_parent):
+                            raise RuntimeError("Could not verify that this media belongs to the direct X quote.")
                 if video_mode and (len(files) != 1 or files[0].suffix.lower() not in VIDEO):
                     raise RuntimeError("--video requires a single video file. The downloaded files have been kept for review.")
                 if download_info.expected_count is not None and len(files) != download_info.expected_count:
@@ -2487,7 +2516,7 @@ def download(args, setup_results, records=None, media_consumer=None):
             download_info.variants = {path.name: "fallback" for path in files} if had_fallback else {}
             phase = 'download'
         batch_media(files, panel_metadata)
-        with activity("Checking") if getattr(_batch, "state", None) else nullcontext():
+        with activity("Checking") if getattr(_batch, "state", None) or os.environ.get("LINKGET_PROGRESS") == "1" else nullcontext():
             media_records = inspect_files(files, download_info.variants)
         transfers.verify(files)
         evidence.update(files=media_records, expected_count=download_info.expected_count,

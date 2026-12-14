@@ -15,10 +15,12 @@ import {
   Keyboard,
 } from "@raycast/api";
 import { useEffect, useRef, useState } from "react";
+import { progressText } from "./lib/task-format";
 import { ResultDetail } from "./components/ResultDetail";
 import { formatBytes, formatDuration } from "./lib/articles";
 import { getFrontmostBrowserUrl } from "./lib/browser";
 import {
+  type DownloadProgress,
   downloadBatch,
   downloadLink,
   effectiveSaveMode,
@@ -169,6 +171,7 @@ export default function SaveLinkCommand(
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [isInspecting, setIsInspecting] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [progress, setProgress] = useState<string>();
   const activeRunAbortRef = useRef<AbortController | null>(null);
   const inspectReqIdRef = useRef<number>(0);
   const batchUrls = extractUrlInputs(urlInput);
@@ -889,6 +892,17 @@ export default function SaveLinkCommand(
         return;
       }
 
+      const runOptions = {
+        binaryPath: prefs.linkgetPath,
+        signal: runController.signal,
+        detachOnAbort: true,
+        onProgress(event: DownloadProgress) {
+          const text = progressText(event, formatBytes(event.bytes));
+          setProgress(text);
+          toast.message = text;
+        },
+      };
+
       if (prepared.kind === "batch") {
         toast.title = `Downloading ${prepared.urls.length} Links…`;
         toast.message = "Safe to close Raycast — batch continues in background";
@@ -909,11 +923,7 @@ export default function SaveLinkCommand(
             livePhotos: prepared.pairLivePhotos,
             browser,
           },
-          {
-            binaryPath: prefs.linkgetPath,
-            signal: runController.signal,
-            detachOnAbort: true,
-          },
+          runOptions,
         );
 
         if (!batchRes.ok && (!batchRes.items || batchRes.items.length === 0)) {
@@ -979,11 +989,7 @@ export default function SaveLinkCommand(
           livePhotos: prepared.pairLivePhotos,
           browser,
         },
-        {
-          binaryPath: prefs.linkgetPath,
-          signal: runController.signal,
-          detachOnAbort: true,
-        },
+        runOptions,
       );
 
       if (
@@ -1005,11 +1011,7 @@ export default function SaveLinkCommand(
             livePhotos: false,
             browser,
           },
-          {
-            binaryPath: prefs.linkgetPath,
-            signal: runController.signal,
-            detachOnAbort: true,
-          },
+          runOptions,
         );
       }
 
@@ -1055,6 +1057,7 @@ export default function SaveLinkCommand(
       );
     } finally {
       if (activeRunAbortRef.current === runController) {
+        setProgress(undefined);
         setIsSubmitting(false);
       }
     }
@@ -1104,6 +1107,7 @@ export default function SaveLinkCommand(
         </ActionPanel>
       }
     >
+      {progress && <Form.Description title="Progress" text={progress} />}
       <Form.TextArea
         id="url"
         title="URLs or Share Text"

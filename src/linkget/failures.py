@@ -409,6 +409,9 @@ def classify(error, *, phase=None):
     if code in {401, 403} or observed('access_refused', r'HTTP(?: Error)?[ :]+(?:401|403)|forbidden|blocked by network security'):
         return Failure('access_refused', 'Access refused', message,
                        'Open the post yourself to check access or website verification. The response does not establish expired login.')
+    if message == "No downloadable media on this X post or its direct quote.":
+        return Failure('unavailable', 'No media found', message,
+                       'Check whether the original or quoted post has visible media. Try the media post link directly.')
     if code in {404, 410} or observed('unavailable', r'HTTP(?: Error)?[ :]+(?:404|410)|unavailable, deleted, or private|video unavailable|post (?:is )?(?:deleted|unavailable)|expired (?:share )?link'):
         return Failure('unavailable', 'Unavailable', message,
                        'Check that the post still opens, or copy a fresh full share link; the server did not provide the requested resource.')

@@ -852,6 +852,43 @@ class CLIAndMCPArticleIntegrationTests(unittest.TestCase):
         self.assertEqual(json.loads(out)['saved_count'], 1)
         self.assertEqual((folder / 'photo.png').read_bytes(), image)
 
+    def test_empty_x_post_only_falls_back_to_its_direct_quote(self):
+        folder = self.root / 'downloads'
+        parent = '2345678901234567890'
+        modes = []
+
+        def run_engine(command, **kwargs):
+            directory = Path(command[command.index('--directory') + 1])
+            quoted = 'extractor.twitter.quoted=true' in command
+            modes.append(quoted)
+            if not quoted:
+                (directory / 'info.json').write_text(json.dumps({'tweet_id': int(parent), 'count': 0, 'quoted_id': 0}))
+            else:
+                self.assertEqual(command[command.index('--post-filter') + 1], 'quote_id == ' + parent)
+                self.assertNotIn('--write-info-json', command)
+                if available:
+                    (directory / 'quote.png').write_bytes(image)
+                    (directory / 'quote.png.json').write_text(json.dumps({
+                        'tweet_id': 123, 'quote_id': int(parent), 'num': 1, 'count': 1,
+                    }))
+            return CompletedProcess(command, 0)
+
+        image = base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+        )
+        for available in (False, True):
+            modes.clear()
+            with patch.object(cli, 'find_tool', return_value='gallery-dl'), patch.object(cli, 'run_process', side_effect=run_engine):
+                code, out, err = self.run_cli(
+                    f'https://x.com/example/status/{parent}', '--folder', str(folder), '--browser', 'none', '--json',
+                )
+            self.assertEqual(modes, [False, True])
+            self.assertEqual(code, 0 if available else 1, err + out)
+            if available:
+                self.assertEqual((folder / 'quote.png').read_bytes(), image)
+            else:
+                self.assertEqual(json.loads(out)['error']['category'], 'unavailable')
+
     def test_x_article_photo_default_stages_privately_and_unified_overrides(self):
         out_root = self.root / 'articles'
         url = 'https://x.com/404jsh/article/2124506790020948428'

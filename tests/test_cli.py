@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 from media_stub import uninspected
 
-from linkget import accounts, cli, output
+from linkget import accounts, cli, output, progress
 
 
 class CommandTests(unittest.TestCase):
@@ -164,6 +164,29 @@ class CommandTests(unittest.TestCase):
             for name in ("clip.f1.mp4.part", "clip.f1.mp4", "clip.f2.m4a.part"):
                 (root / name).unlink()
             self.assertEqual(cli.downloaded_bytes(root), 520)
+
+    def test_progress_uses_only_complete_numeric_samples_and_preserves_the_log_offset(self):
+        with tempfile.TemporaryFile() as log:
+            meter = progress.Meter(log)
+            log.write(b"diagnostic 75%\nLG-P 10 NA\n")
+            log.flush()
+            self.assertIsNone(meter.percent(10, 0))
+            log.write(b"LG-P 30 120\nLG-P 60 120")
+            log.flush()
+            end = log.tell()
+            self.assertEqual(meter.percent(30, 0), 25)
+            self.assertEqual(log.tell(), end)
+            log.write(b"\n")
+            log.flush()
+            self.assertEqual(meter.percent(60, 0), 50)
+        with progress.Meter() as meter:
+            progress.plan(3)
+            self.assertEqual(meter.percent(120, 1), 33)
+        with progress.Meter() as meter:
+            expect = progress.plan(1)
+            expect(type("Response", (), {"headers": {"Content-Length": "120"}})())
+            self.assertEqual(meter.percent(60, 0), 50)
+            self.assertLess(meter.percent(120, 1), 100)
 
     def test_summary_counts_only_newly_saved_media(self):
         from subprocess import CompletedProcess

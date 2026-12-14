@@ -1,5 +1,5 @@
 """Terminal presentation shared by single and batch downloads."""
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 import os
 from pathlib import Path
 import re
@@ -10,9 +10,11 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 if __package__:
+    from . import progress, jobs
     from .runtime import _batch, batch_lock, check_batch_cancelled, json_mode, non_interactive, quiet_status
     from .media import AUDIO, MEDIA, VIDEO
 else:
+    import progress, jobs
     from runtime import _batch, batch_lock, check_batch_cancelled, json_mode, non_interactive, quiet_status
     from media import AUDIO, MEDIA, VIDEO
 
@@ -71,22 +73,36 @@ def format_size(size):
 
 
 
-def downloaded_bytes(directory):
+def _downloaded(directory):
     """Estimate bytes written, excluding sidecars and duplicate merge outputs."""
     sizes = {}
+    complete = 0
     with os.scandir(directory) as entries:
         for entry in entries:
             name = entry.name.removesuffix(".part")
             if ".temp." in name or Path(name).suffix.lower() not in MEDIA | AUDIO:
                 continue
             try:
-                if entry.is_file():
+                if entry.is_file(follow_symlinks=False):
+                    complete += not entry.name.endswith(".part")
                     sizes[name] = max(sizes.get(name, 0), entry.stat().st_size)
             except FileNotFoundError:
                 # Downloaders rename completed parts and delete merged tracks.
                 continue
     track_stems = {match[1] for name in sizes if (match := re.fullmatch(r"(.+)\.f[^.]+\.[^.]+", name))}
-    return sum(size for name, size in sizes.items() if Path(name).stem not in track_stems)
+    return sum(size for name, size in sizes.items() if Path(name).stem not in track_stems), complete
+
+
+def downloaded_bytes(directory):
+    return _downloaded(directory)[0]
+
+
+def measurement(directory, meter):
+    try:
+        size, complete = _downloaded(directory)
+    except OSError:
+        size, complete = 0, 0
+    return size, meter.percent(size, complete) if meter else None
 
 
 
@@ -183,11 +199,11 @@ class BatchPanel:
             self.rows[index] = {"name": name, "phase": "Queued", "started": None, "finished": None,
                                 "directory": None, "summary": "", "media": "", "warning": "", "error": ""}
 
-    def phase(self, index, label, directory=None):
+    def phase(self, index, label, directory=None, meter=None):
         row = self.rows[index]
         if row["started"] is None:
             row["started"] = time.monotonic()
-        row.update(phase=label, directory=directory)
+        row.update(phase=label, directory=directory, meter=meter)
 
     def capture(self, index, label, value, color, stream):
         if self.suspended:
@@ -262,10 +278,8 @@ class BatchPanel:
                 detail = ("Photos import" if self.destination == "Photos" else "Folder save")
             if phase not in {"Done", "Failed", "Cancelled", "Queued"}:
                 if row["directory"] is not None:
-                    try:
-                        detail = format_size(downloaded_bytes(row["directory"]))
-                    except OSError:
-                        pass
+                    size, percent = measurement(row["directory"], row.get("meter"))
+                    detail = f"{progress.bar(percent, 8)}  {format_size(size)}"
             if row["warning"]:
                 detail += (" · " if detail else "") + "! " + row["warning"]
             marker = "✓" if phase == "Done" else "!" if phase == "Failed" else "·" if phase in {"Queued", "Waiting", "Cancelled"} else "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[int(now * 5) % 10]
@@ -359,18 +373,30 @@ def saving_activity(label):
 
 
 @contextmanager
-def activity(label, media_dir=None):
+def activity(label, media_dir=None, *, log=None):
+    state = getattr(_batch, "state", None)
+    terminal = bool(state.get("panel")) if state else (
+        not quiet_status() and not non_interactive() and sys.stdout.isatty() and os.environ.get("TERM") != "dumb")
+    current = jobs.current() if progress.enabled() else None
+    measure = media_dir is not None and (terminal or current)
+    with progress.Meter(log) if measure else nullcontext() as meter:
+        with _activity(label, media_dir, meter, terminal, current):
+            yield meter
+
+
+@contextmanager
+def _activity(label, media_dir, meter, terminal, current):
     """Animate one temporary line while work runs, then clear it on every exit."""
     stream = sys.stdout
     if getattr(_batch, "state", None):
         check_batch_cancelled()
         state = _batch.state
         key = _batch.item[0]
-        entry = {"phase": label, "started": time.monotonic(), "directory": media_dir}
+        entry = {"phase": label, "started": time.monotonic(), "directory": media_dir, "meter": meter}
         with state["output"]:
             state["progress"][key] = entry
             if state.get("panel"):
-                state["panel"].phase(key, label, media_dir)
+                state["panel"].phase(key, label, media_dir, meter)
         status(label, "Working...")
         try:
             yield
@@ -381,7 +407,9 @@ def activity(label, media_dir=None):
                 if state["progress"].get(key) is entry:
                     state["progress"].pop(key, None)
         return
-    if quiet_status() or non_interactive() or not stream.isatty() or os.environ.get("TERM") == "dumb":
+    if current and not meter:
+        progress.emit(current[0], label)
+    if not terminal and not meter:
         status(label, "Working...")
         yield
         return
@@ -395,13 +423,23 @@ def activity(label, media_dir=None):
     def animate():
         frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
         index = 0
-        size = ""
+        size, percent = 0, None
         while not stopped.is_set():
             elapsed = int(time.monotonic() - started)
-            if media_dir is not None and index % 3 == 0:
-                size = f"~{format_size(downloaded_bytes(media_dir))} · "
-            stream.write(f"\r\033[2K  {field} {frames[index % len(frames)]} {size}{elapsed}s")
-            stream.flush()
+            if meter and index % 3 == 0:
+                size, percent = measurement(media_dir, meter)
+                if current:
+                    progress.emit(current[0], label, size, percent)
+            if terminal:
+                detail = frames[index % len(frames)]
+                if meter:
+                    detail = f"{progress.bar(percent, 16)}  {format_size(size)} ·"
+                width = shutil.get_terminal_size((80, 24)).columns - 1
+                line = f"  {field} {detail} {elapsed}s"
+                if cell_width(cell_text(line)) > width:
+                    line = fit_cell(f"{label} {detail} {elapsed}s", width)
+                stream.write(f"\r\033[2K{line}")
+                stream.flush()
             index += 1
             stopped.wait(0.1)
 
@@ -413,5 +451,6 @@ def activity(label, media_dir=None):
         stopped.set()
         if worker.ident is not None:
             worker.join()
-        stream.write("\r\033[2K")
-        stream.flush()
+        if terminal:
+            stream.write("\r\033[2K")
+            stream.flush()

@@ -63,6 +63,8 @@ Video mode can try sites beyond the list below. Availability depends on your ins
 
 ![Terminal recording of LinkGet archiving a web page and listing the saved files](docs/demos/save-article.gif)
 
+Interactive downloads show the current file’s progress or the number of completed gallery items. When the total is unknown, the bar moves alongside the size on disk. Raycast shows progress in Save Link and Status Board. For X posts without attachments, LinkGet checks the directly quoted post after ruling out an Article.
+
 ## Core Commands
 
 | Command | Purpose |

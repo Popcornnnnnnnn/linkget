@@ -26,6 +26,7 @@ import {
   extractUrlInputs,
   isArticleFolderRequiredError,
   isArticleInspectTarget,
+  latestProgress,
   normalizeLinkgetError,
   parseLinkgetJson,
   resolveDefaultDownloadTarget,
@@ -51,6 +52,7 @@ import {
   formatMachineFilenameTitle,
   inferTitleFromArchiveFolder,
   isPhotosLibraryFile,
+  progressText,
   shortenHomePath,
   summarizeMediaFiles,
 } from "../src/lib/task-format.ts";
@@ -1008,4 +1010,15 @@ printf '{"ok":true,"status":"completed"}\\n'
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("progress ignores diagnostics and torn writes and distinguishes unknown totals from batches", () => {
+  const sample = { id: "20260101T123456-abcdef123456", phase: "Downloading", bytes: 512, percent: 50, done: 0, total: 1 };
+  const line = "linkget-progress " + JSON.stringify(sample);
+  assert.equal(latestProgress(line), undefined);
+  assert.deepEqual(latestProgress("private diagnostics\n" + line + "\nlinkget-progress {"), sample);
+  assert.equal(latestProgress(line.replace('"percent":50', '"percent":150') + "\n"), undefined);
+  assert.match(progressText(sample, "512 B"), /██████░░░░░░ +50% +512 B/);
+  assert.doesNotMatch(progressText({ ...sample, percent: null }, "512 B"), /%/);
+  assert.match(progressText({ ...sample, done: 1, total: 2 }, "512 B"), /1\/2 saved/);
 });
