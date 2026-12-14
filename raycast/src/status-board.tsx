@@ -3,8 +3,10 @@ import {
   ActionPanel,
   Alert,
   Color,
+  Detail,
   confirmAlert,
   getPreferenceValues,
+  environment,
   Icon,
   Keyboard,
   LaunchType,
@@ -20,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { useCallback, useEffect, useState } from "react";
 import { pathToFileURL } from "node:url";
+import { progressMarkdown, progressRing, progressLabel } from "./lib/progress";
 import { ArticleReaderDetail } from "./components/ArticleReaderDetail";
 import {
   detectArticleArchive,
@@ -31,7 +34,6 @@ import {
 import {
   detectArticleFolderFromFiles,
   formatMachineFilenameTitle,
-  progressText,
   inferTitleFromArchiveFolder,
   isPhotosLibraryFile,
   type MediaSummary,
@@ -49,6 +51,7 @@ import {
   resolveEffectiveArticleFolder,
   resolveLinkgetBinary,
   retryTask,
+  type DownloadProgress,
   runningProgress,
   runClean,
   setArticleFolderConfig,
@@ -615,24 +618,16 @@ export default function StatusBoardCommand() {
     void refresh();
   }, [refresh]);
 
-  const [live, setLive] = useState(new Map<string, string>());
+  const [live, setLive] = useState(new Map<string, DownloadProgress>());
   const running = entries.some(
     ({ task }) => task.kind === "download" && task.status === "running",
   );
   useEffect(() => {
     if (!running || isLoading) return;
     const controller = new AbortController();
-    const poll = setInterval(() => {
-      const events = runningProgress();
-      setLive(
-        new Map(
-          Array.from(events, ([id, e]) => [
-            id,
-            progressText(e, formatBytes(e.bytes)),
-          ]),
-        ),
-      );
-    }, 500);
+    const sample = () => setLive(runningProgress());
+    sample();
+    const poll = setInterval(sample, 500);
     let timer: ReturnType<typeof setTimeout>;
     const update = async () => {
       try {
@@ -669,6 +664,7 @@ export default function StatusBoardCommand() {
     };
   }, [running, isLoading, prefs.linkgetPath, entries, refresh]);
 
+  const [retry, setRetry] = useState<DownloadProgress>();
   const handleRetry = async (taskId: string) => {
     const toast = await showToast({
       style: Toast.Style.Animated,
@@ -678,7 +674,8 @@ export default function StatusBoardCommand() {
       const res = await retryTask(taskId, {
         binaryPath: prefs.linkgetPath,
         onProgress: (e) => {
-          toast.message = progressText(e, formatBytes(e.bytes));
+          toast.message = progressLabel(e);
+          setRetry(e);
         },
       });
       toast.message = undefined;
@@ -702,6 +699,8 @@ export default function StatusBoardCommand() {
       toast.style = Toast.Style.Failure;
       toast.title = "Retry Failed";
       toast.message = error instanceof Error ? error.message : String(error);
+    } finally {
+      setRetry(undefined);
     }
   };
 
@@ -896,7 +895,7 @@ export default function StatusBoardCommand() {
   const showTasks = filter !== "system";
   const isFullSystemView = filter === "system";
 
-  const filteredTasks = showTasks
+  const matching = showTasks
     ? entries.filter((entry) => {
         if (filter === "articles") return entry.isArticle;
         if (filter === "media")
@@ -913,6 +912,19 @@ export default function StatusBoardCommand() {
       })
     : [];
 
+  if (retry) {
+    return (
+      <Detail
+        navigationTitle="Retry Download"
+        markdown={progressMarkdown(retry, environment.appearance, formatBytes)}
+      />
+    );
+  }
+
+  const active = matching.filter(
+    ({ task }) => task.kind === "download" && task.status === "running",
+  );
+  const filteredTasks = matching.filter((entry) => !active.includes(entry));
   const binaryPath = resolveLinkgetBinary(prefs.linkgetPath);
   const effectiveArticleFolder = resolveEffectiveArticleFolder(prefs, config);
   const tools = doctor?.tools ? Object.entries(doctor.tools) : [];
@@ -1038,7 +1050,7 @@ export default function StatusBoardCommand() {
     </ActionPanel.Section>
   );
 
-  const isEmptyAll = !showTasks || filteredTasks.length === 0;
+  const isEmptyAll = !showTasks || matching.length === 0;
 
   return (
     <List
@@ -1116,6 +1128,71 @@ export default function StatusBoardCommand() {
         />
       ) : (
         <>
+          {active.length > 0 && (
+            <List.Section title="In Progress">
+              {active.map(({ task, displayTitle, isPhotos }) => {
+                if (task.kind !== "download") return null;
+                const event = live.get(task.id);
+                const destination = isPhotos
+                  ? "Apple Photos"
+                  : shortenHomePath(
+                      task.items[0]?.destination || task.destination,
+                    );
+                const title =
+                  task.total_items > 1
+                    ? `${task.total_items} links`
+                    : event?.source ||
+                      (isPhotos ? "Apple Photos" : displayTitle);
+                return (
+                  <List.Item
+                    key={task.id}
+                    title={title}
+                    icon={
+                      event?.percent != null
+                        ? {
+                            source: progressRing(event.percent),
+                            fallback: Icon.CircleProgress,
+                          }
+                        : {
+                            source: Icon.ArrowDownCircle,
+                            tintColor: Color.Blue,
+                          }
+                    }
+                    accessories={[
+                      { text: event ? progressLabel(event) : "Running" },
+                    ]}
+                    detail={
+                      <List.Item.Detail
+                        markdown={
+                          event
+                            ? progressMarkdown(
+                                event,
+                                environment.appearance,
+                                formatBytes,
+                                true,
+                              )
+                            : "## Downloading…"
+                        }
+                        metadata={
+                          <List.Item.Detail.Metadata>
+                            <List.Item.Detail.Metadata.Label
+                              title="Destination"
+                              text={destination}
+                            />
+                            <List.Item.Detail.Metadata.Label
+                              title="Started"
+                              text={formatTaskDate(task.id) || ""}
+                            />
+                          </List.Item.Detail.Metadata>
+                        }
+                      />
+                    }
+                    actions={<ActionPanel>{commonBoardActions}</ActionPanel>}
+                  />
+                );
+              })}
+            </List.Section>
+          )}
           {filter === "all" && (doctor || config || cleanPreview) && (
             <List.Section title="System">
               <List.Item
@@ -1252,9 +1329,7 @@ export default function StatusBoardCommand() {
                   accessories.push({
                     tag: {
                       value:
-                        entry.task.status === "queued"
-                          ? "Queued"
-                          : (live.get(entry.task.id) ?? "Running"),
+                        entry.task.status === "queued" ? "Queued" : "Running",
                       color: Color.Blue,
                     },
                   });

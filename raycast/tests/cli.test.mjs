@@ -1,3 +1,4 @@
+import { progressLabel, progressMarkdown } from "../src/lib/progress.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -52,7 +53,6 @@ import {
   formatMachineFilenameTitle,
   inferTitleFromArchiveFolder,
   isPhotosLibraryFile,
-  progressText,
   shortenHomePath,
   summarizeMediaFiles,
 } from "../src/lib/task-format.ts";
@@ -1018,7 +1018,11 @@ test("progress ignores diagnostics and torn writes and distinguishes unknown tot
   assert.equal(latestProgress(line), undefined);
   assert.deepEqual(latestProgress("private diagnostics\n" + line + "\nlinkget-progress {"), sample);
   assert.equal(latestProgress(line.replace('"percent":50', '"percent":150') + "\n"), undefined);
-  assert.match(progressText(sample, "512 B"), /██████░░░░░░ +50% +512 B/);
-  assert.doesNotMatch(progressText({ ...sample, percent: null }, "512 B"), /%/);
-  assert.match(progressText({ ...sample, done: 1, total: 2 }, "512 B"), /1\/2 saved/);
+  assert.equal(progressLabel(sample), "50%");
+  assert.equal(progressLabel({ ...sample, percent: null }), "Downloading");
+  assert.equal(progressLabel({ ...sample, done: 1, total: 2 }), "1/2");
+  const markdown = progressMarkdown(sample, "light", formatBytes, true);
+  assert.match(markdown, /50% · 512 B/);
+  const svg = Buffer.from(markdown.split("base64,")[1].slice(0, -1), "base64").toString();
+  assert.match(svg, /width="208" height="8" rx="4"/);
 });

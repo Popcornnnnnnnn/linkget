@@ -102,7 +102,10 @@ def measurement(directory, meter):
         size, complete = _downloaded(directory)
     except OSError:
         size, complete = 0, 0
-    return size, meter.percent(size, complete) if meter else None
+    if not meter:
+        return size, None
+    meter.observe(size)
+    return size, meter.percent(size, complete)
 
 
 
@@ -373,13 +376,13 @@ def saving_activity(label):
 
 
 @contextmanager
-def activity(label, media_dir=None, *, log=None):
+def activity(label, media_dir=None, *, log=None, source=None):
     state = getattr(_batch, "state", None)
     terminal = bool(state.get("panel")) if state else (
         not quiet_status() and not non_interactive() and sys.stdout.isatty() and os.environ.get("TERM") != "dumb")
     current = jobs.current() if progress.enabled() else None
     measure = media_dir is not None and (terminal or current)
-    with progress.Meter(log) if measure else nullcontext() as meter:
+    with progress.Meter(log, source) if measure else nullcontext() as meter:
         with _activity(label, media_dir, meter, terminal, current):
             yield meter
 
@@ -429,11 +432,12 @@ def _activity(label, media_dir, meter, terminal, current):
             if meter and index % 3 == 0:
                 size, percent = measurement(media_dir, meter)
                 if current:
-                    progress.emit(current[0], label, size, percent)
+                    progress.emit(current[0], label, size, percent, meter)
             if terminal:
                 detail = frames[index % len(frames)]
                 if meter:
-                    detail = f"{progress.bar(percent, 16)}  {format_size(size)} ·"
+                    rate = f"  {format_size(meter.speed)}/s" if meter.speed else ""
+                    detail = f"{progress.bar(percent, 16)}  {format_size(size)}{rate} ·"
                 width = shutil.get_terminal_size((80, 24)).columns - 1
                 line = f"  {field} {detail} {elapsed}s"
                 if cell_width(cell_text(line)) > width:

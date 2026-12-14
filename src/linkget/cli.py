@@ -2230,7 +2230,8 @@ def download(args, setup_results, records=None, media_consumer=None):
                         quality = selected_quality(info_path, audio_only=True) if audio_mode else selected_quality(info_path)
                         if quality:
                             status("Quality", quality)
-                    with activity("Downloading", media_dir, log=log if command else None) as meter:
+                    with activity("Downloading", media_dir, log=log if command else None,
+                                  source=site if domain else "Video") as meter:
                         if engine in {"douyin", "xiaohongshu", "kuaishou", "pixiv"}:
                             try:
                                 if engine == "douyin":

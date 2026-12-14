@@ -1,4 +1,5 @@
 """Read-only download measurements, separate from durable transfer receipts."""
+from collections import deque
 from contextvars import ContextVar
 import json
 import os
@@ -24,7 +25,10 @@ def plan(count):
 
 
 class Meter:
-    def __init__(self, log=None):
+    def __init__(self, log=None, source=None):
+        self.source = source
+        self.samples = deque(maxlen=6)
+        self.speed = 0
         self.log = log
         self.total = None
         self.files = None
@@ -47,6 +51,14 @@ class Meter:
             mode = {"start": "\nLG-P 0 0\n", "success": "{}\n", "skip": "# {}\n",
                     "progress": "\nLG-P 0 0\n", "progress-total": "\nLG-P {3} 100\n"}
             command[1:1] = ["-o", "output.mode=" + json.dumps(mode), "-o", "downloader.http.progress=0.25"]
+
+    def observe(self, size):
+        now = time.monotonic()
+        if self.samples and size < self.samples[-1][1]:
+            self.samples.clear()
+        self.samples.append((now, size))
+        start, baseline = self.samples[0]
+        self.speed = int((size - baseline) / (now - start)) if now - start >= 0.5 else 0
 
     def percent(self, size, complete):
         if self.total:
@@ -80,12 +92,14 @@ def enabled():
     return os.environ.get("LINKGET_PROGRESS") == "1"
 
 
-def emit(journal, phase, size=0, percent=None):
+def emit(journal, phase, size=0, percent=None, meter=None):
     rows = journal.data["items"]
     done = sum(row["status"] == "completed" for row in rows)
     if len(rows) > 1:
         percent = done * 100 // len(rows)
     event = dict(id=journal.identifier, phase=phase, bytes=size, percent=percent, done=done, total=len(rows))
+    if meter:
+        event.update(source=meter.source, speed=meter.speed)
     try:
         print("linkget-progress " + json.dumps(event), file=sys.stderr, flush=True)
     except OSError:

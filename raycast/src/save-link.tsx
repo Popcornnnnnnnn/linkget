@@ -2,6 +2,8 @@ import {
   Action,
   ActionPanel,
   Clipboard,
+  Detail,
+  environment,
   Form,
   getPreferenceValues,
   Icon,
@@ -15,7 +17,7 @@ import {
   Keyboard,
 } from "@raycast/api";
 import { useEffect, useRef, useState } from "react";
-import { progressText } from "./lib/task-format";
+import { progressLabel, progressMarkdown } from "./lib/progress";
 import { ResultDetail } from "./components/ResultDetail";
 import { formatBytes, formatDuration } from "./lib/articles";
 import { getFrontmostBrowserUrl } from "./lib/browser";
@@ -171,7 +173,7 @@ export default function SaveLinkCommand(
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [isInspecting, setIsInspecting] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [progress, setProgress] = useState<string>();
+  const [progress, setProgress] = useState<DownloadProgress>();
   const activeRunAbortRef = useRef<AbortController | null>(null);
   const inspectReqIdRef = useRef<number>(0);
   const batchUrls = extractUrlInputs(urlInput);
@@ -897,9 +899,8 @@ export default function SaveLinkCommand(
         signal: runController.signal,
         detachOnAbort: true,
         onProgress(event: DownloadProgress) {
-          const text = progressText(event, formatBytes(event.bytes));
-          setProgress(text);
-          toast.message = text;
+          setProgress(event);
+          toast.message = progressLabel(event);
         },
       };
 
@@ -1063,6 +1064,29 @@ export default function SaveLinkCommand(
     }
   };
 
+  if (progress) {
+    return (
+      <Detail
+        navigationTitle="Linkget — Save Link"
+        markdown={
+          progressMarkdown(progress, environment.appearance, formatBytes) +
+          "\n\n" +
+          previewText +
+          "\n\nYou can close Raycast and follow the download in Status Board."
+        }
+        actions={
+          <ActionPanel>
+            <Action
+              title="Open Status Board"
+              icon={Icon.List}
+              onAction={openStatusBoardCommand}
+            />
+          </ActionPanel>
+        }
+      />
+    );
+  }
+
   return (
     <Form
       isLoading={isInspecting || isSubmitting}
@@ -1107,7 +1131,6 @@ export default function SaveLinkCommand(
         </ActionPanel>
       }
     >
-      {progress && <Form.Description title="Progress" text={progress} />}
       <Form.TextArea
         id="url"
         title="URLs or Share Text"

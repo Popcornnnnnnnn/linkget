@@ -211,7 +211,8 @@ def _run(args, pairs, records, download, first_run, status, journal):
                         size, percent = 0, None
                         if entry and entry["meter"]:
                             size, percent = measurement(entry["directory"], entry["meter"])
-                        progress.emit(journal, entry["phase"] if entry else "Downloading", size, percent)
+                        progress.emit(journal, entry["phase"] if entry else "Downloading",
+                                      size, percent, entry["meter"] if entry else None)
                     for index, entry in ([] if panel or events else list(state["progress"].items())):
                         _batch.state, _batch.item = state, (index, len(journal.data["items"]))
                         try:

@@ -611,6 +611,8 @@ export interface DownloadProgress {
   phase: string;
   bytes: number;
   percent: number | null;
+  speed?: number;
+  source?: string | null;
   done: number;
   total: number;
 }
@@ -634,6 +636,11 @@ export function latestProgress(text: string): DownloadProgress | undefined {
       [event.bytes, event.done, event.total].every(
         (n) => Number.isSafeInteger(n) && n >= 0,
       ) &&
+      (event.source == null ||
+        (typeof event.source === "string" &&
+          /^[a-zA-Z0-9 .-]{1,60}$/.test(event.source))) &&
+      (event.speed == null ||
+        (Number.isSafeInteger(event.speed) && event.speed >= 0)) &&
       event.total > 0 &&
       event.done <= event.total &&
       (event.percent === null ||
