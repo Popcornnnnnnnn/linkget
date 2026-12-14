@@ -606,7 +606,54 @@ export function isArticleFolderRequiredError(
   );
 }
 
+export interface DownloadProgress {
+  id: string;
+  phase: string;
+  bytes: number;
+  percent: number | null;
+  speed?: number;
+  source?: string | null;
+  done: number;
+  total: number;
+}
+
+const progressPrefix = "linkget-progress ";
+
+export function latestProgress(text: string): DownloadProgress | undefined {
+  const lines = text.split("\n");
+  lines.pop(); // The last write may still be in flight.
+  for (const line of lines.reverse()) {
+    if (!line.startsWith(progressPrefix)) continue;
+    const event = tryParseJsonLine(
+      line.slice(progressPrefix.length),
+    ) as DownloadProgress;
+    if (
+      event &&
+      typeof event.id === "string" &&
+      /^\d{8}T\d{6}-[a-f0-9]{12}$/.test(event.id) &&
+      typeof event.phase === "string" &&
+      /^[a-zA-Z ]{1,40}$/.test(event.phase) &&
+      [event.bytes, event.done, event.total].every(
+        (n) => Number.isSafeInteger(n) && n >= 0,
+      ) &&
+      (event.source == null ||
+        (typeof event.source === "string" &&
+          /^[a-zA-Z0-9 .-]{1,60}$/.test(event.source))) &&
+      (event.speed == null ||
+        (Number.isSafeInteger(event.speed) && event.speed >= 0)) &&
+      event.total > 0 &&
+      event.done <= event.total &&
+      (event.percent === null ||
+        (Number.isInteger(event.percent) &&
+          event.percent >= 0 &&
+          event.percent <= 100))
+    )
+      return event;
+  }
+}
+
 export interface RunCommandOptions {
+  onProgress?: (event: DownloadProgress) => void;
   binaryPath?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -874,11 +921,25 @@ export function inspectUrl(
 
 const MAX_DETACHED_FILES_SCAN = 200;
 
+function outputDirectory(): string {
+  const dir = path.join(os.tmpdir(), "linkget-raycast");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(dir);
+  if (
+    !stat.isDirectory() ||
+    stat.uid !== process.getuid?.() ||
+    stat.mode & 0o077
+  ) {
+    throw new Error("Linkget needs a private temporary directory.");
+  }
+  return dir;
+}
+
 export function cleanupStaleDetachedOutputFiles(
   maxAgeMs = 60 * 60 * 1000,
 ): void {
   try {
-    const tmpDir = os.tmpdir();
+    const tmpDir = outputDirectory();
     const now = Date.now();
     let checked = 0;
     for (const name of fs.readdirSync(tmpDir)) {
@@ -954,6 +1015,7 @@ export async function runLinkgetJsonDetached<T>(
   const timeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
   const cwd = options.cwd || os.homedir();
   const env = augmentedEnv(options.env ?? process.env);
+  if (options.onProgress) env.LINKGET_PROGRESS = "1";
   const detachOnAbort = options.detachOnAbort !== false;
 
   if (options.signal?.aborted) {
@@ -965,7 +1027,7 @@ export async function runLinkgetJsonDetached<T>(
   cleanupStaleDetachedOutputFiles();
 
   const runId = crypto.randomUUID();
-  const tmpDir = os.tmpdir();
+  const tmpDir = outputDirectory();
   const outPath = path.join(tmpDir, `linkget-raycast-${runId}.out`);
   const errPath = path.join(tmpDir, `linkget-raycast-${runId}.err`);
 
@@ -973,8 +1035,8 @@ export async function runLinkgetJsonDetached<T>(
   let errFd: number | undefined;
   let child: ChildProcess;
   try {
-    outFd = fs.openSync(outPath, "w", 0o600);
-    errFd = fs.openSync(errPath, "w", 0o600);
+    outFd = fs.openSync(outPath, "wx", 0o600);
+    errFd = fs.openSync(errPath, "wx", 0o600);
     child = spawn(binary, args, {
       cwd,
       env,
@@ -1000,7 +1062,15 @@ export async function runLinkgetJsonDetached<T>(
     let detachedToBackground = false;
     let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
 
+    const poll =
+      options.onProgress &&
+      setInterval(() => {
+        const event = latestProgress(readBoundedFileUtf8(errPath, 4096));
+        if (event) options.onProgress?.(event);
+      }, 250);
+
     const cleanup = () => {
+      clearInterval(poll);
       if (timeoutTimer) {
         clearTimeout(timeoutTimer);
       }
@@ -1078,7 +1148,10 @@ export async function runLinkgetJsonDetached<T>(
       settled = true;
       cleanup();
       const stdout = readBoundedFileUtf8(outPath, MAX_OUTPUT_BYTES);
-      const stderr = readBoundedFileUtf8(errPath, MAX_OUTPUT_BYTES);
+      const stderr = readBoundedFileUtf8(errPath, MAX_OUTPUT_BYTES)
+        .split("\n")
+        .filter((line) => !line.startsWith(progressPrefix))
+        .join("\n");
       tryUnlink(outPath);
       tryUnlink(errPath);
       try {
@@ -1088,6 +1161,30 @@ export async function runLinkgetJsonDetached<T>(
       }
     });
   });
+}
+
+export function runningProgress(): Map<string, DownloadProgress> {
+  const events = new Map<string, DownloadProgress>();
+  const modified = new Map<string, number>();
+  try {
+    const dir = outputDirectory();
+    const names = fs
+      .readdirSync(dir)
+      .filter((name) => /^linkget-raycast-[a-f0-9-]+\.err$/.test(name));
+    for (const name of names.slice(0, MAX_DETACHED_FILES_SCAN)) {
+      const file = path.join(dir, name);
+      const event = latestProgress(readBoundedFileUtf8(file, 4096));
+      if (!event) continue;
+      const time = fs.lstatSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+      if (time > (modified.get(event.id) ?? 0)) {
+        modified.set(event.id, time);
+        events.set(event.id, event);
+      }
+    }
+  } catch {
+    // A missing temporary log must not hide the task itself.
+  }
+  return events;
 }
 
 function spawnBackgroundCommand(
@@ -1100,12 +1197,24 @@ function spawnBackgroundCommand(
 
   return new Promise<{ pid?: number }>((resolve, reject) => {
     let settled = false;
-    const child = spawn(binary, args, {
-      cwd,
-      env,
-      detached: true,
-      stdio: "ignore",
-    });
+    cleanupStaleDetachedOutputFiles();
+    const errPath = path.join(
+      outputDirectory(),
+      `linkget-raycast-${crypto.randomUUID()}.err`,
+    );
+    const fd = fs.openSync(errPath, "wx", 0o600);
+    let child: ChildProcess;
+    try {
+      child = spawn(binary, args, {
+        cwd,
+        env: { ...env, LINKGET_PROGRESS: "1" },
+        detached: true,
+        stdio: ["ignore", "ignore", fd],
+      });
+    } finally {
+      fs.closeSync(fd);
+    }
+    child.once("close", () => tryUnlink(errPath));
 
     child.once("error", (error: NodeJS.ErrnoException) => {
       if (settled) {
@@ -1205,7 +1314,7 @@ export function retryTask(
   taskId: string,
   runOpts: RunCommandOptions = {},
 ): Promise<RetryResponse> {
-  return runLinkgetJson<RetryResponse>(
+  return runLinkgetJsonDetached<RetryResponse>(
     ["retry", taskId, "--non-interactive", "--json"],
     {
       ...runOpts,

@@ -1,3 +1,4 @@
+import { progressLabel, progressMarkdown } from "../src/lib/progress.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,6 +27,7 @@ import {
   extractUrlInputs,
   isArticleFolderRequiredError,
   isArticleInspectTarget,
+  latestProgress,
   normalizeLinkgetError,
   parseLinkgetJson,
   resolveDefaultDownloadTarget,
@@ -1008,4 +1010,19 @@ printf '{"ok":true,"status":"completed"}\\n'
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("progress ignores diagnostics and torn writes and distinguishes unknown totals from batches", () => {
+  const sample = { id: "20260101T123456-abcdef123456", phase: "Downloading", bytes: 512, percent: 50, done: 0, total: 1 };
+  const line = "linkget-progress " + JSON.stringify(sample);
+  assert.equal(latestProgress(line), undefined);
+  assert.deepEqual(latestProgress("private diagnostics\n" + line + "\nlinkget-progress {"), sample);
+  assert.equal(latestProgress(line.replace('"percent":50', '"percent":150') + "\n"), undefined);
+  assert.equal(progressLabel(sample), "50%");
+  assert.equal(progressLabel({ ...sample, percent: null }), "Downloading");
+  assert.equal(progressLabel({ ...sample, done: 1, total: 2 }), "1/2");
+  const markdown = progressMarkdown(sample, "light", formatBytes, true);
+  assert.match(markdown, /50% · 512 B/);
+  const svg = Buffer.from(markdown.split("base64,")[1].slice(0, -1), "base64").toString();
+  assert.match(svg, /width="208" height="8" rx="4"/);
 });

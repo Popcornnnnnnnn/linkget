@@ -16,12 +16,14 @@ if __package__:
     from .transfers import TransferSet
     from .ownership import Writer
     from .links import MOBILE_UA
+    from .progress import plan
     from .runtime import cancellation_check
     from .media import DownloadResult, reference
 else:
     from transfers import TransferSet
     from ownership import Writer
     from links import MOBILE_UA
+    from progress import plan
     from runtime import cancellation_check
     from media import DownloadResult, reference
 
@@ -232,6 +234,7 @@ def download(url, directory, cookie_path=None):
                     media_url(final_url)
                     final_host = urlsplit(final_url).hostname
                 range_present = bool(response.headers.get('Content-Range'))
+                expect(response)
                 head = response.read(64)
                 suffix = extension(head, kind)
                 variant = "original" if used_original else "display"
@@ -259,6 +262,7 @@ def download(url, directory, cookie_path=None):
                          'actual_bytes': count, 'sha256': checksum.hexdigest(), 'variant': variant}
             return index, path.name, not used_original, proof, transport
 
+        expect = plan(len(media))
         checkpoint = TransferSet(directory, 'xiaohongshu', note_id, media)
         def transfer(index, kind, target, used_original):
             try:

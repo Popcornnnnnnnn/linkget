@@ -2,6 +2,8 @@ import {
   Action,
   ActionPanel,
   Clipboard,
+  Detail,
+  environment,
   Form,
   getPreferenceValues,
   Icon,
@@ -15,10 +17,12 @@ import {
   Keyboard,
 } from "@raycast/api";
 import { useEffect, useRef, useState } from "react";
+import { progressLabel, progressMarkdown } from "./lib/progress";
 import { ResultDetail } from "./components/ResultDetail";
 import { formatBytes, formatDuration } from "./lib/articles";
 import { getFrontmostBrowserUrl } from "./lib/browser";
 import {
+  type DownloadProgress,
   downloadBatch,
   downloadLink,
   effectiveSaveMode,
@@ -169,6 +173,7 @@ export default function SaveLinkCommand(
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [isInspecting, setIsInspecting] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [progress, setProgress] = useState<DownloadProgress>();
   const activeRunAbortRef = useRef<AbortController | null>(null);
   const inspectReqIdRef = useRef<number>(0);
   const batchUrls = extractUrlInputs(urlInput);
@@ -889,6 +894,16 @@ export default function SaveLinkCommand(
         return;
       }
 
+      const runOptions = {
+        binaryPath: prefs.linkgetPath,
+        signal: runController.signal,
+        detachOnAbort: true,
+        onProgress(event: DownloadProgress) {
+          setProgress(event);
+          toast.message = progressLabel(event);
+        },
+      };
+
       if (prepared.kind === "batch") {
         toast.title = `Downloading ${prepared.urls.length} Links…`;
         toast.message = "Safe to close Raycast — batch continues in background";
@@ -909,11 +924,7 @@ export default function SaveLinkCommand(
             livePhotos: prepared.pairLivePhotos,
             browser,
           },
-          {
-            binaryPath: prefs.linkgetPath,
-            signal: runController.signal,
-            detachOnAbort: true,
-          },
+          runOptions,
         );
 
         if (!batchRes.ok && (!batchRes.items || batchRes.items.length === 0)) {
@@ -979,11 +990,7 @@ export default function SaveLinkCommand(
           livePhotos: prepared.pairLivePhotos,
           browser,
         },
-        {
-          binaryPath: prefs.linkgetPath,
-          signal: runController.signal,
-          detachOnAbort: true,
-        },
+        runOptions,
       );
 
       if (
@@ -1005,11 +1012,7 @@ export default function SaveLinkCommand(
             livePhotos: false,
             browser,
           },
-          {
-            binaryPath: prefs.linkgetPath,
-            signal: runController.signal,
-            detachOnAbort: true,
-          },
+          runOptions,
         );
       }
 
@@ -1055,10 +1058,34 @@ export default function SaveLinkCommand(
       );
     } finally {
       if (activeRunAbortRef.current === runController) {
+        setProgress(undefined);
         setIsSubmitting(false);
       }
     }
   };
+
+  if (progress) {
+    return (
+      <Detail
+        navigationTitle="Linkget — Save Link"
+        markdown={
+          progressMarkdown(progress, environment.appearance, formatBytes) +
+          "\n\n" +
+          previewText +
+          "\n\nYou can close Raycast and follow the download in Status Board."
+        }
+        actions={
+          <ActionPanel>
+            <Action
+              title="Open Status Board"
+              icon={Icon.List}
+              onAction={openStatusBoardCommand}
+            />
+          </ActionPanel>
+        }
+      />
+    );
+  }
 
   return (
     <Form

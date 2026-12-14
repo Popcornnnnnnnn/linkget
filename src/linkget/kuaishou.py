@@ -8,9 +8,11 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 if __package__:
+    from .progress import plan
     from .runtime import cancellation_check
     from .media import DownloadResult
 else:
+    from progress import plan
     from runtime import cancellation_check
     from media import DownloadResult
 
@@ -125,10 +127,12 @@ def download(url, directory, cookie_path=None):
                 if "login" in urlsplit(final_url).path:
                     raise BrowserRequired("This Kuaishou post redirected to login. Try your browser login.")
                 raise RuntimeError("Kuaishou did not expose this video's media. Check the post's availability or website verification in your browser.")
+        expect = plan(1)
         target = video_url(photo)
         path = directory / f"kuaishou_{post_id}_001.mp4"
         partial = path.with_suffix(".mp4.part")
         with request(target) as response:
+            expect(response)
             head = response.read(64)
             if len(head) < 12 or head[4:8] != b"ftyp":
                 raise RuntimeError("Kuaishou returned an invalid video instead of MP4 media.")

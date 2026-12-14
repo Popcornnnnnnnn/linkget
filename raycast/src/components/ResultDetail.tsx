@@ -3,6 +3,7 @@ import {
   ActionPanel,
   Color,
   Detail,
+  environment,
   Icon,
   Keyboard,
   LaunchType,
@@ -21,7 +22,12 @@ import {
   readArticleLocalMeta,
   readArticleMarkdown,
 } from "../lib/articles";
-import { normalizeLinkgetError, retryTask } from "../lib/cli";
+import { progressLabel, progressMarkdown } from "../lib/progress";
+import {
+  type DownloadProgress,
+  normalizeLinkgetError,
+  retryTask,
+} from "../lib/cli";
 import { shortenHomePath, summarizeMediaFiles } from "../lib/task-format";
 import type {
   ArticleLocalMeta,
@@ -67,6 +73,7 @@ export function ResultDetail(props: ResultDetailProps) {
   );
   const [errorRes, setErrorRes] = useState(props.errorResult);
   const [kind, setKind] = useState(props.kind);
+  const [progress, setProgress] = useState<DownloadProgress>();
   const [isRetrying, setIsRetrying] = useState(false);
 
   useEffect(() => {
@@ -115,7 +122,14 @@ export function ResultDetail(props: ResultDetailProps) {
       title: `Retrying failed items in ${taskId}…`,
     });
     try {
-      const res = await retryTask(taskId, { binaryPath: props.binaryPath });
+      const res = await retryTask(taskId, {
+        binaryPath: props.binaryPath,
+        onProgress: (event) => {
+          setProgress(event);
+          toast.message = progressLabel(event);
+        },
+      });
+      toast.message = undefined;
       const retriedMap = new Map<number, DownloadResponse>();
       for (const item of res.items || []) {
         if (typeof item.item === "number") {
@@ -162,6 +176,7 @@ export function ResultDetail(props: ResultDetailProps) {
       toast.title = "Retry Failed";
       toast.message = error instanceof Error ? error.message : String(error);
     } finally {
+      setProgress(undefined);
       setIsRetrying(false);
     }
   };
@@ -173,7 +188,14 @@ export function ResultDetail(props: ResultDetailProps) {
       title: `Retrying task ${taskId}…`,
     });
     try {
-      const res = await retryTask(taskId, { binaryPath: props.binaryPath });
+      const res = await retryTask(taskId, {
+        binaryPath: props.binaryPath,
+        onProgress: (event) => {
+          setProgress(event);
+          toast.message = progressLabel(event);
+        },
+      });
+      toast.message = undefined;
       const firstItem = res.items?.[0];
       if (res.ok && firstItem) {
         toast.style = Toast.Style.Success;
@@ -206,9 +228,23 @@ export function ResultDetail(props: ResultDetailProps) {
       toast.title = "Retry Failed";
       toast.message = error instanceof Error ? error.message : String(error);
     } finally {
+      setProgress(undefined);
       setIsRetrying(false);
     }
   };
+
+  if (progress) {
+    return (
+      <Detail
+        navigationTitle="Retry Download"
+        markdown={progressMarkdown(
+          progress,
+          environment.appearance,
+          formatBytes,
+        )}
+      />
+    );
+  }
 
   if (kind === "error" && errorRes) {
     const mdLines = [`# ${errorRes.title}`, "", errorRes.message];

@@ -13,12 +13,14 @@ if __package__:
     from .transfers import TransferSet
     from .ownership import Writer
     from .links import MOBILE_UA
+    from .progress import plan
     from .runtime import cancellation_check
     from .media import DownloadResult
 else:
     from transfers import TransferSet
     from ownership import Writer
     from links import MOBILE_UA
+    from progress import plan
     from runtime import cancellation_check
     from media import DownloadResult
 
@@ -286,6 +288,7 @@ def download(url, directory, cookie_path=None, *, browser_item=None, require_mot
                 media_url = fallback
                 local_fallback = True
             with response:
+                expect(response)
                 head = response.read(64)
                 extension = media_extension(head, kind)
                 # Photos deduplicates by filename: distinguish this playback variant
@@ -306,6 +309,7 @@ def download(url, directory, cookie_path=None, *, browser_item=None, require_mot
                     proof = output.publish(path)
             return path.name, local_fallback or initial_fallback, proof
 
+        expect = plan(len(media))
         checkpoint = TransferSet(directory, 'douyin', post_id, media)
         def transfer(index, kind, media_url):
             try:

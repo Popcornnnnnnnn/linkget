@@ -2,7 +2,14 @@ import AppKit
 import SwiftUI
 import Darwin
 
+struct TransferProgress: Decodable {
+    let phase: String
+    let bytes: Int64
+    let percent: Int?
+}
+
 final class Session: ObservableObject {
+    @Published var progress: TransferProgress?
     @Published var source = ""
     @Published var mode = 0
     @Published var running = false
@@ -38,16 +45,12 @@ final class Session: ObservableObject {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         env["LINKGET_GUI_JOB"] = "1"
+        if mode == 1 { env["LINKGET_PROGRESS"] = "1" }
         env["PYTHONUNBUFFERED"] = "1"
         job.environment = env
         job.standardOutput = pipe; job.standardError = pipe; job.standardInput = FileHandle.nullDevice
         log = ""; output = nil; running = true; message = t("Processing…", "正在处理…")
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { handle.readabilityHandler = nil; return }
-            let text = String(decoding: data, as: UTF8.self)
-            DispatchQueue.main.async { self?.log.append(text); if let self, self.log.count > 50000 { self.log = String(self.log.suffix(50000)) } }
-        }
+        progress = nil
         job.terminationHandler = { [weak self] task in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -56,7 +59,32 @@ final class Session: ObservableObject {
                 if FileManager.default.fileExists(atPath: destination.path) { self.output = destination }
             }
         }
-        do { try job.run(); process = job } catch { running = false; message = error.localizedDescription }
+        do { try job.run(); process = job } catch { running = false; message = error.localizedDescription; return }
+        let prefix = "linkget-progress "
+        Task { @MainActor [weak self] in
+            do {
+                for try await line in pipe.fileHandleForReading.bytes.lines {
+                    guard let self, self.process == nil || self.process === job else { return }
+                    if line.hasPrefix(prefix), let event = try? JSONDecoder().decode(TransferProgress.self, from: Data(line.dropFirst(prefix.count).utf8)) {
+                        self.progress = event
+                    } else {
+                        self.log.append(line + "\n")
+                        if self.log.count > 50000 { self.log = String(self.log.suffix(50000)) }
+                    }
+                }
+            } catch { return }
+        }
+    }
+    var statusText: String {
+        guard running, let progress else { return message }
+        switch progress.phase {
+        case "Downloading":
+            let size = ByteCountFormatter.string(fromByteCount: progress.bytes, countStyle: .file)
+            return t("Downloading", "正在下载") + (progress.percent.map { " · \($0)%" } ?? "") + " · " + size
+        case "Checking": return t("Checking", "正在检查")
+        case "Saving": return t("Saving", "正在保存")
+        default: return message
+        }
     }
     func cancel() {
         guard let task = process, task.isRunning else { return }
@@ -107,9 +135,15 @@ struct Panel: View {
                 Action(title: session.t("Choose file", "选择文件"), symbol: "folder", enabled: !session.running) { session.choose() }
             }
             HStack {
-                Text(session.message).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(session.statusText).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 Spacer()
-                if session.running { ProgressView().controlSize(.small); Action(title: session.t("Cancel", "取消"), symbol: "xmark") { session.cancel() } }
+                if session.running {
+                    if session.mode == 1 {
+                        ProgressView(value: session.progress?.percent.map(Double.init), total: 100)
+                            .progressViewStyle(.linear).frame(width: 150)
+                    } else { ProgressView().controlSize(.small) }
+                    Action(title: session.t("Cancel", "取消"), symbol: "xmark") { session.cancel() }
+                }
                 else { Action(title: session.t("Start", "开始"), symbol: "play.fill") { session.start() }.keyboardShortcut(.return, modifiers: .command) }
             }
             HStack {

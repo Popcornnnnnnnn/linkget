@@ -1,6 +1,6 @@
 \* TLA+ specification of linkget's critical media, batch, and detached read-task lifecycles.
 \*
-\* Code mapping (verified at sync_commit 7047dd7f93e862235e1ae24cedefc14d6623a5d8):
+\* Code mapping (verified at sync_commit e52aaedb5b4bab571d343a4a713cba87f7d6f384):
 \*   - Photos shared original staging, receipt recording, redownload preservation, and cleanup:
 \*       src/linkget/ownership.py    (copy, FileProof.remove)
 \*       src/linkget/photos.py       (originals_lock, referenced_originals, retain_originals, prune_receipt)
@@ -17,6 +17,10 @@
 \*       src/linkget/content.py      (read_videos, finish, .toutiao-download cleanup)
 \*       src/linkget/read_formats.py (write_text)
 
+\* Source selection (including direct quotes) and progress samples precede or
+\* observe these transitions. Neither writes a receipt nor grants file ownership.
+\* Retrying a changing Photos copy with the same identifiers leaves the receipt
+\* unchanged. TaskAVerificationPending represents the exhausted verification check.
 ---- MODULE LinkgetMediaLifecycle ----
 EXTENDS Naturals
 

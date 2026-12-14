@@ -9,9 +9,11 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 if __package__:
+    from .progress import plan
     from .runtime import cancellation_check
     from .media import DownloadResult
 else:
+    from progress import plan
     from runtime import cancellation_check
     from media import DownloadResult
 
@@ -66,9 +68,11 @@ def download(url, directory, cookie_path=None):
             if parsed.scheme != "https" or not (parsed.hostname or "").endswith(".pximg.net"):
                 raise RuntimeError("Pixiv did not expose original images for every page.")
             targets.append(target)
+        expect = plan(len(targets))
         variants = {}
         for index, target in enumerate(targets):
             with request(target) as response:
+                expect(response)
                 head = response.read(64)
                 if head.startswith(b"\xff\xd8\xff"):
                     extension = ".jpg"
