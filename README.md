@@ -18,6 +18,17 @@ flowchart LR
     D -->|"--folder / --audio"| F["Local Folder (+ Live Photos or Tagged Audio)"]
 ```
 
+## Install with your AI agent
+
+Let **Claude Code, Codex, Cursor, or any coding agent** install `linkget`, trust the Homebrew tap, configure your default save folders (and optional `linkget mcp` / Raycast extension), and verify with `linkget doctor`:
+
+```text
+Install and configure https://github.com/Popcornnnnnnnn/linkget on my Mac. Follow its README and docs/INSTALL.md: trust and install Popcornnnnnnnn/tap/linkget via Homebrew, ask me my preferred default save paths (Photos / folder / articles) and whether I want `linkget mcp` registered, then run `linkget doctor` to verify everything works.
+```
+
+<details>
+<summary><strong>Manual install &amp; CLI quick start (for agents or manual setup)</strong></summary>
+
 ## Install
 
 Requires macOS and [Homebrew](https://brew.sh/) (installs Python, `gallery-dl`, `yt-dlp`, `ffmpeg`, and `deno`):
@@ -52,6 +63,8 @@ linkget read 'URL' --folder ./notes                  # extract subtitles, speech
 The development build detects what to save by default. Use `--as photo`, `--as video`, or `--as article` to choose the output. Set the destination separately with `--photos` for Apple Photos or `--folder PATH` for a local folder. Articles use a folder by default (Obsidian-ready `article.md` via `linkget config --article-folder ~/path/to/Vault/Clippings`), and X Articles can also be rendered as high-resolution PNGs into Apple Photos (`--photos` or `linkget config --x-article-photos`). Both `--video` and `--article` still work as shortcuts.
 
 Video mode can try sites beyond the list below. Availability depends on your installed yt-dlp and the MP4 formats the site offers.
+
+</details>
 
 ## Demos
 
