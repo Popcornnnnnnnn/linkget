@@ -15,6 +15,7 @@ from linkget import (
     batch,
     bilibili_auth,
     cli,
+    commands_pan,
     commands_wave2,
     comments,
     content,
@@ -814,6 +815,259 @@ class Wave2IntegrationTests(unittest.TestCase):
                 code, plain_out, err = self.run_cli("mcp-config", "--client", client_name)
                 self.assertEqual(code, 0, plain_out + err)
                 self.assertEqual(json.loads(plain_out)["mcpServers"]["linkget"]["command"], "/opt/homebrew/bin/linkget")
+
+    def test_auth_logout_removes_encrypted_secrets_and_flips_status_to_missing(self):
+        mem_key = secure_store.MemoryKeyProvider()
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=mem_key)
+
+        # Populate encrypted secrets across all 9 supported logout platforms + local files
+        store.save_secret("weixin_yuanbao_hy_token", b'{"hy_token":"SECRET_WX_TOK"}')
+        store.save_secret("bilibili.com", b"# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tSECRET_BILI\n")
+        store.save_secret("pan_baidu", b'{"bduss":"SECRET_BD"}')
+        store.save_secret("pan_quark", b'{"cookie":"SECRET_QK"}')
+        store.save_secret("pan_pan123", b'{"access_token":"SECRET_123"}')
+        store.save_secret("pan_pikpak", b'{"access_token":"SECRET_PP"}')
+        store.save_secret("pan_mega", b'{"session":"SECRET_MEGA"}')
+        store.save_secret("pan_telegram", b'{"session_b64":"SECRET_TG"}')
+        store.save_secret("gdrive_oauth_token", b'{"access_token":"SECRET_GD"}')
+
+        sessions_dir = accounts.directory()
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+        bili_txt = sessions_dir / "bilibili.com.txt"
+        bili_txt.write_text(
+            "# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tSECRET_BILI_TXT\n",
+            encoding="utf-8",
+        )
+        legacy_gd = commands_wave2._gdrive_token_path()
+        legacy_gd.parent.mkdir(parents=True, exist_ok=True)
+        legacy_gd.write_text('{"access_token":"SECRET_GD_LEGACY"}', encoding="utf-8")
+
+        clean_env = {
+            k: v for k, v in commands_wave2.os.environ.items()
+            if k not in {"LINKGET_YUANBAO_HY_TOKEN", "LINKGET_GDRIVE_ACCESS_TOKEN", "LINKGET_TG_API_ID", "LINKGET_TG_BUILTIN_CREDENTIALS"}
+        }
+        # Run auth status & auth logout completely unmocked (verifies zero Keychain / network calls)
+        with patch.dict(commands_wave2.os.environ, clean_env, clear=True):
+            # Confirm initial ready state
+            code, out, err = self.run_cli("auth", "status", "--json")
+            self.assertEqual(code, 0, out + err)
+            before = json.loads(out)["platforms"]
+            for pid in ("weixin", "bilibili", "baidu", "quark", "pan123", "pikpak", "telegram", "gdrive"):
+                self.assertTrue(before[pid]["ready"], f"expected {pid} ready before logout")
+                self.assertEqual(before[pid]["state"], "saved")
+
+            # Logout bilibili (removes both encrypted secret and plaintext cookie file)
+            code, out, err = self.run_cli("auth", "logout", "bilibili", "--json")
+            self.assertEqual(code, 0, out + err)
+            bili_res = json.loads(out)
+            self.assertEqual(bili_res["ok"], True)
+            self.assertEqual(bili_res["platform"], "bilibili")
+            self.assertEqual(bili_res["removed"], True)
+            self.assertEqual(bili_res["session_state"], "missing")
+            self.assertFalse(bili_txt.exists())
+            self.assertNotIn("SECRET_BILI", out + err)
+
+            # Second logout is idempotent with removed=False
+            code, out, err = self.run_cli("auth", "logout", "bilibili", "--json")
+            self.assertEqual(code, 0, out + err)
+            self.assertEqual(json.loads(out)["removed"], False)
+
+            # Logout weixin
+            code, out, err = self.run_cli("auth", "logout", "weixin", "--json")
+            self.assertEqual(code, 0, out + err)
+            wx_res = json.loads(out)
+            self.assertEqual(wx_res["ok"], True)
+            self.assertEqual(wx_res["platform"], "weixin")
+            self.assertEqual(wx_res["removed"], True)
+            self.assertEqual(wx_res["session_state"], "missing")
+            self.assertNotIn("SECRET_WX", out + err)
+
+            # Logout remaining cloud/messenger platforms
+            for plat in ("baidu", "quark", "123pan", "pikpak", "mega", "telegram", "gdrive"):
+                code, out, err = self.run_cli("auth", "logout", plat, "--json")
+                self.assertEqual(code, 0, f"{plat}: {out}{err}")
+                res = json.loads(out)
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["platform"], plat)
+                self.assertTrue(res["removed"])
+                self.assertEqual(res["session_state"], "missing")
+            self.assertFalse(legacy_gd.exists())
+
+            # Verify auth status --json flipped all of them to missing
+            code, out, err = self.run_cli("auth", "status", "--json")
+            self.assertEqual(code, 0, out + err)
+            after = json.loads(out)["platforms"]
+            for pid in ("weixin", "bilibili", "baidu", "quark", "pan123", "pikpak", "telegram", "gdrive"):
+                self.assertFalse(after[pid]["ready"], f"expected {pid} not ready after logout")
+                self.assertEqual(after[pid]["state"], "missing")
+            self.assertEqual(after["mega"]["state"], "no_login_required")
+
+            # Human output works cleanly
+            code, out, err = self.run_cli("auth", "logout", "weixin")
+            self.assertEqual(code, 0, out + err)
+            self.assertIn("weixin", out)
+
+            # Unsupported platform returns structured JSON error
+            code, out, err = self.run_cli("auth", "logout", "unknown_platform", "--json")
+            self.assertEqual(code, 1)
+            self.assertFalse(json.loads(out)["ok"])
+
+    def test_bilibili_qr_two_step_no_poll_and_poll_lifecycle(self):
+        import time as _time
+
+        mem_key = secure_store.MemoryKeyProvider()
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=mem_key)
+
+        fake_session = bilibili_auth.QrSession(
+            auth_code="qr_session_key_123",
+            qr_url="https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=qr_session_key_123",
+            mode="tv",
+            expires_at=_time.time() + 180.0,
+        )
+
+        # Step 1: --qr --no-poll --json returns qr_url + session_id immediately without polling
+        with patch.object(bilibili_auth, "request_bilibili_qr", return_value=fake_session) as mock_req, \
+                patch.object(bilibili_auth, "poll_bilibili_qr", side_effect=AssertionError("must not poll")), \
+                patch.object(bilibili_auth, "login_bilibili_qr", side_effect=AssertionError("must not block")):
+            code, out, err = self.run_cli("auth", "bilibili", "--qr", "--no-poll", "--json")
+        self.assertEqual(code, 0, out + err)
+        mock_req.assert_called_once()
+        step1 = json.loads(out)
+        self.assertTrue(step1["ok"])
+        self.assertEqual(step1["provider"], "bilibili")
+        self.assertEqual(step1["status"], "waiting")
+        self.assertEqual(step1["qr_url"], fake_session.qr_url)
+        self.assertEqual(step1["session_id"], "qr_session_key_123")
+        self.assertGreaterEqual(step1["expires_in"], 175)
+        self.assertLessEqual(step1["expires_in"], 181)
+
+        # Step 2: --qr --poll <key> --json across waiting / scanned / expired / confirmed
+        with patch.object(commands_wave2, "_auth_secret_store", return_value=store):
+            for status_name in ("waiting", "scanned", "expired"):
+                with patch.object(
+                    bilibili_auth,
+                    "poll_bilibili_qr",
+                    return_value=bilibili_auth.QrPollState(status=status_name, message=f"state {status_name}"),
+                ) as mock_poll:
+                    code, out, err = self.run_cli("auth", "bilibili", "--qr", "--poll", "qr_session_key_123", "--json")
+                self.assertEqual(code, 0, out + err)
+                mock_poll.assert_called_once()
+                self.assertEqual(mock_poll.call_args.args[0].auth_code, "qr_session_key_123")
+                polled = json.loads(out)
+                self.assertTrue(polled["ok"])
+                self.assertEqual(polled["provider"], "bilibili")
+                self.assertEqual(polled["status"], status_name)
+                self.assertEqual(polled["session_id"], "qr_session_key_123")
+                self.assertEqual(store.list_secrets(), [])
+
+            # Confirmed persists encrypted cookies to SecretStore and never echoes secrets
+            confirmed_result = bilibili_auth.BiliAuthResult(
+                cookies={
+                    "SESSDATA": "TOP_SECRET_BILI_SESSDATA",
+                    "bili_jct": "TOP_SECRET_BILI_JCT",
+                    "DedeUserID": "98765",
+                },
+                access_token="TOP_SECRET_ACCESS",
+                refresh_token="TOP_SECRET_REFRESH",
+                mid=98765,
+                uname="BiliUser",
+                vip_label="大会员",
+                expires_at=4102444800.0,
+            )
+            with patch.object(
+                bilibili_auth,
+                "poll_bilibili_qr",
+                return_value=bilibili_auth.QrPollState(status="confirmed", result=confirmed_result, message="Login confirmed"),
+            ):
+                code, out, err = self.run_cli("auth", "bilibili", "--qr", "--poll", "qr_session_key_123", "--json")
+            self.assertEqual(code, 0, out + err)
+            confirmed = json.loads(out)
+            self.assertTrue(confirmed["ok"])
+            self.assertEqual(confirmed["provider"], "bilibili")
+            self.assertEqual(confirmed["status"], "confirmed")
+            self.assertEqual(confirmed["session_id"], "qr_session_key_123")
+            self.assertTrue(confirmed["authenticated"])
+            self.assertEqual(confirmed["uname"], "BiliUser")
+            self.assertEqual(confirmed["mid"], 98765)
+            self.assertEqual(confirmed["cookie_count"], 3)
+            for secret_val in ("TOP_SECRET_BILI_SESSDATA", "TOP_SECRET_BILI_JCT", "TOP_SECRET_ACCESS", "TOP_SECRET_REFRESH"):
+                self.assertNotIn(secret_val, out + err)
+
+            saved_raw = store.load_secret("bilibili.com")
+            self.assertIsNotNone(saved_raw)
+            saved_text = saved_raw.decode("utf-8")
+            self.assertIn("SESSDATA\tTOP_SECRET_BILI_SESSDATA", saved_text)
+            self.assertIn("bili_jct\tTOP_SECRET_BILI_JCT", saved_text)
+
+            # auth status --json sees bilibili as saved, then auth logout bilibili flips it back to missing
+            code, out, err = self.run_cli("auth", "status", "--json")
+            self.assertEqual(code, 0, out + err)
+            self.assertTrue(json.loads(out)["platforms"]["bilibili"]["ready"])
+            self.assertEqual(json.loads(out)["platforms"]["bilibili"]["state"], "saved")
+
+            code, out, err = self.run_cli("auth", "logout", "bilibili", "--json")
+            self.assertEqual(code, 0, out + err)
+            self.assertTrue(json.loads(out)["removed"])
+
+            code, out, err = self.run_cli("auth", "status", "--json")
+            self.assertEqual(code, 0, out + err)
+            self.assertFalse(json.loads(out)["platforms"]["bilibili"]["ready"])
+            self.assertEqual(json.loads(out)["platforms"]["bilibili"]["state"], "missing")
+
+        # Invalid flag combinations fail cleanly
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            cli.main(["auth", "bilibili", "--no-poll"])
+        self.assertEqual(ctx.exception.code, 2)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            cli.main(["auth", "bilibili", "--qr", "--no-poll", "--poll", "abc"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_pan_ls_and_search_json_include_share_url(self):
+        class FakePanClient:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def pan_list_files(self, url, **kw):
+                return {
+                    "provider": "baidu",
+                    "share_id": "1abc",
+                    "items": [{"index": 0, "name": "demo.mp4", "size": 512, "is_dir": False}],
+                }
+
+            def pan_search_files(self, url, keyword, **kw):
+                return {
+                    "provider": "baidu",
+                    "share_id": "1abc",
+                    "keyword": keyword,
+                    "items": [{"index": 0, "name": "demo.mp4", "size": 512, "is_dir": False}],
+                }
+
+        share_url = "https://pan.baidu.com/s/1abc"
+        mem_store = secure_store.SecretStore(
+            commands_wave2.secure_store_root(),
+            key_provider=secure_store.MemoryKeyProvider(),
+        )
+        with patch.object(commands_pan, "_open_pan_client", return_value=FakePanClient()), \
+                patch.object(commands_pan, "_secret_store", return_value=mem_store):
+            code, out, err = self.run_cli("pan", "ls", share_url, "--non-interactive", "--json")
+            self.assertEqual(code, 0, out + err)
+            ls_data = json.loads(out)
+            self.assertTrue(ls_data["ok"])
+            self.assertEqual(ls_data["url"], share_url)
+            self.assertEqual(ls_data["provider"], "baidu")
+            self.assertEqual(ls_data["share_id"], "1abc")
+            self.assertEqual(ls_data["count"], 1)
+
+            code, out, err = self.run_cli("pan", "search", share_url, "demo", "--non-interactive", "--json")
+            self.assertEqual(code, 0, out + err)
+            search_data = json.loads(out)
+            self.assertTrue(search_data["ok"])
+            self.assertEqual(search_data["url"], share_url)
+            self.assertEqual(search_data["keyword"], "demo")
+            self.assertEqual(search_data["count"], 1)
 
 
 if __name__ == "__main__":

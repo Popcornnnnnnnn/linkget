@@ -229,11 +229,15 @@ class Wave3PanIntegrationTests(unittest.TestCase):
             # 2. pan ls / pan search / pan get
             code, out, err = self.run_cli("pan", "ls", "https://pan.baidu.com/s/1abc", "--passcode", "1234", "--non-interactive", "--json")
             self.assertEqual(code, 0, out + err)
-            self.assertEqual(json.loads(out)["count"], 1)
+            ls_payload = json.loads(out)
+            self.assertEqual(ls_payload["count"], 1)
+            self.assertEqual(ls_payload["url"], "https://pan.baidu.com/s/1abc")
 
             code, out, err = self.run_cli("pan", "search", "https://pan.baidu.com/s/1abc", "clip", "--non-interactive", "--json")
             self.assertEqual(code, 0, out + err)
-            self.assertEqual(json.loads(out)["keyword"], "clip")
+            search_payload = json.loads(out)
+            self.assertEqual(search_payload["keyword"], "clip")
+            self.assertEqual(search_payload["url"], "https://pan.baidu.com/s/1abc")
 
             code, out, err = self.run_cli("pan", "get", "https://pan.baidu.com/s/1abc", "--passcode", "1234", "--select", "1,3-4", "--folder", str(out_dir), "--non-interactive", "--json")
             self.assertEqual(code, 0, out + err)
