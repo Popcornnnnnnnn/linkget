@@ -207,7 +207,7 @@ public enum ErrorDiagnoser {
                 title: zh ? "海外平台连接超时，建议配置本地代理" : "Network Timeout — Proxy Recommended",
                 plainReason: zh ? "当前直连无法稳定访问 YouTube / X / Telegram 等海外平台。" : "Direct connection timed out reaching overseas platforms.",
                 steps: zh
-                    ? ["确认代理工具（Clash / Surge / Mihomo）已运行。", "在「设置与体检」中填入本地代理地址（如 http://127.0.0.1:7890）。", "保存后点击重试。"]
+                    ? ["确认代理工具（Clash / Surge / Mihomo）已运行。", "在「设置」中填入本地代理地址（如 http://127.0.0.1:7890）。", "保存后点击重试。"]
                     : ["Ensure your local proxy (Clash / Surge / Mihomo) is running.", "Enter the proxy URL in Settings (e.g. http://127.0.0.1:7890).", "Save and retry the download."],
                 suggestedCommand: "linkget setup --non-interactive",
                 retryable: true,
@@ -217,7 +217,7 @@ public enum ErrorDiagnoser {
             return DiagnosisCard(
                 code: code,
                 title: zh ? "微信视频号需要先完成腾讯元宝扫码" : "WeChat Channels Sign-In Required",
-                plainReason: zh ? "微信扫码一次即可解析视频号，免抓包，登录凭据会安全保存在本机钥匙串中。" : "Scan once with WeChat via Tencent Yuanbao to save Channels videos—no browser tools required.",
+                plainReason: zh ? "微信扫码一次即可解析视频号，无需额外工具，登录凭据会安全保存在本机钥匙串中。" : "Scan once with WeChat via Tencent Yuanbao to save Channels videos—no extra tools required.",
                 steps: zh
                     ? ["点击下方「微信扫码授权」唤起独立登录窗口。", "使用手机微信扫码并确认进入主界面。", "关闭窗口后将自动重试该视频号任务。"]
                     : ["Click Sign in with WeChat to open the isolated login window.", "Scan the QR code with WeChat on your phone.", "Close the window once signed in to retry automatically."],
@@ -257,7 +257,7 @@ public enum ErrorDiagnoser {
                 title: zh ? "抖音触发临时风控验证" : "Douyin Rate-Limit / Captcha",
                 plainReason: zh ? "短时间内请求频率过高或需要登录态验证。" : "Too many requests triggered a temporary Douyin verification challenge.",
                 steps: zh
-                    ? ["等待 30-60 秒后重试。", "在「账号与引导」中登录抖音会话可大幅降低触发概率。"]
+                    ? ["等待 30-60 秒后重试。", "在「账号」中登录抖音会话可大幅降低触发概率。"]
                     : ["Wait 30–60 seconds before retrying.", "Sign in under Accounts to reduce verification prompts."],
                 suggestedCommand: "linkget auth douyin --browser-login",
                 retryable: true,
@@ -330,8 +330,8 @@ public enum ErrorDiagnoser {
                 title: zh ? "已拒绝访问 1:1 私人私聊（隐私保护）" : "1:1 Private DM Refused (Privacy Shield)",
                 plainReason: zh ? "出于隐私安全设计，LinkGet 仅支持只读访问频道、群组、Bot 与收藏夹 (Saved Messages)。" : "By design, LinkGet refuses private 1:1 DMs and only reads channels, groups, bots, and Saved Messages.",
                 steps: zh
-                    ? ["将需要保存的媒体转发到自己的「收藏夹 (Saved Messages)」。", "在「网盘 · 磁力 · TG」中输入 saved 进行扫描下载。"]
-                    : ["Forward the media to your own Saved Messages.", "Scan `saved` in the Cloud · BT · TG workspace tab."],
+                    ? ["将需要保存的媒体转发到自己的「收藏夹 (Saved Messages)」。", "在「网盘与磁力」中输入 saved 进行扫描下载。"]
+                    : ["Forward the media to your own Saved Messages.", "Scan `saved` in the Cloud & Magnet workspace tab."],
                 suggestedCommand: "linkget tg scan saved --json",
                 retryable: false,
                 fixAction: .copySuggestedCommand
@@ -354,7 +354,7 @@ public enum ErrorDiagnoser {
                 title: zh ? "该网盘分享需要 4 位提取码" : "Share Passcode Required",
                 plainReason: zh ? "目标网盘链接已加密，未检测到有效的提取码。" : "This cloud share is protected by an extraction passcode.",
                 steps: zh
-                    ? ["复制包含「提取码: xxxx」的完整分享文案，LinkGet 会自动提取。", "或在「网盘 · 磁力 · TG」的提取码输入框手动填入后重新解析。"]
+                    ? ["复制包含「提取码: xxxx」的完整分享文案，LinkGet 会自动提取。", "或在「网盘与磁力」的提取码输入框手动填入后重新解析。"]
                     : ["Paste the full share message with passcode for automatic extraction.", "Or enter the passcode manually in the Cloud tab and re-parse."],
                 suggestedCommand: "linkget pan ls --passcode CODE",
                 retryable: true,
@@ -440,8 +440,8 @@ public enum ErrorDiagnoser {
                 title: zh ? "目标平台需要登录或会话已失效" : "Platform Login Required or Expired",
                 plainReason: zh ? "该内容仅限已登录账号查看，或您保存的 Cookie 已被平台登出。" : "This content requires an authenticated session or your cookie expired.",
                 steps: zh
-                    ? ["打开「账号与引导」重新连接对应平台。", "完成后返回队列点击重试。"]
-                    : ["Open Accounts & Guides and reconnect the platform.", "Return to the Queue and click Retry."],
+                    ? ["打开「账号」重新连接对应平台。", "完成后返回队列点击重试。"]
+                    : ["Open Accounts and reconnect the platform.", "Return to the Queue and click Retry."],
                 suggestedCommand: "linkget auth",
                 retryable: true,
                 fixAction: .openAccounts

@@ -83,38 +83,39 @@ struct AccountsView: View {
 
     private func accountCard(_ account: PlatformAccountStatus) -> some View {
         let isActive = account.state == .connected && account.authKind != .noLoginNeeded
-        return LinearSurfaceCard(elevated: false, highlighted: false, padding: 11) {
+        return LinearSurfaceCard(elevated: false, highlighted: false, padding: 12) {
             VStack(alignment: .leading, spacing: 8) {
-                // Center-aligned header with status pill top-right (eliminates duplicate status row & frees vertical space)
-                HStack(alignment: .center, spacing: 9) {
+                // Linear Integrations 2-row header:
+                // Row 1: Platform icon (left) + Status pill (right, never competes with brand name!)
+                HStack(alignment: .center, spacing: 8) {
                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
                         .fill(isActive ? palette.accentSoft : palette.elevated)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 28)
                         .overlay(
                             Image(systemName: account.symbolName)
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(isActive ? palette.accentText : palette.textSecondary)
                         )
 
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text(account.displayName(lang: model.lang))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(palette.textPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.88)
-                        if !account.accountLabel.isEmpty {
-                            Text(account.accountLabel)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(palette.textTertiary)
-                                .lineLimit(1)
-                        }
-                    }
-
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 6)
 
                     statusBadge(for: account)
+                        .fixedSize()
                 }
-                .frame(minHeight: 32, alignment: .center)
+
+                // Row 2: Full-width Platform Name (1 line, ZERO truncation in EN or ZH!) + optional muted subtitle
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(account.displayName(lang: model.lang))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
+                        .lineLimit(1)
+                    if !account.accountLabel.isEmpty {
+                        Text(account.accountLabel)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(palette.textTertiary)
+                            .lineLimit(1)
+                    }
+                }
 
                 Text(account.detail(lang: model.lang))
                     .font(.system(size: 11.5))
@@ -128,7 +129,7 @@ struct AccountsView: View {
 
                 actionRow(for: account)
             }
-            .frame(minHeight: 104, alignment: .topLeading)
+            .frame(minHeight: 124, alignment: .topLeading)
         }
     }
 
@@ -158,15 +159,15 @@ struct AccountsView: View {
             case .needsSetup:
                 LinearPillBadge(
                     text: model.t(.accountNeedsSetup),
-                    tint: palette.amberText,
-                    background: palette.amberSoft
+                    tint: palette.textSecondary,
+                    background: palette.elevated
                 )
             }
         }
     }
 
     /// Strictly state-honest, visually restrained actions:
-    /// - Mega (`.noLoginNeeded`): neutral `"无需登录"` / `"No Sign-In Needed"` label
+    /// - Mega (`.noLoginNeeded`): calm muted info text (NOT a disabled-looking button box!)
     /// - PikPak (`.accountSignIn`): honest `"账号登录"` / `"Account Sign-In"` (NEVER fake QR!)
     /// - `.connected`: quiet secondary `管理 ▾` menu (`重新登录` / `退出登录` wired to real `auth logout`)
     /// - `.disconnected` / `.needsSetup`: refined Indigo-tinted bordered CTA (never 3 clashing solid bars!)
@@ -179,12 +180,10 @@ struct AccountsView: View {
                 Text(model.t(.accountNoSignInNeeded))
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(palette.textSecondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 5)
-            .background(palette.elevated.opacity(0.8))
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+            .foregroundStyle(palette.textTertiary)
+            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
         } else {
             switch account.state {
             case .connected:

@@ -9,6 +9,13 @@ struct LibraryReaderView: View {
 
     private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
+    private var isLibraryTrulyEmpty: Bool {
+        model.state.history.isEmpty
+            && model.libraryQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && model.libraryFolderFilter.isEmpty
+            && model.librarySiteFilter.isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Aligned top bar with header, List/Grid toggle, search, folder chips & sort selector
@@ -17,99 +24,103 @@ struct LibraryReaderView: View {
                     title: model.t(.navLibrary),
                     subtitle: model.t(.librarySubtitle)
                 ) {
-                    LinearSegmentedControl(
-                        options: [
-                            LinearSegmentedOption(value: false, title: model.t(.libraryViewList), symbol: "list.bullet"),
-                            LinearSegmentedOption(value: true, title: model.t(.libraryViewGrid), symbol: "square.grid.2x2"),
-                        ],
-                        selection: $model.libraryGridMode,
-                        compact: true
-                    )
+                    if !isLibraryTrulyEmpty {
+                        LinearSegmentedControl(
+                            options: [
+                                LinearSegmentedOption(value: false, title: model.t(.libraryViewList), symbol: "list.bullet"),
+                                LinearSegmentedOption(value: true, title: model.t(.libraryViewGrid), symbol: "square.grid.2x2"),
+                            ],
+                            selection: $model.libraryGridMode,
+                            compact: true
+                        )
+                    }
                 }
 
-                HStack(spacing: 8) {
-                    // Instant search input (high-contrast LinearTextField)
-                    HStack(spacing: 7) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.textSecondary)
-                        LinearTextField(
-                            placeholder: model.t(.librarySearchPlaceholder),
-                            text: $model.libraryQuery,
-                            font: .system(size: 12.5),
-                            onSubmit: { Task { await model.refreshHistory() } }
-                        )
-                        .focused($isSearchFocused)
-                        if !model.libraryQuery.isEmpty {
-                            Button {
-                                model.libraryQuery = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(palette.textTertiary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6.5)
-                    .frame(minWidth: 210, maxWidth: 280)
-                    .background(palette.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .strokeBorder(
-                                isSearchFocused ? palette.accentRing : palette.secondaryControlBorder,
-                                lineWidth: isSearchFocused ? 1.5 : (palette.isDark ? hairline : 1.0)
+                if !isLibraryTrulyEmpty {
+                    HStack(spacing: 8) {
+                        // Instant search input (high-contrast LinearTextField)
+                        HStack(spacing: 7) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.textSecondary)
+                            LinearTextField(
+                                placeholder: model.t(.librarySearchPlaceholder),
+                                text: $model.libraryQuery,
+                                font: .system(size: 12.5),
+                                onSubmit: { Task { await model.refreshHistory() } }
                             )
-                    )
-
-                    // Folder filter chips
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            filterChip(title: model.t(.libraryAllFolders), active: model.libraryFolderFilter.isEmpty) {
-                                model.libraryFolderFilter = ""
+                            .focused($isSearchFocused)
+                            if !model.libraryQuery.isEmpty {
+                                Button {
+                                    model.libraryQuery = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(palette.textTertiary)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            ForEach(model.availableLibraryFolders, id: \.self) { folder in
-                                filterChip(title: folder, active: model.libraryFolderFilter == folder) {
-                                    model.libraryFolderFilter = folder
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6.5)
+                        .frame(minWidth: 210, maxWidth: 280)
+                        .background(palette.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                                .strokeBorder(
+                                    isSearchFocused ? palette.accentRing : palette.secondaryControlBorder,
+                                    lineWidth: isSearchFocused ? 1.5 : (palette.isDark ? hairline : 1.0)
+                                )
+                        )
+
+                        // Folder filter chips
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                filterChip(title: model.t(.libraryAllFolders), active: model.libraryFolderFilter.isEmpty) {
+                                    model.libraryFolderFilter = ""
+                                }
+                                ForEach(model.availableLibraryFolders, id: \.self) { folder in
+                                    filterChip(title: folder, active: model.libraryFolderFilter == folder) {
+                                        model.libraryFolderFilter = folder
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Spacer(minLength: 4)
+                        Spacer(minLength: 4)
 
-                    // Right-side sort selector
-                    Menu {
-                        ForEach(LibrarySortOrder.allCases) { order in
-                            Button(sortLabel(order)) {
-                                model.librarySortOrder = order
+                        // Right-side sort selector
+                        Menu {
+                            ForEach(LibrarySortOrder.allCases) { order in
+                                Button(sortLabel(order)) {
+                                    model.librarySortOrder = order
+                                }
+                            }
+                        } label: {
+                            Label {
+                                Text(sortLabel(model.librarySortOrder))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(palette.textPrimary)
+                            } icon: {
+                                Image(systemName: "arrow.up.arrow.down")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(palette.textSecondary)
                             }
                         }
-                    } label: {
-                        Label {
-                            Text(sortLabel(model.librarySortOrder))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(palette.textPrimary)
-                        } icon: {
-                            Image(systemName: "arrow.up.arrow.down")
-                                .font(.system(size: 10))
-                                .foregroundStyle(palette.textSecondary)
-                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.visible)
+                        .fixedSize()
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(palette.secondaryControlFill)
+                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                                .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
+                        )
+                        .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.visible)
-                    .fixedSize()
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(palette.secondaryControlFill)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-                    )
-                    .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
                 }
             }
             .padding(.horizontal, 22)
@@ -118,34 +129,86 @@ struct LibraryReaderView: View {
 
             LinearHairlineDivider()
 
-            // Split view: List/Grid + Rich Markdown Inspector & Reader
-            HStack(spacing: 0) {
-                ScrollView(.vertical, showsIndicators: false) {
-                    if model.filteredLibraryEntries.isEmpty {
-                        LinearEmptyState(symbol: "books.vertical", message: model.t(.libraryEmpty))
-                    } else if model.libraryGridMode {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                            ForEach(model.filteredLibraryEntries) { entry in
-                                coverCard(entry)
-                            }
-                        }
-                        .padding(16)
-                    } else {
-                        LazyVStack(spacing: 8) {
-                            ForEach(model.filteredLibraryEntries) { entry in
-                                listRow(entry)
-                            }
-                        }
-                        .padding(16)
+            // Collapse 2-column split cleanly when truly empty OR when filter returns 0 matches (NEVER duplicate empty state!)
+            if isLibraryTrulyEmpty {
+                VStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                        .fill(palette.surface)
+                        .frame(width: 48, height: 48)
+                        .overlay(
+                            Image(systemName: "books.vertical")
+                                .font(.system(size: 20, weight: .light))
+                                .foregroundStyle(palette.textSecondary)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                                .strokeBorder(palette.border, lineWidth: hairline)
+                        )
+
+                    VStack(spacing: 4) {
+                        Text(model.t(.libraryEmptyTitle))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(palette.textPrimary)
+                        Text(model.t(.libraryEmptySubtitle))
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.textSecondary)
+                            .multilineTextAlignment(.center)
                     }
+
+                    Button {
+                        model.workspaceSection = .inbox
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "tray.and.arrow.down")
+                                .font(.system(size: 11))
+                            Text(model.t(.libraryGoToInbox))
+                        }
+                    }
+                    .buttonStyle(LinearGhostButtonStyle())
+                    .padding(.top, 4)
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(32)
+            } else if model.filteredLibraryEntries.isEmpty {
+                VStack(spacing: 10) {
+                    LinearEmptyState(symbol: "magnifyingglass", message: model.t(.libraryEmpty))
+                    Button(model.t(.clearAction)) {
+                        model.libraryQuery = ""
+                        model.libraryFolderFilter = ""
+                        model.librarySiteFilter = ""
+                    }
+                    .buttonStyle(LinearGhostButtonStyle(compact: true))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(32)
+            } else {
+                // Split view: List/Grid + Rich Markdown Inspector & Reader
+                HStack(spacing: 0) {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        if model.libraryGridMode {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                                ForEach(model.filteredLibraryEntries) { entry in
+                                    coverCard(entry)
+                                }
+                            }
+                            .padding(16)
+                        } else {
+                            LazyVStack(spacing: 8) {
+                                ForEach(model.filteredLibraryEntries) { entry in
+                                    listRow(entry)
+                                }
+                            }
+                            .padding(16)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
 
-                LinearHairlineDivider(vertical: true)
+                    LinearHairlineDivider(vertical: true)
 
-                inspectorPane
-                    .frame(width: 332)
-                    .background(palette.surface)
+                    inspectorPane
+                        .frame(width: 332)
+                        .background(palette.surface)
+                }
             }
         }
         .background(palette.canvas)

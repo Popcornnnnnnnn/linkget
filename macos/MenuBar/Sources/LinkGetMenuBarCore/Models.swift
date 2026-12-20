@@ -577,6 +577,7 @@ public struct InspectSummary: Equatable, Codable, Sendable {
 public struct CloudFileEntry: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public let index: Int
+    public let selectIndex: Int?
     public let name: String
     public let path: String
     public let isDir: Bool
@@ -586,6 +587,7 @@ public struct CloudFileEntry: Identifiable, Equatable, Codable, Sendable {
     public init(
         id: String? = nil,
         index: Int,
+        selectIndex: Int? = nil,
         name: String,
         path: String,
         isDir: Bool = false,
@@ -594,11 +596,44 @@ public struct CloudFileEntry: Identifiable, Equatable, Codable, Sendable {
     ) {
         self.id = id ?? "cf-\(index)-\(path)"
         self.index = index
+        if isDir {
+            self.selectIndex = nil
+        } else if let explicit = selectIndex, explicit > 0 {
+            self.selectIndex = explicit
+        } else {
+            self.selectIndex = index > 0 ? index : 1
+        }
         self.name = name
         self.path = path
         self.isDir = isDir
         self.sizeBytes = sizeBytes
         self.modifiedAt = modifiedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, index, selectIndex, name, path, isDir, sizeBytes, modifiedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedIndex = try c.decode(Int.self, forKey: .index)
+        let decodedPath = try c.decode(String.self, forKey: .path)
+        let decodedIsDir = try c.decodeIfPresent(Bool.self, forKey: .isDir) ?? false
+        let decodedSelect = try c.decodeIfPresent(Int.self, forKey: .selectIndex)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? "cf-\(decodedIndex)-\(decodedPath)"
+        self.index = decodedIndex
+        if decodedIsDir {
+            self.selectIndex = nil
+        } else if let explicit = decodedSelect, explicit > 0 {
+            self.selectIndex = explicit
+        } else {
+            self.selectIndex = decodedIndex > 0 ? decodedIndex : 1
+        }
+        self.name = try c.decode(String.self, forKey: .name)
+        self.path = decodedPath
+        self.isDir = decodedIsDir
+        self.sizeBytes = try c.decodeIfPresent(Int64.self, forKey: .sizeBytes) ?? 0
+        self.modifiedAt = try c.decodeIfPresent(String.self, forKey: .modifiedAt) ?? ""
     }
 }
 
@@ -627,14 +662,40 @@ public struct CloudTreeResult: Equatable, Codable, Sendable {
 public struct TorrentFileEntry: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public let index: Int
+    public let selectIndex: Int?
     public let path: String
     public let sizeBytes: Int64
 
-    public init(id: String? = nil, index: Int, path: String, sizeBytes: Int64) {
-        self.id = id ?? "tf-\(index)"
+    public init(id: String? = nil, index: Int, selectIndex: Int? = nil, path: String, sizeBytes: Int64) {
+        self.id = id ?? "tf-\(index)-\(path)"
         self.index = index
+        if let explicit = selectIndex, explicit > 0 {
+            self.selectIndex = explicit
+        } else {
+            self.selectIndex = index > 0 ? index : 1
+        }
         self.path = path
         self.sizeBytes = sizeBytes
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, index, selectIndex, path, sizeBytes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedIndex = try c.decode(Int.self, forKey: .index)
+        let decodedPath = try c.decode(String.self, forKey: .path)
+        let decodedSelect = try c.decodeIfPresent(Int.self, forKey: .selectIndex)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? "tf-\(decodedIndex)-\(decodedPath)"
+        self.index = decodedIndex
+        if let explicit = decodedSelect, explicit > 0 {
+            self.selectIndex = explicit
+        } else {
+            self.selectIndex = decodedIndex > 0 ? decodedIndex : 1
+        }
+        self.path = decodedPath
+        self.sizeBytes = try c.decodeIfPresent(Int64.self, forKey: .sizeBytes) ?? 0
     }
 }
 
@@ -905,6 +966,7 @@ public struct QRLoginSessionState: Equatable, Codable, Sendable {
     public let platformKey: String
     public let platformTitle: String
     public let qrPayloadURL: String
+    public let qrIsImage: Bool
     public let sessionID: String
     public let userCode: String
     public var phase: QRPollingPhase
@@ -916,6 +978,7 @@ public struct QRLoginSessionState: Equatable, Codable, Sendable {
         platformKey: String,
         platformTitle: String,
         qrPayloadURL: String,
+        qrIsImage: Bool = false,
         sessionID: String = "",
         userCode: String = "",
         phase: QRPollingPhase = .loading,
@@ -926,6 +989,7 @@ public struct QRLoginSessionState: Equatable, Codable, Sendable {
         self.platformKey = platformKey
         self.platformTitle = platformTitle
         self.qrPayloadURL = qrPayloadURL
+        self.qrIsImage = qrIsImage
         self.sessionID = sessionID
         self.userCode = userCode
         self.phase = phase
@@ -934,9 +998,32 @@ public struct QRLoginSessionState: Equatable, Codable, Sendable {
         self.errorMessage = errorMessage
     }
 
+    enum CodingKeys: String, CodingKey {
+        case platformKey, platformTitle, qrPayloadURL, qrIsImage, sessionID, userCode
+        case phase, remainingSeconds, accountLabel, errorMessage
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.platformKey = try c.decode(String.self, forKey: .platformKey)
+        self.platformTitle = try c.decode(String.self, forKey: .platformTitle)
+        self.qrPayloadURL = try c.decode(String.self, forKey: .qrPayloadURL)
+        self.qrIsImage = try c.decodeIfPresent(Bool.self, forKey: .qrIsImage) ?? false
+        self.sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID) ?? ""
+        self.userCode = try c.decodeIfPresent(String.self, forKey: .userCode) ?? ""
+        self.phase = try c.decodeIfPresent(QRPollingPhase.self, forKey: .phase) ?? .loading
+        self.remainingSeconds = max(0, try c.decodeIfPresent(Int.self, forKey: .remainingSeconds) ?? 180)
+        self.accountLabel = try c.decodeIfPresent(String.self, forKey: .accountLabel) ?? ""
+        self.errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
+    }
+
     public var hasValidPayload: Bool {
         let trimmed = qrPayloadURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains("linkget.local") else { return false }
+        if qrIsImage {
+            let lower = trimmed.lowercased()
+            return lower.hasPrefix("https://") || lower.hasPrefix("http://")
+        }
         return trimmed.contains("://")
     }
 

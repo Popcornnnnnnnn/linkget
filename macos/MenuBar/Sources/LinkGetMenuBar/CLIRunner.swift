@@ -29,44 +29,51 @@ private final class OutputAccumulator: @unchecked Sendable {
     private var pendingStdoutLine = ""
     private var pendingStderrLine = ""
     private let onLine: (@Sendable (String) -> Void)?
+    private let onStdoutLine: (@Sendable (String) -> Void)?
 
-    init(onLine: (@Sendable (String) -> Void)?) {
+    init(
+        onLine: (@Sendable (String) -> Void)? = nil,
+        onStdoutLine: (@Sendable (String) -> Void)? = nil
+    ) {
         self.onLine = onLine
+        self.onStdoutLine = onStdoutLine
     }
 
     func appendStdout(_ chunk: Data) {
         guard !chunk.isEmpty else { return }
         let lines = consume(chunk, isStdout: true)
-        emit(lines)
+        emit(lines, isStdout: true)
     }
 
     func appendStderr(_ chunk: Data) {
         guard !chunk.isEmpty else { return }
         let lines = consume(chunk, isStdout: false)
-        emit(lines)
+        emit(lines, isStdout: false)
     }
 
     func finish(tailOut: Data, tailErr: Data) -> (Data, String) {
         lock.lock()
-        var lines: [String] = []
+        var outLines: [String] = []
+        var errLines: [String] = []
         if !tailOut.isEmpty {
-            lines.append(contentsOf: consumeLocked(tailOut, buffer: &stdoutBuffer, pending: &pendingStdoutLine))
+            outLines.append(contentsOf: consumeLocked(tailOut, buffer: &stdoutBuffer, pending: &pendingStdoutLine, trackLines: onLine != nil || onStdoutLine != nil))
         }
         if !tailErr.isEmpty {
-            lines.append(contentsOf: consumeLocked(tailErr, buffer: &stderrBuffer, pending: &pendingStderrLine))
+            errLines.append(contentsOf: consumeLocked(tailErr, buffer: &stderrBuffer, pending: &pendingStderrLine, trackLines: onLine != nil))
         }
         if !pendingStdoutLine.isEmpty {
-            lines.append(pendingStdoutLine)
+            outLines.append(pendingStdoutLine)
             pendingStdoutLine = ""
         }
         if !pendingStderrLine.isEmpty {
-            lines.append(pendingStderrLine)
+            errLines.append(pendingStderrLine)
             pendingStderrLine = ""
         }
         let out = stdoutBuffer
         let err = String(data: stderrBuffer, encoding: .utf8) ?? ""
         lock.unlock()
-        emit(lines)
+        emit(outLines, isStdout: true)
+        emit(errLines, isStdout: false)
         return (out, err)
     }
 
@@ -74,15 +81,15 @@ private final class OutputAccumulator: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if isStdout {
-            return consumeLocked(chunk, buffer: &stdoutBuffer, pending: &pendingStdoutLine)
+            return consumeLocked(chunk, buffer: &stdoutBuffer, pending: &pendingStdoutLine, trackLines: onLine != nil || onStdoutLine != nil)
         } else {
-            return consumeLocked(chunk, buffer: &stderrBuffer, pending: &pendingStderrLine)
+            return consumeLocked(chunk, buffer: &stderrBuffer, pending: &pendingStderrLine, trackLines: onLine != nil)
         }
     }
 
-    private func consumeLocked(_ chunk: Data, buffer: inout Data, pending: inout String) -> [String] {
+    private func consumeLocked(_ chunk: Data, buffer: inout Data, pending: inout String, trackLines: Bool) -> [String] {
         buffer.append(chunk)
-        guard onLine != nil, let text = String(data: chunk, encoding: .utf8) else {
+        guard trackLines, let text = String(data: chunk, encoding: .utf8) else {
             return []
         }
         pending.append(text)
@@ -94,10 +101,14 @@ private final class OutputAccumulator: @unchecked Sendable {
         return lines
     }
 
-    private func emit(_ lines: [String]) {
-        guard let onLine else { return }
+    private func emit(_ lines: [String], isStdout: Bool) {
         for line in lines {
-            onLine(line)
+            if isStdout, let onStdoutLine {
+                onStdoutLine(line)
+            }
+            if let onLine {
+                onLine(line)
+            }
         }
     }
 }
@@ -166,6 +177,7 @@ private final class OnceContinuation: @unchecked Sendable {
 final class CLIRunner: @unchecked Sendable {
     private let lock = NSLock()
     private var runningProcesses: [String: Process] = [:]
+    private var cancelledTaskIDs: Set<String> = []
 
     private static let verificationCacheLock = NSLock()
     private static var verificationCache: [String: (mtime: Date?, valid: Bool)] = [:]
@@ -274,12 +286,56 @@ final class CLIRunner: @unchecked Sendable {
         proxyOverride: String = "",
         onLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> CLIExecutionResult {
+        try await execute(
+            executable: executable,
+            arguments: arguments,
+            taskID: taskID,
+            proxyOverride: proxyOverride,
+            onLine: onLine,
+            onStdoutLine: nil
+        )
+    }
+
+    /// Launches ONE live streaming subprocess (e.g. `--qr-stream --json`) delivering each flushed stdout NDJSON line immediately.
+    func runStreaming(
+        executable: URL,
+        arguments: [String],
+        taskID: String? = nil,
+        proxyOverride: String = "",
+        onStdoutLine: @escaping @Sendable (String) -> Void
+    ) async throws -> CLIExecutionResult {
+        try await execute(
+            executable: executable,
+            arguments: arguments,
+            taskID: taskID,
+            proxyOverride: proxyOverride,
+            onLine: nil,
+            onStdoutLine: onStdoutLine
+        )
+    }
+
+    private func execute(
+        executable: URL,
+        arguments: [String],
+        taskID: String?,
+        proxyOverride: String,
+        onLine: (@Sendable (String) -> Void)?,
+        onStdoutLine: (@Sendable (String) -> Void)?
+    ) async throws -> CLIExecutionResult {
         try Task.checkCancellation()
+        if let taskID, consumePreCancel(taskID: taskID) {
+            throw CancellationError()
+        }
         let processBox = CancellableProcessBox()
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let once = OnceContinuation(continuation)
+
+                if let taskID, self.consumePreCancel(taskID: taskID) {
+                    once.resume(.failure(CancellationError()))
+                    return
+                }
 
                 let process = Process()
                 process.executableURL = executable
@@ -294,6 +350,7 @@ final class CLIRunner: @unchecked Sendable {
                     env["PATH"] = defaultPath
                 }
                 env["LINKGET_NON_INTERACTIVE"] = "1"
+                env["PYTHONUNBUFFERED"] = "1"
                 let cleanProxy = proxyOverride.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleanProxy.isEmpty {
                     env["HTTP_PROXY"] = cleanProxy
@@ -307,7 +364,7 @@ final class CLIRunner: @unchecked Sendable {
                 process.standardOutput = stdoutPipe
                 process.standardError = stderrPipe
 
-                let accumulator = OutputAccumulator(onLine: onLine)
+                let accumulator = OutputAccumulator(onLine: onLine, onStdoutLine: onStdoutLine)
 
                 stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
                     accumulator.appendStdout(handle.availableData)
@@ -326,11 +383,9 @@ final class CLIRunner: @unchecked Sendable {
                     let (finalOut, finalErr) = accumulator.finish(tailOut: tailOut, tailErr: tailErr)
 
                     processBox.detach()
-                    if let taskID {
-                        self?.unregister(taskID: taskID)
-                    }
+                    let wasTaskCancelled = taskID.map { self?.unregister(taskID: $0) ?? false } ?? false
 
-                    if processBox.isCancelled {
+                    if processBox.isCancelled || wasTaskCancelled {
                         once.resume(.failure(CancellationError()))
                     } else {
                         once.resume(.success(CLIExecutionResult(
@@ -351,13 +406,23 @@ final class CLIRunner: @unchecked Sendable {
                 do {
                     try process.run()
                     if let taskID {
-                        self.register(process, for: taskID)
+                        let cancelledDuringLaunch = self.registerOrDetectCancel(process, for: taskID)
+                        if cancelledDuringLaunch {
+                            processBox.cancel()
+                            if process.isRunning {
+                                process.terminate()
+                            }
+                            return
+                        }
                     }
                     if processBox.isCancelled, process.isRunning {
                         process.terminate()
                     }
                 } catch {
                     processBox.detach()
+                    if let taskID {
+                        _ = self.unregister(taskID: taskID)
+                    }
                     stdoutPipe.fileHandleForReading.readabilityHandler = nil
                     stderrPipe.fileHandleForReading.readabilityHandler = nil
                     once.resume(.failure(error))
@@ -373,6 +438,7 @@ final class CLIRunner: @unchecked Sendable {
 
     func cancel(taskID: String) {
         lock.lock()
+        cancelledTaskIDs.insert(taskID)
         let process = runningProcesses[taskID]
         lock.unlock()
         if let process, process.isRunning {
@@ -382,6 +448,9 @@ final class CLIRunner: @unchecked Sendable {
 
     func cancelAll() {
         lock.lock()
+        for key in runningProcesses.keys {
+            cancelledTaskIDs.insert(key)
+        }
         let active = Array(runningProcesses.values)
         runningProcesses.removeAll()
         lock.unlock()
@@ -390,15 +459,26 @@ final class CLIRunner: @unchecked Sendable {
         }
     }
 
-    private func register(_ process: Process, for taskID: String) {
+    private func consumePreCancel(taskID: String) -> Bool {
         lock.lock()
-        runningProcesses[taskID] = process
-        lock.unlock()
+        defer { lock.unlock() }
+        return cancelledTaskIDs.remove(taskID) != nil
     }
 
-    private func unregister(taskID: String) {
+    private func registerOrDetectCancel(_ process: Process, for taskID: String) -> Bool {
         lock.lock()
+        defer { lock.unlock() }
+        if cancelledTaskIDs.contains(taskID) {
+            return true
+        }
+        runningProcesses[taskID] = process
+        return false
+    }
+
+    private func unregister(taskID: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         runningProcesses.removeValue(forKey: taskID)
-        lock.unlock()
+        return cancelledTaskIDs.remove(taskID) != nil
     }
 }

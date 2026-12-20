@@ -45,6 +45,32 @@ struct InboxQueueView: View {
                             model.activeDiagnosisTaskTitle = nil
                         }
                     )
+                } else if let inspectErr = model.inspectError, !inspectErr.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.amberText)
+                        Text(inspectErr)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(2)
+                        Spacer()
+                        Button {
+                            model.inspectError = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(10)
+                    .background(palette.amberSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                            .strokeBorder(palette.amber.opacity(0.35), lineWidth: hairline)
+                    )
                 }
 
                 if model.isInspectBoundToCurrentURL, let summary = model.inspectSummary {
@@ -532,7 +558,11 @@ struct InboxQueueView: View {
 
             if model.state.tasks.isEmpty {
                 LinearSurfaceCard(elevated: false, padding: 12) {
-                    LinearEmptyState(symbol: "tray", message: model.t(.noActiveTasks))
+                    LinearEmptyState(
+                        symbol: "tray",
+                        message: model.t(.noActiveTasks),
+                        subtitle: model.t(.inboxEmptyHint)
+                    )
                 }
             } else {
                 VStack(spacing: 8) {

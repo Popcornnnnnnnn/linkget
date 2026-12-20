@@ -48,20 +48,40 @@ final class AppModel: ObservableObject {
     @Published var options: QuickSaveOptions = QuickSaveOptions()
     @Published var showAdvancedOptions: Bool = false
     @Published var isDropTargeted: Bool = false
-    @Published var inspectedURL: String? = nil
-    @Published var inspectSummary: InspectSummary?
-    @Published var inspectorTab: InboxInspectorTab = .formats
+    @Published var inspectSession = InspectSessionState()
+    @Published var inspectError: String? = nil
     @Published var activeDiagnosis: DiagnosisCard?
     @Published var activeDiagnosisTaskTitle: String?
     @Published var statusBanner: String?
     @Published var isBusy: Bool = false
 
-    // U11–U13 Interactive selectors
-    @Published var selectedFormatID: String = ""
-    @Published var selectedGalleryIndices: Set<Int> = []
-    @Published var collectionFilter: String = ""
-    @Published var collectionAfterCurrent: Bool = false
-    @Published var selectedEpisodeIndices: Set<Int> = []
+    // Direct bindings into tested `InspectSessionState`
+    var inspectedURL: String? { inspectSession.inspectedURL }
+    var inspectSummary: InspectSummary? { inspectSession.summary }
+    var inspectorTab: InboxInspectorTab {
+        get { inspectSession.inspectorTab }
+        set { inspectSession.inspectorTab = newValue }
+    }
+    var selectedFormatID: String {
+        get { inspectSession.selectedFormatID }
+        set { inspectSession.selectedFormatID = newValue }
+    }
+    var selectedGalleryIndices: Set<Int> {
+        get { inspectSession.selectedGalleryIndices }
+        set { inspectSession.selectedGalleryIndices = newValue }
+    }
+    var collectionFilter: String {
+        get { inspectSession.collectionFilter }
+        set { inspectSession.collectionFilter = newValue }
+    }
+    var collectionAfterCurrent: Bool {
+        get { inspectSession.collectionAfterCurrent }
+        set { inspectSession.collectionAfterCurrent = newValue }
+    }
+    var selectedEpisodeIndices: Set<Int> {
+        get { inspectSession.selectedEpisodeIndices }
+        set { inspectSession.selectedEpisodeIndices = newValue }
+    }
 
     // U15 Library & Reader
     @Published var libraryQuery: String = ""
@@ -142,7 +162,6 @@ final class AppModel: ObservableObject {
     private var qrCountdownTimer: Timer?
     private var qrTask: Task<Void, Never>?
     private var qrRequestID: UInt64 = 0
-    private var inspectRequestID: UInt64 = 0
     private var doctorRequestID: UInt64 = 0
     private var cloudRequestID: UInt64 = 0
     private var tgRequestID: UInt64 = 0
@@ -216,14 +235,7 @@ final class AppModel: ObservableObject {
     }
 
     var isInspectBoundToCurrentURL: Bool {
-        guard let summary = inspectSummary, let bound = inspectedURL, !bound.isEmpty else {
-            return false
-        }
-        return currentNormalizedURL == bound && (
-            !summary.formats.isEmpty
-            || !summary.galleryItems.isEmpty
-            || !(summary.collection?.episodes.isEmpty ?? true)
-        )
+        inspectSession.isBound
     }
 
     var availableInspectorTabs: [InboxInspectorTab] {
@@ -236,22 +248,11 @@ final class AppModel: ObservableObject {
     }
 
     var filteredCollectionEpisodes: [CollectionEpisode] {
-        guard let collection = inspectSummary?.collection else { return [] }
-        let q = collectionFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return collection.episodes.filter { ep in
-            if collectionAfterCurrent, let cur = collection.currentIndex, ep.index < cur {
-                return false
-            }
-            if !q.isEmpty && !ep.title.lowercased().contains(q) {
-                return false
-            }
-            return true
-        }
+        inspectSession.filteredEpisodes
     }
 
     var effectiveSelectedEpisodeIndices: Set<Int> {
-        let visible = Set(filteredCollectionEpisodes.map(\.index))
-        return selectedEpisodeIndices.intersection(visible)
+        inspectSession.effectiveSelectedEpisodeIndices
     }
 
     var canStartQuickSave: Bool {
@@ -290,22 +291,13 @@ final class AppModel: ObservableObject {
     }
 
     private func handleURLInputDidChange() {
-        let current = currentNormalizedURL
-        if let bound = inspectedURL, bound != current {
-            clearBoundInspection()
-        }
+        inspectSession.setURL(urlInput)
+        inspectError = nil
     }
 
     func clearBoundInspection() {
-        inspectRequestID &+= 1
-        inspectedURL = nil
-        inspectSummary = nil
-        inspectorTab = .formats
-        selectedFormatID = ""
-        selectedGalleryIndices = []
-        selectedEpisodeIndices = []
-        collectionFilter = ""
-        collectionAfterCurrent = false
+        inspectSession.clearInspection()
+        inspectError = nil
     }
 
     var badgeCount: Int {
@@ -591,17 +583,10 @@ final class AppModel: ObservableObject {
            !collection.episodes.isEmpty {
             let selected = effectiveSelectedEpisodeIndices
             guard !selected.isEmpty else { return }
-            let selectSpec = ByteFormatting.compactIndexRange(selected)
-            let effectiveFolder = effectiveOptions.destination == .folder
-                ? (effectiveOptions.folderPath.isEmpty ? state.settings.defaultFolderPath : effectiveOptions.folderPath)
-                : ""
             do {
-                let args = try CommandBuilder.buildCollectionDownloadArguments(
-                    url: targetRaw,
-                    filter: collectionFilter,
-                    afterCurrent: collectionAfterCurrent,
-                    select: selectSpec,
-                    folderPath: effectiveFolder
+                let args = try inspectSession.buildSaveArguments(
+                    options: effectiveOptions,
+                    defaultFolderPath: state.settings.defaultFolderPath
                 )
                 runDedicatedTransfer(
                     url: targetRaw,
@@ -621,16 +606,10 @@ final class AppModel: ObservableObject {
 
         let scopeSummary: String
         if bound && inspectorTab == .gallery && !selectedGalleryIndices.isEmpty {
-            effectiveOptions.selectedItems = ByteFormatting.compactIndexRange(selectedGalleryIndices)
-            effectiveOptions.selectedFormatID = ""
             scopeSummary = lang.isChinese ? "图集 \(selectedGalleryIndices.count) 张" : "\(selectedGalleryIndices.count) items"
         } else if bound && !selectedFormatID.isEmpty {
-            effectiveOptions.selectedFormatID = selectedFormatID
-            effectiveOptions.selectedItems = ""
             scopeSummary = inspectSummary?.formats.first(where: { $0.id == selectedFormatID })?.label ?? selectedFormatID
         } else {
-            effectiveOptions.selectedFormatID = ""
-            effectiveOptions.selectedItems = ""
             scopeSummary = L10n.qualityLabel(effectiveOptions.quality, lang: lang)
         }
 
@@ -643,7 +622,10 @@ final class AppModel: ObservableObject {
 
         let arguments: [String]
         do {
-            arguments = try CommandBuilder.buildQuickSaveArguments(url: targetRaw, options: effectiveOptions)
+            arguments = try inspectSession.buildSaveArguments(
+                options: effectiveOptions,
+                defaultFolderPath: state.settings.defaultFolderPath
+            )
         } catch {
             statusBanner = error.localizedDescription
             return
@@ -756,18 +738,19 @@ final class AppModel: ObservableObject {
     }
 
     func runInspect(openWorkspaceOnComplete: Bool = false) async {
+        inspectSession.setURL(urlInput)
         let targetRaw = currentNormalizedURL
         guard !targetRaw.isEmpty else { return }
         if openWorkspaceOnComplete {
             openWorkspace(section: .inbox)
         }
+        inspectError = nil
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             activeDiagnosisTaskTitle = nil
             return
         }
-        inspectRequestID &+= 1
-        let reqID = inspectRequestID
+        let reqID = inspectSession.beginInspect()
         do {
             let args = try CommandBuilder.buildInspectArguments(url: targetRaw)
             isBusy = true
@@ -777,66 +760,82 @@ final class AppModel: ObservableObject {
                 arguments: args,
                 proxyOverride: state.settings.proxyOverride
             )
-            guard reqID == inspectRequestID, currentNormalizedURL == targetRaw else { return }
+            guard reqID == inspectSession.requestID, currentNormalizedURL == targetRaw else { return }
 
             let parsedSummary = try? JSONParsers.parseInspectJSON(result.stdout)
             let isRejectedCollection = parsedSummary?.isCollectionHint == true
 
             if result.exitCode != 0 && !isRejectedCollection {
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: targetRaw, lang: lang)
+                let rawErr = result.stderr.isEmpty ? "Inspect exited with code \(result.exitCode)" : result.stderr
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: rawErr, url: targetRaw, lang: lang)
                 activeDiagnosisTaskTitle = nil
                 return
             }
 
-            guard var summary = parsedSummary else {
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: targetRaw, lang: lang)
+            guard let summary = parsedSummary else {
+                let rawErr = result.stderr.isEmpty ? "Invalid inspect response" : result.stderr
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: rawErr, url: targetRaw, lang: lang)
                 activeDiagnosisTaskTitle = nil
                 return
             }
+
+            // Apply initial inspect summary through the tested InspectSessionState
+            let applied = inspectSession.applyInspectResult(
+                summary,
+                forURL: targetRaw,
+                requestID: reqID,
+                manualQualityPreset: options.quality
+            )
+            guard applied else { return }
 
             // Automatically query `linkget list --json` for collections / playlists / multi-P URLs
             if summary.shouldFetchCollection(forURL: targetRaw) {
-                if let listArgs = try? CommandBuilder.buildCollectionListArguments(url: targetRaw),
-                   let listResult = try? await runner.run(
-                       executable: executable,
-                       arguments: listArgs,
-                       proxyOverride: state.settings.proxyOverride
-                   ),
-                   reqID == inspectRequestID,
-                   currentNormalizedURL == targetRaw,
-                   listResult.exitCode == 0,
-                   let collection = try? JSONParsers.parseCollectionJSON(listResult.stdout),
-                   !collection.episodes.isEmpty {
-                    summary = summary.mergingCollection(collection)
+                do {
+                    let listArgs = try CommandBuilder.buildCollectionListArguments(url: targetRaw)
+                    let listResult = try await runner.run(
+                        executable: executable,
+                        arguments: listArgs,
+                        proxyOverride: state.settings.proxyOverride
+                    )
+                    guard reqID == inspectSession.requestID, currentNormalizedURL == targetRaw else { return }
+
+                    if listResult.exitCode == 0,
+                       let collection = try? JSONParsers.parseCollectionJSON(listResult.stdout),
+                       !collection.episodes.isEmpty {
+                        _ = inspectSession.mergeCollection(collection, forURL: targetRaw, requestID: reqID)
+                        inspectError = nil
+                    } else {
+                        let rawErr = listResult.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let detail = rawErr.isEmpty
+                            ? (lang.isChinese ? "未能加载合集分集列表，请检查链接或账号权限。" : "Could not load collection episodes. Check the link or sign-in status.")
+                            : LinkDetector.redactSensitive(rawErr)
+                        inspectError = detail
+                        if isRejectedCollection {
+                            activeDiagnosis = ErrorDiagnoser.diagnose(rawError: rawErr.isEmpty ? detail : rawErr, url: targetRaw, lang: lang)
+                            activeDiagnosisTaskTitle = nil
+                            return
+                        }
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard reqID == inspectSession.requestID, currentNormalizedURL == targetRaw else { return }
+                    let detail = LinkDetector.redactSensitive(error.localizedDescription)
+                    inspectError = detail
+                    if isRejectedCollection {
+                        activeDiagnosis = ErrorDiagnoser.diagnose(rawError: detail, url: targetRaw, lang: lang)
+                        activeDiagnosisTaskTitle = nil
+                        return
+                    }
                 }
             }
 
-            guard reqID == inspectRequestID, currentNormalizedURL == targetRaw else { return }
-            inspectSummary = summary
-            inspectedURL = targetRaw
-
-            // Never silently override a user's manual Popover quality preset with formats.first!
-            if options.quality == .best {
-                selectedFormatID = summary.formats.first(where: \.isRecommended)?.id ?? summary.formats.first?.id ?? ""
-            } else {
-                selectedFormatID = ""
-            }
-            selectedGalleryIndices = Set(summary.galleryItems.map(\.index))
-            selectedEpisodeIndices = Set(summary.collection?.episodes.map(\.index) ?? [])
-
-            if !summary.formats.isEmpty {
-                inspectorTab = .formats
-            } else if !summary.galleryItems.isEmpty {
-                inspectorTab = .gallery
-            } else if !(summary.collection?.episodes.isEmpty ?? true) {
-                inspectorTab = .collection
-            }
             activeDiagnosis = nil
             activeDiagnosisTaskTitle = nil
         } catch is CancellationError {
             return
         } catch {
-            guard reqID == inspectRequestID else { return }
+            guard reqID == inspectSession.requestID else { return }
             activeDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetRaw, lang: lang)
             activeDiagnosisTaskTitle = nil
         }
@@ -927,7 +926,7 @@ final class AppModel: ObservableObject {
             let parsed = try JSONParsers.parsePanListJSON(result.stdout, sourceURL: targetURL, sourcePasscode: targetPasscode)
             guard reqID == cloudRequestID else { return }
             cloudTree = parsed
-            selectedCloudFileIndices = Set(parsed.files.filter { !$0.isDir }.map(\.index))
+            selectedCloudFileIndices = Set(parsed.files.compactMap(\.selectIndex))
             cloudError = nil
             cloudDiagnosis = nil
         } catch is CancellationError {
@@ -970,7 +969,7 @@ final class AppModel: ObservableObject {
             let parsed = try JSONParsers.parseTorrentInspectJSON(result.stdout)
             guard reqID == cloudRequestID else { return }
             torrentResult = parsed
-            selectedTorrentIndices = Set(parsed.files.map(\.index))
+            selectedTorrentIndices = Set(parsed.files.compactMap(\.selectIndex))
             cloudError = nil
             cloudDiagnosis = nil
         } catch is CancellationError {
@@ -1127,6 +1126,7 @@ final class AppModel: ObservableObject {
                 url: shareURL,
                 passcode: effectivePasscode,
                 select: selectSpec,
+                explicitSelection: true,
                 folderPath: folder
             )
             runDedicatedTransfer(
@@ -1154,6 +1154,7 @@ final class AppModel: ObservableObject {
             let args = try CommandBuilder.buildTorrentDownloadArguments(
                 target: target,
                 select: selectSpec,
+                explicitSelection: true,
                 folderPath: folder
             )
             runDedicatedTransfer(
@@ -1325,160 +1326,164 @@ final class AppModel: ObservableObject {
 
         qrTask = Task { [weak self] in
             guard let self else { return }
-            let initArgs: [String]
+            let streamArgs: [String]
             do {
                 if platformKey == "bilibili" {
-                    initArgs = try CommandBuilder.buildBilibiliQRLoginArguments(noPoll: true)
+                    streamArgs = try CommandBuilder.buildBilibiliQRLoginArguments(stream: true)
                 } else if platformKey == "telegram" {
-                    initArgs = try CommandBuilder.buildTelegramLoginQRArguments(noPoll: true)
+                    streamArgs = CommandBuilder.buildTelegramLoginQRArguments(stream: true)
                 } else {
-                    initArgs = try CommandBuilder.buildPanLoginQRArguments(provider: platformKey, noPoll: true)
+                    streamArgs = try CommandBuilder.buildPanLoginQRArguments(provider: platformKey, stream: true)
                 }
             } catch {
                 guard requestID == self.qrRequestID, !Task.isCancelled else { return }
-                self.qrSession = QRLoginSessionState(
+                self.failQRSession(
                     platformKey: platformKey,
                     platformTitle: title,
-                    qrPayloadURL: "",
-                    phase: .failed,
-                    remainingSeconds: 0,
-                    errorMessage: self.lang.isChinese ? "暂不支持该平台的扫码登录" : "QR sign-in is not available for this platform."
+                    message: self.lang.isChinese ? "暂不支持该平台的扫码登录" : "QR sign-in is not available for this platform."
                 )
                 return
             }
 
-            do {
-                let res = try await self.runner.run(
+            let (lineStream, lineContinuation) = AsyncStream<String>.makeStream()
+            let runner = self.runner
+            let proxyOverride = self.state.settings.proxyOverride
+            let procTask = Task<CLIExecutionResult, Error> {
+                defer { lineContinuation.finish() }
+                return try await runner.runStreaming(
                     executable: executable,
-                    arguments: initArgs,
-                    proxyOverride: self.state.settings.proxyOverride
-                )
-                guard requestID == self.qrRequestID, !Task.isCancelled else { return }
-
-                if res.exitCode == 0,
-                   let initPayload = try? JSONParsers.parseQRInitJSON(res.stdout) {
-                    let session = QRLoginSessionState(
-                        platformKey: platformKey,
-                        platformTitle: title,
-                        qrPayloadURL: initPayload.qrURL,
-                        sessionID: initPayload.sessionID,
-                        userCode: initPayload.userCode,
-                        phase: .waiting,
-                        remainingSeconds: initPayload.expiresIn,
-                        accountLabel: initPayload.accountLabel
-                    )
-                    if session.hasValidPayload {
-                        self.qrSession = session
-                        self.startQRCountdown()
-                        if !initPayload.sessionID.isEmpty {
-                            await self.pollQRSessionLoop(
-                                executable: executable,
-                                platformKey: platformKey,
-                                sessionID: initPayload.sessionID,
-                                requestID: requestID
-                            )
-                        }
-                        return
-                    }
+                    arguments: streamArgs,
+                    proxyOverride: proxyOverride
+                ) { line in
+                    lineContinuation.yield(line)
                 }
+            }
 
-                let rawErr = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                let cleanErr = rawErr.isEmpty
-                    ? (self.lang.isChinese ? "未能获取到有效的登录二维码，请稍后重试。" : "Could not fetch a valid QR code. Please retry.")
-                    : LinkDetector.redactSensitive(rawErr)
-                self.qrSession = QRLoginSessionState(
+            defer {
+                procTask.cancel()
+                lineContinuation.finish()
+            }
+
+            for await line in lineStream {
+                guard requestID == self.qrRequestID, !Task.isCancelled else { return }
+                await self.handleQRStreamLine(
+                    line,
                     platformKey: platformKey,
                     platformTitle: title,
-                    qrPayloadURL: "",
-                    phase: .failed,
-                    remainingSeconds: 0,
-                    errorMessage: cleanErr
+                    requestID: requestID
                 )
+            }
+
+            do {
+                let res = try await procTask.value
+                guard requestID == self.qrRequestID, !Task.isCancelled else { return }
+
+                // If process exited without reaching confirmed/expired/failed, immediately mark failed (NEVER leave a fake countdown!)
+                let currentPhase = self.qrSession?.phase
+                if currentPhase != .confirmed && currentPhase != .expired && currentPhase != .failed {
+                    let rawErr = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let fallback = self.lang.isChinese
+                        ? "登录流程已中断，请点击重试重新获取二维码。"
+                        : "QR sign-in ended before confirmation. Click Retry for a fresh code."
+                    let cleanErr = rawErr.isEmpty ? fallback : LinkDetector.redactSensitive(rawErr)
+                    self.failQRSession(platformKey: platformKey, platformTitle: title, message: cleanErr)
+                }
             } catch is CancellationError {
                 return
             } catch {
                 guard requestID == self.qrRequestID, !Task.isCancelled else { return }
-                self.qrSession = QRLoginSessionState(
+                self.failQRSession(
                     platformKey: platformKey,
                     platformTitle: title,
-                    qrPayloadURL: "",
-                    phase: .failed,
-                    remainingSeconds: 0,
-                    errorMessage: LinkDetector.redactSensitive(error.localizedDescription)
+                    message: LinkDetector.redactSensitive(error.localizedDescription)
                 )
             }
         }
     }
 
-    private func pollQRSessionLoop(
-        executable: URL,
+    private func failQRSession(platformKey: String, platformTitle: String, message: String) {
+        qrCountdownTimer?.invalidate()
+        qrCountdownTimer = nil
+        qrSession = QRLoginSessionState(
+            platformKey: platformKey,
+            platformTitle: platformTitle,
+            qrPayloadURL: "",
+            qrIsImage: false,
+            phase: .failed,
+            remainingSeconds: 0,
+            errorMessage: message
+        )
+    }
+
+    private func handleQRStreamLine(
+        _ line: String,
         platformKey: String,
-        sessionID: String,
+        platformTitle: String,
         requestID: UInt64
     ) async {
-        while requestID == qrRequestID && !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard requestID == qrRequestID, !Task.isCancelled else { return }
-            guard let current = qrSession, current.phase == .waiting || current.phase == .scanned else { return }
+        guard requestID == qrRequestID, !Task.isCancelled else { return }
+        guard let event = JSONParsers.parseQRStreamLine(line) else { return }
 
-            let pollArgs: [String]
-            do {
-                if platformKey == "bilibili" {
-                    pollArgs = try CommandBuilder.buildBilibiliQRLoginArguments(noPoll: false, pollSessionID: sessionID)
-                } else if platformKey == "telegram" {
-                    pollArgs = try CommandBuilder.buildTelegramLoginQRArguments(noPoll: false, pollSessionID: sessionID)
-                } else {
-                    pollArgs = try CommandBuilder.buildPanLoginQRArguments(provider: platformKey, noPoll: false, pollSessionID: sessionID)
-                }
-            } catch {
-                return
-            }
-
-            do {
-                let res = try await runner.run(
-                    executable: executable,
-                    arguments: pollArgs,
-                    proxyOverride: state.settings.proxyOverride
+        switch event {
+        case .qr(let qrURL, let qrIsImage, let sessionID, let expiresIn, let userCode):
+            let session = QRLoginSessionState(
+                platformKey: platformKey,
+                platformTitle: platformTitle,
+                qrPayloadURL: qrURL,
+                qrIsImage: qrIsImage,
+                sessionID: sessionID,
+                userCode: userCode,
+                phase: .waiting,
+                remainingSeconds: expiresIn
+            )
+            if session.hasValidPayload {
+                qrSession = session
+                startQRCountdown()
+            } else {
+                failQRSession(
+                    platformKey: platformKey,
+                    platformTitle: platformTitle,
+                    message: lang.isChinese ? "未能获取到有效的登录二维码，请稍后重试。" : "Could not fetch a valid QR code. Please retry."
                 )
-                guard requestID == qrRequestID, !Task.isCancelled else { return }
-                guard let poll = try? JSONParsers.parseQRPollJSON(res.stdout) else {
-                    if res.exitCode != 0 {
-                        // Stop silently if CLI doesn't yet support --poll; countdown remains honest
-                        return
-                    }
-                    continue
-                }
-
-                var updated = current
-                updated.phase = poll.phase
-                if !poll.accountLabel.isEmpty {
-                    updated.accountLabel = poll.accountLabel
-                }
-                if !poll.message.isEmpty && poll.phase == .failed {
-                    updated.errorMessage = poll.message
-                }
-                qrSession = updated
-
-                switch poll.phase {
-                case .confirmed:
-                    qrCountdownTimer?.invalidate()
-                    qrCountdownTimer = nil
-                    updateAccount(key: platformKey, state: .connected, label: poll.accountLabel)
-                    await refreshAccountsStatus()
-                    retryPendingAuthTaskIfAny()
-                    return
-                case .expired, .failed:
-                    qrCountdownTimer?.invalidate()
-                    qrCountdownTimer = nil
-                    return
-                case .waiting, .scanned, .loading:
-                    continue
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                return
             }
+
+        case .status(let phase, let accountLabel, let message):
+            let base = qrSession ?? QRLoginSessionState(
+                platformKey: platformKey,
+                platformTitle: platformTitle,
+                qrPayloadURL: ""
+            )
+            var updated = base
+            updated.phase = phase
+            if !accountLabel.isEmpty {
+                updated.accountLabel = accountLabel
+            }
+            if phase == .failed {
+                updated.errorMessage = message.isEmpty
+                    ? (lang.isChinese ? "扫码授权失败，请重试。" : "QR authorization failed. Please retry.")
+                    : message
+            }
+            qrSession = updated
+
+            switch phase {
+            case .confirmed:
+                qrCountdownTimer?.invalidate()
+                qrCountdownTimer = nil
+                updateAccount(key: platformKey, state: .connected, label: accountLabel)
+                await refreshAccountsStatus()
+                retryPendingAuthTaskIfAny()
+            case .expired, .failed:
+                qrCountdownTimer?.invalidate()
+                qrCountdownTimer = nil
+            case .loading, .waiting, .scanned:
+                break
+            }
+
+        case .error(let message):
+            let cleanErr = message.isEmpty
+                ? (lang.isChinese ? "获取二维码失败，请稍后重试。" : "Failed to load QR code. Please retry.")
+                : message
+            failQRSession(platformKey: platformKey, platformTitle: platformTitle, message: cleanErr)
         }
     }
 
@@ -2046,9 +2051,11 @@ final class AppModel: ObservableObject {
 
         if let parsedInspect = try? JSONParsers.parseInspectJSON(inspectFixture),
            let parsedList = try? JSONParsers.parseCollectionJSON(listFixture) {
-            model.inspectSummary = parsedInspect.mergingCollection(parsedList)
+            model.inspectSession.setURL(model.urlInput)
+            let sampleReq = model.inspectSession.beginInspect()
+            _ = model.inspectSession.applyInspectResult(parsedInspect, forURL: model.urlInput, requestID: sampleReq)
+            _ = model.inspectSession.mergeCollection(parsedList, forURL: model.urlInput, requestID: sampleReq)
         }
-        model.inspectedURL = model.urlInput
         model.inspectorTab = .formats
         model.selectedFormatID = "4k-hdr"
         model.selectedGalleryIndices = [1, 2, 4, 5]
@@ -2149,7 +2156,7 @@ final class AppModel: ObservableObject {
               "local_paths": ["~/Downloads/LinkGet/reads/concurrency-notes.md"],
               "duration_seconds": 1845,
               "filesize_bytes": 18400000,
-              "quality_summary": "\(zh ? "转写 · 12 关键帧" : "Transcript · 12 Frames")",
+              "quality_summary": "\(zh ? "转写 · 12 帧" : "Transcript · 12 Frames")",
               "downloaded_at": "2026-12-20 19:40",
               "metadata": {
                 "transcript_summary": "\(zh ? "[00:02:14] 避免在主线程阻塞读取子进程管道。\\n[00:11:30] 使用结构化并发配合任务取消处理器及时回收子进程。\\n[00:24:05] 降低后台定时器频率以减少电池唤醒。" : "[00:02:14] Avoid blocking the main thread on pipe reads.\\n[00:11:30] Pair structured concurrency with cancellation handlers.\\n[00:24:05] Coalesce background timers to minimize wakeups.")"
@@ -2195,7 +2202,7 @@ final class AppModel: ObservableObject {
             model.selectedHistoryID = parsedHistory.first?.id
         }
 
-        // 3. Real Python `pan ls --json` fixture (omits `url` in JSON, preserved via `sourceURL`)
+        // 3. Real Python `pan ls --json` fixture (0-based Go indices, omits `url` in JSON -> preserved via `sourceURL`)
         model.cloudInputURL = "https://pan.baidu.com/s/1LinearDesignDemo"
         model.cloudPasscode = "lg26"
         let panFixture = """
@@ -2208,10 +2215,10 @@ final class AppModel: ObservableObject {
           "title": "\(zh ? "2026 纪录片母带与无损配乐包" : "2026 Documentary Masters & Lossless Audio")",
           "count": 4,
           "items": [
-            {"index": 1, "name": "01-Keynote-4K-Master.mp4", "path": "/Videos/01-Keynote-4K-Master.mp4", "is_dir": false, "size": 1480000000, "modified_at": "2026-12-19"},
-            {"index": 2, "name": "02-Production-Notes.pdf", "path": "/Docs/02-Production-Notes.pdf", "is_dir": false, "size": 24600000, "modified_at": "2026-12-18"},
-            {"index": 3, "name": "03-Original-Score-FLAC.zip", "path": "/Audio/03-Original-Score-FLAC.zip", "is_dir": false, "size": 318400000, "modified_at": "2026-12-15"},
-            {"index": 4, "name": "04-Project-Stems", "path": "/Stems/04-Project-Stems", "is_dir": true, "size": 0, "modified_at": "2026-12-12"}
+            {"index": 0, "select_index": 1, "name": "01-Keynote-4K-Master.mp4", "path": "/Videos/01-Keynote-4K-Master.mp4", "is_dir": false, "size": 1480000000, "modified_at": "2026-12-19"},
+            {"index": 1, "select_index": 2, "name": "02-Production-Notes.pdf", "path": "/Docs/02-Production-Notes.pdf", "is_dir": false, "size": 24600000, "modified_at": "2026-12-18"},
+            {"index": 2, "select_index": 3, "name": "03-Original-Score-FLAC.zip", "path": "/Audio/03-Original-Score-FLAC.zip", "is_dir": false, "size": 318400000, "modified_at": "2026-12-15"},
+            {"index": 3, "name": "04-Project-Stems", "path": "/Stems/04-Project-Stems", "is_dir": true, "size": 0, "modified_at": "2026-12-12"}
           ]
         }
         """.data(using: .utf8)!
