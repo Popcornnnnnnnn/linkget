@@ -696,6 +696,52 @@ class HumanErrorDoctorTests(unittest.TestCase):
                 self.assertNotIn(secret, serialized)
             self.assertNotIn("hidden123", serialized)
 
+    def test_redact_handles_punctuated_and_invalid_url_ports_without_crashing(self):
+        samples = [
+            ("ProxyError(http://user:secret@proxy.local:8080)", "secret", "proxy_gfw_timeout"),
+            ("Failed via https://user:secret@127.0.0.1:7890, retrying", "secret", "unknown_error"),
+            ("Bad port https://user:secret@example.com:99999/path", "secret", "unknown_error"),
+            ("IPv6 ok http://[::1]:8080) and http://[::1].", None, "unknown_error"),
+        ]
+        for text, secret, expected_code in samples:
+            redacted = og.redact_sensitive_text(text)
+            if secret:
+                self.assertNotIn(secret, redacted)
+            diag = og.explain_error_for_human(text, lang="en")
+            self.assertEqual(diag.code, expected_code)
+            if secret:
+                self.assertNotIn(secret, json.dumps(diag.to_dict()))
+
+        self.assertEqual(
+            og.redact_sensitive_text("ProxyError(http://user:secret@proxy.local:8080)"),
+            "ProxyError(http://***@proxy.local:8080)",
+        )
+        self.assertEqual(
+            og.redact_sensitive_text("Failed via https://user:secret@127.0.0.1:7890, retrying"),
+            "Failed via https://***@127.0.0.1:7890, retrying",
+        )
+        self.assertEqual(
+            og.redact_sensitive_text("Bad port https://user:secret@example.com:99999/path"),
+            "Bad port [REDACTED_URL]",
+        )
+        self.assertEqual(
+            og.redact_sensitive_text("See http://[::1] and [http://[::1]:8080]"),
+            "See http://[::1] and [http://[::1]:8080]",
+        )
+
+    def test_ytdlp_prefix_does_not_hijack_unrelated_error_categories(self):
+        cases = [
+            ("yt-dlp not found on PATH", "missing_dependency_tool", "brew install yt-dlp"),
+            ("yt-dlp: No space left on device", "disk_space_or_permission", "linkget config --folder ~/Downloads"),
+            ("yt-dlp: HTTP Error 429: Too Many Requests", "generic_rate_limit", None),
+            ("yt-dlp: Video unavailable (404)", "media_unavailable_or_deleted", None),
+            ("Please update yt-dlp to the latest release", "ytdlp_outdated_extractor", "linkget engine update"),
+        ]
+        for err, expected_code, expected_cmd in cases:
+            diag = og.explain_error_for_human(err, lang="en")
+            self.assertEqual(diag.code, expected_code, f"Unexpected code for {err!r}")
+            self.assertEqual(diag.suggested_command, expected_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

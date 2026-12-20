@@ -241,6 +241,23 @@ def _default_pan_binary_path() -> Path:
     return accounts.directory().parent / "bin" / "linkget-pan"
 
 
+def _peel_url_suffix(raw: str) -> tuple[str, str]:
+    end = len(raw)
+    while end > 0:
+        ch = raw[end - 1]
+        if ch in ".,;:":
+            end -= 1
+        elif ch == ")" and raw[:end].count(")") > raw[:end].count("("):
+            end -= 1
+        elif ch == "]" and raw[:end].count("]") > raw[:end].count("["):
+            end -= 1
+        elif ch == "}" and raw[:end].count("}") > raw[:end].count("{"):
+            end -= 1
+        else:
+            break
+    return raw[:end], raw[end:]
+
+
 def redact_sensitive_text(text: str, *, extra_secrets: Sequence[str] = ()) -> str:
     """Scrub cookies, tokens, API hashes, proxy credentials, and URL query/keys."""
     result = str(text or "")
@@ -255,22 +272,25 @@ def redact_sensitive_text(text: str, *, extra_secrets: Sequence[str] = ()) -> st
     result = _BEARER_BASIC_RE.sub(r"\1 [REDACTED]", result)
 
     def _clean_url(match: re.Match[str]) -> str:
-        raw = match.group(0)
+        trimmed, suffix = _peel_url_suffix(match.group(0))
+        if not trimmed:
+            return "[REDACTED_URL]" + suffix
         try:
-            parsed = urlsplit(raw)
+            parsed = urlsplit(trimmed)
+            port = parsed.port
         except ValueError:
-            return "[REDACTED_URL]"
+            return "[REDACTED_URL]" + suffix
         host = parsed.hostname or ""
         if not host:
-            return "[REDACTED_URL]"
+            return "[REDACTED_URL]" + suffix
         if ":" in host and not host.startswith("["):
             host = f"[{host}]"
-        netloc = f"{host}:{parsed.port}" if parsed.port else host
+        netloc = f"{host}:{port}" if port is not None else host
         if parsed.username is not None or parsed.password is not None:
             netloc = f"***@{netloc}"
         query = "[REDACTED]" if parsed.query else ""
         fragment = "[REDACTED]" if parsed.fragment else ""
-        return urlunsplit((parsed.scheme, netloc, parsed.path, query, fragment))
+        return urlunsplit((parsed.scheme, netloc, parsed.path, query, fragment)) + suffix
 
     result = _URL_RE.sub(_clean_url, result)
     return result
@@ -2595,10 +2615,13 @@ def explain_error_for_human(
                 "signature extraction failed",
                 "nsig extraction failed",
                 "requested format is not available",
-                "yt-dlp",
+                "update yt-dlp",
+                "upgrade yt-dlp",
+                "yt-dlp is outdated",
+                "outdated yt-dlp",
                 "extractor error",
                 "extractor failed",
-                "please report this issue on  https://github.com/yt-dlp",
+                "github.com/yt-dlp",
             )
         )
     ):
