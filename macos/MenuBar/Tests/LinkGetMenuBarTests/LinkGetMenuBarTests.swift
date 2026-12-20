@@ -743,6 +743,54 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(bt.files[1].index, 1)
         XCTAssertEqual(bt.files[1].selectIndex, 2)
 
+        // 2b. Exact real nested `linkget bt inspect --json` (`torrent.torrent.files` shape)
+        let realNestedBTJSON = """
+        {
+          "schema_version": 1,
+          "ok": true,
+          "command": "bt inspect",
+          "engine": "go",
+          "torrent": {
+            "provider": "torrent",
+            "torrent": {
+              "source_kind": "torrent_file",
+              "name": "UbuntuPack",
+              "infohash": "0123456789abcdef0123456789abcdef01234567",
+              "private": true,
+              "total_length": 4352,
+              "files": [
+                {"index": 0, "path": "UbuntuPack/ubuntu.iso", "length": 4096},
+                {"index": 1, "path": "UbuntuPack/SHA256SUMS", "length": 256}
+              ],
+              "tree": {
+                "name": "UbuntuPack",
+                "path": "UbuntuPack",
+                "is_dir": true,
+                "children": []
+              }
+            },
+            "policy": {
+              "private": true,
+              "no_upload": true,
+              "drop_on_completion": true
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        let nestedBT = try JSONParsers.parseTorrentJSON(realNestedBTJSON)
+        XCTAssertEqual(nestedBT.name, "UbuntuPack")
+        XCTAssertEqual(nestedBT.infoHash, "0123456789abcdef0123456789abcdef01234567")
+        XCTAssertTrue(nestedBT.isPrivate)
+        XCTAssertTrue(nestedBT.noSeedEnforced)
+        XCTAssertEqual(nestedBT.totalBytes, 4352)
+        XCTAssertEqual(nestedBT.files.count, 2)
+        XCTAssertEqual(nestedBT.files[0].index, 0)
+        XCTAssertEqual(nestedBT.files[0].selectIndex, 1)
+        XCTAssertEqual(nestedBT.files[0].path, "UbuntuPack/ubuntu.iso")
+        XCTAssertEqual(nestedBT.files[1].index, 1)
+        XCTAssertEqual(nestedBT.files[1].selectIndex, 2)
+        XCTAssertEqual(nestedBT.files[1].path, "UbuntuPack/SHA256SUMS")
+
         let btFile0Args = try CommandBuilder.buildTorrentDownloadArguments(
             target: "magnet:?xt=urn:btih:deadbeef",
             select: ByteFormatting.compactIndexRange(Set([bt.files[0].selectIndex].compactMap { $0 })),
