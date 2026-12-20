@@ -564,6 +564,10 @@ class Wave3PanIntegrationTests(unittest.TestCase):
         )
 
         class FakeSearchClient:
+            def __init__(self):
+                self.list_dir_paths: list[str] = []
+                self.search_dir_paths: list[str] = []
+
             def __enter__(self):
                 return self
 
@@ -571,6 +575,7 @@ class Wave3PanIntegrationTests(unittest.TestCase):
                 return None
 
             def pan_list_files(self, url, **kw):
+                self.list_dir_paths.append(kw.get("dir_path", ""))
                 return {
                     "provider": "baidu",
                     "share_id": "1ab",
@@ -581,6 +586,7 @@ class Wave3PanIntegrationTests(unittest.TestCase):
                 }
 
             def pan_search_files(self, url, keyword, **kw):
+                self.search_dir_paths.append(kw.get("dir_path", ""))
                 # Go handlePanSearchFiles renumbers matched subset starting from index=0.
                 return {
                     "provider": "baidu",
@@ -592,10 +598,14 @@ class Wave3PanIntegrationTests(unittest.TestCase):
                     ],
                 }
 
-        with patch.object(commands_pan, "_open_pan_client", return_value=FakeSearchClient()), \
+        fake_client = FakeSearchClient()
+        with patch.object(commands_pan, "_open_pan_client", return_value=fake_client), \
                 patch.object(commands_pan, "_secret_store", return_value=mem_store):
-            code, out, err = self.run_cli("pan", "search", "https://pan.baidu.com/s/1ab", "B", "--json")
+            code, out, err = self.run_cli("pan", "search", "https://pan.baidu.com/s/1ab", "B", "--dir", "/sub", "--json")
             self.assertEqual(code, 0, out + err)
+            self.assertEqual(fake_client.search_dir_paths, ["/sub"])
+            # `pan get --select` indexes against root share scope (`dir_path=""`), never `args.dir_path`.
+            self.assertEqual(fake_client.list_dir_paths, [""])
             items = json.loads(out)["items"]
             self.assertEqual(len(items), 2)
             self.assertEqual(items[0]["name"], "B.mp4")

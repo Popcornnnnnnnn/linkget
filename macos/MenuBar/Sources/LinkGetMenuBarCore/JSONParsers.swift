@@ -707,12 +707,17 @@ public enum JSONParsers {
             let path = stringValue(row["path"] ?? row["full_path"])
             let isDir = boolValue(row["is_dir"] ?? row["isdir"])
             let rawIndex = intValue(row["index"]) ?? idx
+            let hasExplicitSelectIndex = row.keys.contains("select_index")
             let selectIdx: Int?
             if isDir {
                 selectIdx = nil
-            } else if let explicit = intValue(row["select_index"]), explicit > 0 {
-                selectIdx = explicit
-                nextFileSelectIndex = max(nextFileSelectIndex + 1, explicit + 1)
+            } else if hasExplicitSelectIndex {
+                if let explicit = intValue(row["select_index"]), explicit > 0 {
+                    selectIdx = explicit
+                    nextFileSelectIndex = max(nextFileSelectIndex + 1, explicit + 1)
+                } else {
+                    selectIdx = nil
+                }
             } else {
                 selectIdx = nextFileSelectIndex
                 nextFileSelectIndex += 1

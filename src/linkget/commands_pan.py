@@ -778,7 +778,7 @@ def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
             cmd_name = "pan search"
             if res.get("items"):
                 try:
-                    full_res = client.pan_list_files(args.url, **common)
+                    full_res = client.pan_list_files(args.url, **{**common, "dir_path": ""})
                     full_items = list(full_res.get("items") or [])
                 except (pan_client.PanEngineError, RuntimeError):
                     full_items = []

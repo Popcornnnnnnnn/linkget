@@ -926,7 +926,7 @@ final class AppModel: ObservableObject {
             let parsed = try JSONParsers.parsePanListJSON(result.stdout, sourceURL: targetURL, sourcePasscode: targetPasscode)
             guard reqID == cloudRequestID else { return }
             cloudTree = parsed
-            selectedCloudFileIndices = Set(parsed.files.compactMap(\.selectIndex))
+            selectedCloudFileIndices = parsed.selectableIndices
             cloudError = nil
             cloudDiagnosis = nil
         } catch is CancellationError {
@@ -1115,10 +1115,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func toggleCloudFileSelection(_ file: CloudFileEntry) {
+        selectedCloudFileIndices = CloudTreeResult.togglingSelection(file, in: selectedCloudFileIndices)
+    }
+
+    func selectAllCloudFiles() {
+        selectedCloudFileIndices = cloudTree?.selectableIndices ?? []
+    }
+
     func downloadSelectedCloudFiles() {
-        guard let tree = cloudTree, !selectedCloudFileIndices.isEmpty else { return }
+        guard let tree = cloudTree else { return }
+        let validSelection = selectedCloudFileIndices.intersection(tree.selectableIndices)
+        guard !validSelection.isEmpty else { return }
         let shareURL = tree.shareURL.isEmpty ? cloudInputURL.trimmingCharacters(in: .whitespacesAndNewlines) : tree.shareURL
-        let selectSpec = ByteFormatting.compactIndexRange(selectedCloudFileIndices)
+        let selectSpec = ByteFormatting.compactIndexRange(validSelection)
         let folder = options.folderPath.isEmpty ? state.settings.defaultFolderPath : options.folderPath
         let effectivePasscode = cloudPasscode.isEmpty ? tree.passcode : cloudPasscode
         do {
@@ -1131,11 +1141,11 @@ final class AppModel: ObservableObject {
             )
             runDedicatedTransfer(
                 url: shareURL,
-                title: "\(tree.shareTitle) (\(selectedCloudFileIndices.count))",
+                title: "\(tree.shareTitle) (\(validSelection.count))",
                 site: tree.provider,
                 arguments: args,
                 destinationLabel: folder.isEmpty ? "~/Downloads" : (folder as NSString).lastPathComponent,
-                scopeSummary: lang.isChinese ? "网盘 \(selectedCloudFileIndices.count) 项" : "\(selectedCloudFileIndices.count) files"
+                scopeSummary: lang.isChinese ? "网盘 \(validSelection.count) 项" : "\(validSelection.count) files"
             )
         } catch {
             cloudError = error.localizedDescription

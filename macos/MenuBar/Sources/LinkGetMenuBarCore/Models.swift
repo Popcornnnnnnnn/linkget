@@ -584,6 +584,11 @@ public struct CloudFileEntry: Identifiable, Equatable, Codable, Sendable {
     public let sizeBytes: Int64
     public let modifiedAt: String
 
+    public var isSelectable: Bool {
+        guard !isDir, let selIdx = selectIndex else { return false }
+        return selIdx > 0
+    }
+
     public init(
         id: String? = nil,
         index: Int,
@@ -601,7 +606,7 @@ public struct CloudFileEntry: Identifiable, Equatable, Codable, Sendable {
         } else if let explicit = selectIndex, explicit > 0 {
             self.selectIndex = explicit
         } else {
-            self.selectIndex = index > 0 ? index : 1
+            self.selectIndex = nil
         }
         self.name = name
         self.path = path
@@ -627,7 +632,7 @@ public struct CloudFileEntry: Identifiable, Equatable, Codable, Sendable {
         } else if let explicit = decodedSelect, explicit > 0 {
             self.selectIndex = explicit
         } else {
-            self.selectIndex = decodedIndex > 0 ? decodedIndex : 1
+            self.selectIndex = nil
         }
         self.name = try c.decode(String.self, forKey: .name)
         self.path = decodedPath
@@ -643,6 +648,21 @@ public struct CloudTreeResult: Equatable, Codable, Sendable {
     public let shareURL: String
     public let passcode: String
     public let files: [CloudFileEntry]
+
+    public var selectableIndices: Set<Int> {
+        Set(files.compactMap { $0.isSelectable ? $0.selectIndex : nil })
+    }
+
+    public static func togglingSelection(_ file: CloudFileEntry, in current: Set<Int>) -> Set<Int> {
+        guard file.isSelectable, let selIdx = file.selectIndex else { return current }
+        var updated = current
+        if updated.contains(selIdx) {
+            updated.remove(selIdx)
+        } else {
+            updated.insert(selIdx)
+        }
+        return updated
+    }
 
     public init(
         provider: String,
