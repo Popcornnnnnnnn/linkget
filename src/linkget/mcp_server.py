@@ -94,6 +94,93 @@ TOOLS = [
         },
     },
     {
+        'name': 'list_collection',
+        'description': 'List and filter entries from a playlist, channel, Bilibili space/favlist/season/multi-P, or Douyin collection without downloading.',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': True},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'url': {'type': 'string', 'description': 'Collection, playlist, space, or multi-part HTTP/HTTPS URL'},
+                'select': {'type': 'string', 'description': 'Optional 1-based item range (e.g. 1,3-5)'},
+                'after_current': {'type': 'boolean', 'default': False, 'description': 'Select entries from current episode onward'},
+                'filter': {'type': 'string', 'description': 'Optional case-insensitive title keyword filter'},
+            },
+            'required': ['url'],
+        },
+    },
+    {
+        'name': 'fetch_comments',
+        'description': 'Fetch and optionally export Bilibili or YouTube video comments (HTML, XLSX, CSV, Markdown).',
+        'annotations': {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': True},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'url': {'type': 'string', 'description': 'Bilibili or YouTube HTTP/HTTPS video URL'},
+                'sort': {'type': 'string', 'enum': ['hot', 'time'], 'default': 'hot', 'description': 'Sort order for comments'},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 1000, 'default': 100, 'description': 'Maximum top-level comments to fetch'},
+                'replies': {'type': 'boolean', 'default': True, 'description': 'Include comment replies'},
+                'format': {'type': 'string', 'description': 'Optional comma-separated export formats (html,xlsx,csv,md)'},
+                'folder': {'type': 'string', 'description': 'Optional output folder for exported files'},
+            },
+            'required': ['url'],
+        },
+    },
+    {
+        'name': 'scan_qr',
+        'description': 'Decode QR codes from a local image file or the macOS clipboard using Apple Vision and classify detected links.',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'image_path': {'type': 'string', 'description': 'Local image file path containing a QR code (mutually exclusive with clipboard)'},
+                'clipboard': {'type': 'boolean', 'default': False, 'description': 'Scan QR code directly from the macOS clipboard'},
+            },
+        },
+    },
+    {
+        'name': 'search_library',
+        'description': 'Full-text FTS5 search across the local SQLite media library.',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'query': {'type': 'string', 'description': 'Full-text search query'},
+                'site': {'type': 'string', 'description': 'Optional site filter'},
+                'folder_name': {'type': 'string', 'description': 'Optional custom library folder filter'},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 500, 'default': 50},
+            },
+            'required': ['query'],
+        },
+    },
+    {
+        'name': 'get_history',
+        'description': 'List recent parsed and downloaded media items from the local SQLite library.',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'site': {'type': 'string', 'description': 'Optional site filter'},
+                'folder_name': {'type': 'string', 'description': 'Optional custom library folder filter'},
+                'status': {'type': 'string', 'description': 'Optional status filter (e.g. completed, parsed)'},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 500, 'default': 50},
+            },
+        },
+    },
+    {
+        'name': 'record_live',
+        'description': 'Record a live stream to a fragmented crash-safe MP4 file in an explicit destination folder.',
+        'annotations': {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': False, 'openWorldHint': True},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'url': {'type': 'string', 'description': 'Live stream HTTP/HTTPS URL'},
+                'folder': {'type': 'string', 'description': 'Explicit destination directory path'},
+                'max_duration': {'type': 'string', 'description': 'Optional maximum recording duration (e.g. 30m, 1h)'},
+            },
+            'required': ['url', 'folder'],
+        },
+    },
+    {
         'name': 'batch_download',
         'description': 'Download multiple posts, videos, audio tracks, or offline article archives concurrently into an explicit destination folder.',
         'annotations': {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': False, 'openWorldHint': True},
@@ -448,6 +535,129 @@ def _call_tool(name, arguments):
         if not _require_bool(arguments, 'allow_dynamic', default=True):
             argv.append('--no-dynamic')
         return _run_cli_json(argv, command='sniff')
+
+    if name == 'list_collection':
+        url = _require_str(arguments, 'url')
+        if not url.startswith(('http://', 'https://')):
+            raise _RPCError(-32602, 'Argument "url" must start with http:// or https://.')
+        argv = ['list', url, '--non-interactive', '--json']
+        select_spec = _optional_str(arguments, 'select')
+        if select_spec:
+            try:
+                naming.parse_item_selection(select_spec)
+            except ValueError as error:
+                raise _RPCError(-32602, str(error)) from error
+            argv.append(f'--select={select_spec}')
+        if _require_bool(arguments, 'after_current', default=False):
+            argv.append('--after-current')
+        keyword = _optional_str(arguments, 'filter')
+        if keyword:
+            if keyword.startswith('-'):
+                raise _RPCError(-32602, 'Argument "filter" must not start with "-".')
+            argv.append(f'--filter={keyword}')
+        return _run_cli_json(argv, command='list')
+
+    if name == 'fetch_comments':
+        url = _require_str(arguments, 'url')
+        if not url.startswith(('http://', 'https://')):
+            raise _RPCError(-32602, 'Argument "url" must start with http:// or https://.')
+        sort = _optional_enum(arguments, 'sort', {'hot', 'time'})
+        limit = arguments.get('limit')
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 1000):
+            raise _RPCError(-32602, 'Argument "limit" must be an integer between 1 and 1000.')
+        replies = _require_bool(arguments, 'replies', default=True)
+        fmt = _optional_str(arguments, 'format')
+        if fmt:
+            for part in fmt.split(','):
+                if part.strip().lower() not in {'html', 'xlsx', 'csv', 'md'}:
+                    raise _RPCError(-32602, f'Unsupported export format: {part.strip()!r}.')
+        folder = _optional_str(arguments, 'folder')
+        argv = ['comments', url, '--non-interactive', '--json']
+        if sort:
+            argv.append(f'--sort={sort}')
+        if limit is not None:
+            argv.append(f'--limit={limit}')
+        if not replies:
+            argv.append('--no-replies')
+        if fmt:
+            argv.append(f'--format={fmt}')
+        if folder:
+            argv.append(f'--folder={folder}')
+        return _run_cli_json(argv, command='comments')
+
+    if name == 'scan_qr':
+        image_path = _optional_str(arguments, 'image_path')
+        clipboard = _require_bool(arguments, 'clipboard', default=False)
+        if bool(image_path) == clipboard:
+            raise _RPCError(-32602, 'Provide either "image_path" or "clipboard": true (not both).')
+        argv = ['qr', '--non-interactive', '--json']
+        if clipboard:
+            argv.append('--clipboard')
+        else:
+            safe_img = _safe_target(image_path)
+            argv.append(safe_img)
+        return _run_cli_json(argv, command='qr')
+
+    if name == 'search_library':
+        query = _require_str(arguments, 'query')
+        site = _optional_str(arguments, 'site')
+        folder_name = _optional_str(arguments, 'folder_name')
+        limit = arguments.get('limit')
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 500):
+            raise _RPCError(-32602, 'Argument "limit" must be an integer between 1 and 500.')
+        argv = ['search', '--non-interactive', '--json']
+        if site:
+            if site.startswith('-'):
+                raise _RPCError(-32602, 'Argument "site" must not start with "-".')
+            argv.append(f'--site={site}')
+        if folder_name:
+            if folder_name.startswith('-'):
+                raise _RPCError(-32602, 'Argument "folder_name" must not start with "-".')
+            argv.append(f'--folder-name={folder_name}')
+        if limit is not None:
+            argv.append(f'--limit={limit}')
+        argv.extend(['--', query])
+        return _run_cli_json(argv, command='search')
+
+    if name == 'get_history':
+        site = _optional_str(arguments, 'site')
+        folder_name = _optional_str(arguments, 'folder_name')
+        status_filter = _optional_str(arguments, 'status')
+        limit = arguments.get('limit')
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 500):
+            raise _RPCError(-32602, 'Argument "limit" must be an integer between 1 and 500.')
+        argv = ['history', '--non-interactive', '--json']
+        if site:
+            if site.startswith('-'):
+                raise _RPCError(-32602, 'Argument "site" must not start with "-".')
+            argv.append(f'--site={site}')
+        if folder_name:
+            if folder_name.startswith('-'):
+                raise _RPCError(-32602, 'Argument "folder_name" must not start with "-".')
+            argv.append(f'--folder-name={folder_name}')
+        if status_filter:
+            if status_filter.startswith('-'):
+                raise _RPCError(-32602, 'Argument "status" must not start with "-".')
+            argv.append(f'--status={status_filter}')
+        if limit is not None:
+            argv.append(f'--limit={limit}')
+        return _run_cli_json(argv, command='history')
+
+    if name == 'record_live':
+        url = _require_str(arguments, 'url')
+        if not url.startswith(('http://', 'https://')):
+            raise _RPCError(-32602, 'Argument "url" must start with http:// or https://.')
+        folder = _require_str(arguments, 'folder')
+        max_duration = _optional_str(arguments, 'max_duration')
+        if max_duration:
+            try:
+                media_limits.parse_duration(max_duration)
+            except ValueError as error:
+                raise _RPCError(-32602, str(error)) from error
+        argv = ['record', url, f'--folder={folder}', '--non-interactive', '--json']
+        if max_duration:
+            argv.append(f'--max-duration={max_duration}')
+        return _run_cli_json(argv, command='record')
 
     if name == 'batch_download':
         raw_urls = arguments.get('urls')

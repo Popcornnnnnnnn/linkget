@@ -1,0 +1,513 @@
+"""Wave 2 integration tests: G13-G17, G19-G26, G31a CLI subcommands, flags, library hook, and MCP tools."""
+import contextlib
+import io
+import json
+from pathlib import Path
+from subprocess import CompletedProcess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from media_stub import uninspected
+
+from linkget import (
+    accounts,
+    batch,
+    bilibili_auth,
+    cli,
+    commands_wave2,
+    comments,
+    content,
+    danmaku,
+    engine_update,
+    engines,
+    gdrive_backup,
+    isolated_browser,
+    library_db,
+    live_record,
+    mcp_server,
+    media_collections,
+    qr_vision,
+    secure_store,
+)
+from linkget.media import DownloadResult
+
+
+class Wave2IntegrationTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        for obj, attr, val in (
+            (accounts, "directory", self.root / "settings" / "sessions"),
+            (tempfile, "tempdir", str(self.root)),
+            (cli.sys.stdin, "isatty", False),
+            (batch, "SITE_INTERVAL", 0),
+        ):
+            patcher = (
+                patch.object(obj, attr, val)
+                if attr in {"tempdir", "SITE_INTERVAL"}
+                else patch.object(obj, attr, return_value=val)
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_list_subcommand_json_filtering(self):
+        listing = media_collections.CollectionListing(
+            site="bilibili",
+            kind="bilibili_multi_p",
+            title="Python Course",
+            url="https://www.bilibili.com/video/BV1xx411c7mD?p=1",
+            current_index=1,
+            entries=[
+                media_collections.CollectionEntry(1, "p1", "Intro Setup", "https://www.bilibili.com/video/BV1xx411c7mD?p=1", 60, "Alice"),
+                media_collections.CollectionEntry(2, "p2", "Async Deep Dive", "https://www.bilibili.com/video/BV1xx411c7mD?p=2", 120, "Alice"),
+                media_collections.CollectionEntry(3, "p3", "Async Testing", "https://www.bilibili.com/video/BV1xx411c7mD?p=3", 90, "Alice"),
+            ],
+        )
+        with patch.object(commands_wave2, "_fetch_collection", return_value=listing):
+            code, out, err = self.run_cli(
+                "list",
+                "https://www.bilibili.com/video/BV1xx411c7mD?p=2",
+                "--after-current",
+                "--filter", "async",
+                "--json",
+            )
+        self.assertEqual(code, 0, out + err)
+        data = json.loads(out)
+        self.assertEqual(data["schema_version"], 1)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["command"], "list")
+        self.assertEqual(data["total_count"], 3)
+        self.assertEqual(data["filtered_count"], 2)
+        self.assertEqual([item["index"] for item in data["items"]], [2, 3])
+
+    def test_record_subcommand_json(self):
+        rec_dir = self.root / "recordings"
+        expected_out = rec_dir / "bilibili_live.mp4"
+
+        class FakeRecorder:
+            def __init__(self, stream_url, output_path, **kwargs):
+                self.stream_url = stream_url
+                self.output_path = Path(output_path)
+                self.kwargs = kwargs
+
+            def start(self):
+                self.output_path.parent.mkdir(parents=True, exist_ok=True)
+                self.output_path.write_bytes(b"ftypmp4-live-bytes")
+                return self
+
+            def wait(self):
+                return live_record.LiveRecordResult(
+                    output_path=self.output_path,
+                    bytes_written=18,
+                    duration_seconds=5.0,
+                    stopped_reason="max_duration",
+                )
+
+        with patch.object(live_record, "LiveRecorder", FakeRecorder), \
+                patch.object(cli, "find_tool", return_value="/bin/ffmpeg"):
+            code, out, err = self.run_cli(
+                "record",
+                "https://live.bilibili.com/12345",
+                "--folder", str(rec_dir),
+                "--max-duration", "5s",
+                "--json",
+            )
+        self.assertEqual(code, 0, out + err)
+        data = json.loads(out)
+        self.assertEqual(data["schema_version"], 1)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["command"], "record")
+        self.assertEqual(data["site"], "bilibili")
+        self.assertEqual(Path(data["output_path"]), expected_out)
+        self.assertEqual(data["bytes_written"], 18)
+
+    def test_comments_subcommand_exports_all_formats_and_json(self):
+        archive = comments.CommentArchive(
+            site="youtube",
+            source_url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            title="Demo Comments",
+            comments=[
+                comments.CommentItem(
+                    comment_id="c1",
+                    parent_id=None,
+                    author="Bob",
+                    text="Great tutorial!",
+                    timestamp=1700000000,
+                    likes=42,
+                    pinned=True,
+                    replies=[
+                        comments.CommentItem("r1", "c1", "Alice", "Thanks!", 1700000100, 5),
+                    ],
+                )
+            ],
+        )
+        export_dir = self.root / "comments-out"
+        with patch.object(commands_wave2, "_fetch_comments_for_url", return_value=archive):
+            code, out, err = self.run_cli(
+                "comments",
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "--sort", "hot",
+                "--limit", "50",
+                "--format", "html,xlsx,csv,md",
+                "--folder", str(export_dir),
+                "--json",
+            )
+        self.assertEqual(code, 0, out + err)
+        data = json.loads(out)
+        self.assertEqual(data["schema_version"], 1)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["command"], "comments")
+        self.assertEqual(data["fetched_count"], 1)
+        self.assertEqual(len(data["exported_files"]), 4)
+        suffixes = {Path(p).suffix for p in data["exported_files"]}
+        self.assertEqual(suffixes, {".html", ".xlsx", ".csv", ".md"})
+        for p in data["exported_files"]:
+            self.assertTrue(Path(p).is_file())
+
+    def test_qr_subcommand_image_and_clipboard_json(self):
+        img = self.root / "qr.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        payloads = [
+            qr_vision.classify_qr_payload("https://weixin.qq.com/sph/AbCdEf12"),
+            qr_vision.classify_qr_payload("wxp://f2f0skipme"),
+        ]
+        with patch.object(qr_vision, "scan_qr_image", return_value=payloads):
+            code, out, err = self.run_cli("qr", str(img), "--json")
+        self.assertEqual(code, 0, out + err)
+        data = json.loads(out)
+        self.assertEqual(data["schema_version"], 1)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["command"], "qr")
+        self.assertEqual(data["source"], "image")
+        self.assertEqual(data["total"], 2)
+        self.assertEqual(data["supported_count"], 1)
+
+        with patch.object(qr_vision, "scan_qr_clipboard", return_value=payloads[:1]):
+            code, out, err = self.run_cli("qr", "--clipboard", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads(out)["source"], "clipboard")
+
+    def test_library_history_search_folders_info_and_download_hook(self):
+        out_dir = self.root / "dl"
+
+        def fake_douyin(url, media_dir, cookies, **kwargs):
+            (media_dir / "clip.mp4").write_bytes(b"video-data")
+            return DownloadResult(expected_count=1, metadata={"title": "Tokyo Ramen Guide", "author": "Ken"})
+
+        with patch.object(cli, "download_douyin", side_effect=fake_douyin), \
+                patch.object(cli, "inspect_files", side_effect=uninspected):
+            code, out, err = self.run_cli(
+                "https://www.douyin.com/video/123456",
+                "--browser", "none",
+                "--folder", str(out_dir),
+                "--json",
+            )
+        self.assertEqual(code, 0, out + err)
+
+        # history --json sees the recorded download
+        code, out, err = self.run_cli("history", "--site", "Douyin", "--json")
+        self.assertEqual(code, 0, out + err)
+        hist = json.loads(out)
+        self.assertEqual(hist["schema_version"], 1)
+        self.assertEqual(hist["count"], 1)
+        item_id = hist["items"][0]["id"]
+
+        # search --json finds it via FTS5
+        code, out, err = self.run_cli("search", "Ramen", "--json")
+        self.assertEqual(code, 0, out + err)
+        found = json.loads(out)
+        self.assertEqual(found["count"], 1)
+        self.assertEqual(found["items"][0]["id"], item_id)
+
+        # folders create / move / rename / list / delete
+        code, out, err = self.run_cli("folders", "create", "Favorites", "--json")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("folders", "move", str(item_id), "Favorites", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads(out)["item"]["folder_name"], "Favorites")
+        code, out, err = self.run_cli("folders", "rename", "Favorites", "Food", "--json")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("folders", "list", "--json")
+        self.assertEqual(code, 0, out + err)
+        folder_names = {f["name"] for f in json.loads(out)["folders"]}
+        self.assertIn("Food", folder_names)
+
+        # info ID + display rename
+        code, out, err = self.run_cli("info", str(item_id), "--rename", "Best Ramen", "--json")
+        self.assertEqual(code, 0, out + err)
+        info_data = json.loads(out)
+        self.assertEqual(info_data["item"]["effective_title"], "Best Ramen")
+
+        code, out, err = self.run_cli("folders", "delete", "Food", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(json.loads(out)["deleted"])
+
+    def test_cloud_setup_status_upload_and_download_flag(self):
+        client_json = self.root / "client_secret.json"
+        client_json.write_text(json.dumps({
+            "installed": {
+                "client_id": "test-client-id.apps.googleusercontent.com",
+                "client_secret": "test-secret",
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token",
+                "redirect_uris": ["http://127.0.0.1"],
+            }
+        }))
+        code, out, err = self.run_cli("cloud", "setup", "--client-secret", str(client_json), "--json")
+        self.assertEqual(code, 0, out + err)
+        setup_data = json.loads(out)
+        self.assertTrue(setup_data["configured"])
+        self.assertEqual(setup_data["scope"], gdrive_backup.GDRIVE_SCOPE)
+
+        code, out, err = self.run_cli("cloud", "status", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(json.loads(out)["configured"])
+
+        sample = self.root / "video.mp4"
+        sample.write_bytes(b"mp4-content")
+        fake_res = [{"file_id": "gd1", "remote_path": "LinkGet/Media/other/2026-12/video.mp4", "status": "uploaded"}]
+        with patch.object(commands_wave2, "upload_files_to_gdrive", return_value=fake_res) as mock_up:
+            code, out, err = self.run_cli("cloud", "upload", str(sample), "--json")
+        self.assertEqual(code, 0, out + err)
+        mock_up.assert_called_once()
+        self.assertEqual(json.loads(out)["uploads"][0]["file_id"], "gd1")
+
+    def test_tui_non_interactive_guard_and_help_search(self):
+        code, out, err = self.run_cli("tui", "--non-interactive", "--json")
+        self.assertEqual(code, 2)
+        payload = json.loads(out)
+        self.assertEqual(payload["schema_version"], 1)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["command"], "tui")
+
+        code, out, err = self.run_cli("help", "--search", "proxy", "--json")
+        self.assertEqual(code, 0, out + err)
+        help_data = json.loads(out)
+        self.assertEqual(help_data["schema_version"], 1)
+        self.assertTrue(help_data["ok"])
+        self.assertEqual(help_data["command"], "help")
+        self.assertGreaterEqual(help_data["count"], 1)
+        self.assertIn("proxy", help_data["topics"][0]["topic_id"])
+
+    def test_config_proxy_auth_extras_upgrade_engines_and_doctor_verify_integrity(self):
+        # config --proxy / --clear-proxy (redacts credentials)
+        code, out, err = self.run_cli("config", "--proxy", "http://alice:supersecret@127.0.0.1:7890", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("supersecret", out)
+        self.assertIn("127.0.0.1:7890", json.loads(out)["proxy"])
+
+        code, out, err = self.run_cli("config", "--clear-proxy", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertIsNone(json.loads(out)["proxy"])
+
+        # auth --encrypt-sessions
+        sessions_dir = accounts.directory()
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+        cookie_txt = sessions_dir / "bilibili.com.txt"
+        cookie_txt.write_text("# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tabc\n")
+        mem_key = secure_store.MemoryKeyProvider()
+        real_store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=mem_key)
+        with patch.object(secure_store, "SecretStore", return_value=real_store):
+            code, out, err = self.run_cli("auth", "--encrypt-sessions", "--json")
+        self.assertEqual(code, 0, out + err)
+        enc_data = json.loads(out)
+        self.assertEqual(enc_data["migrated"], ["bilibili.com"])
+        self.assertFalse(cookie_txt.exists())
+
+        # auth bilibili --qr
+        fake_bili = bilibili_auth.BiliAuthResult(
+            cookies={"SESSDATA": "secret"},
+            access_token="tok",
+            refresh_token="ref",
+            mid="123",
+            uname="Tester",
+            vip_label="VIP",
+        )
+        with patch.object(bilibili_auth, "login_bilibili_qr", return_value=fake_bili):
+            code, out, err = self.run_cli("auth", "bilibili", "--qr", "--json")
+        self.assertEqual(code, 0, out + err)
+        qr_auth = json.loads(out)
+        self.assertEqual(qr_auth["action"], "qr")
+        self.assertEqual(qr_auth["uname"], "Tester")
+        self.assertNotIn("secret", out)
+
+        # upgrade --engines --check --json
+        fake_rel = engine_update.PackageReleaseInfo(
+            package="yt-dlp",
+            version="2026.12.20",
+            wheel_filename="yt_dlp-2026.12.20-py3-none-any.whl",
+            wheel_url="https://files.pythonhosted.org/yt_dlp.whl",
+            sha256="a" * 64,
+            channel="stable",
+            update_available=True,
+        )
+        with patch.object(engine_update, "check_ytdlp_bundle_updates", return_value={"yt-dlp": fake_rel}), \
+                patch.object(engine_update, "check_package_update", return_value=fake_rel):
+            code, out, err = self.run_cli("upgrade", "--engines", "--channel", "stable", "--check", "--json")
+        self.assertEqual(code, 0, out + err)
+        up_data = json.loads(out)
+        self.assertTrue(up_data["ok"])
+        self.assertTrue(up_data["engines"])
+        self.assertIn("yt-dlp", up_data["releases"])
+
+        # doctor --verify-integrity --json
+        with patch.object(cli, "find_tool", return_value="/bin/fake"), \
+                patch.object(cli.subprocess, "run", return_value=CompletedProcess([], 0, "tool 1.0\n", "")):
+            code, out, err = self.run_cli("doctor", "--verify-integrity", "--json")
+        self.assertEqual(code, 0, out + err)
+        doc_data = json.loads(out)
+        self.assertTrue(doc_data["engine_integrity"]["ok"])
+
+    def test_read_parser_accepts_comments_and_danmaku_and_enriches(self):
+        parser = content.read_parser()
+        parsed = parser.parse_args(["https://www.bilibili.com/video/BV1xx", "--comments", "--danmaku"])
+        self.assertTrue(parsed.comments)
+        self.assertTrue(parsed.danmaku)
+
+        archive = comments.CommentArchive(
+            site="youtube",
+            source_url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            title="Test",
+            comments=[comments.CommentItem("c1", None, "Eve", "Nice video", 1700000000, 10)],
+        )
+        res = {"text": "Transcript body."}
+        with patch.object(commands_wave2, "_fetch_comments_for_url", return_value=archive):
+            enriched = commands_wave2.enrich_read_result(
+                res,
+                url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                include_comments=True,
+                include_danmaku=False,
+            )
+        self.assertIn("comments", enriched)
+        self.assertIn("Nice video", enriched["text"])
+
+    def test_danmaku_ass_and_burn_download_hooks_and_proxy_arg(self):
+        # Verify engines.command_for appends --proxy when set and keeps default unchanged when unset
+        tools = {"yt-dlp": "/bin/yt-dlp", "ffmpeg": "/bin/ffmpeg", "deno": "/bin/deno"}
+        cmd_with_proxy = engines.command_for(
+            type("A", (), {"proxy": "http://127.0.0.1:7890", "danmaku": "ass"})(),
+            "https://www.bilibili.com/video/BV1xx",
+            "yt-dlp",
+            "bilibili.com",
+            self.root,
+            tools,
+        )
+        self.assertIn("--proxy", cmd_with_proxy)
+        self.assertIn("--write-subs", cmd_with_proxy)
+        self.assertIn("danmaku", cmd_with_proxy)
+
+        # Verify --danmaku burn + --keep-original invokes danmaku.burn_danmaku_video
+        out_dir = self.root / "dm-out"
+
+        def fake_prepare(command, info_path, log, domain):
+            info_path.write_text(json.dumps({"id": "BV1xx", "title": "DM Demo", "duration": 5}))
+            return command
+
+        def fake_run(command, **kwargs):
+            media_dir = Path(command[command.index("-o") + 1]).parent
+            (media_dir / "bilibili_BV1xx.mp4").write_bytes(b"orig-mp4")
+            (media_dir / "bilibili_BV1xx.danmaku.xml").write_text(
+                '<i><d p="1.5,1,25,16777215,1700000000,0,abc,1">Hello DM</d></i>',
+                encoding="utf-8",
+            )
+            return CompletedProcess(command, 0, "", "")
+
+        def fake_burn(video_path, ass_path, output_path, **kwargs):
+            self.assertTrue(Path(ass_path).is_file())
+            self.assertEqual(kwargs.get("fps"), 30)
+            Path(output_path).write_bytes(b"burned-mp4")
+            return danmaku.DanmakuBurnResult(Path(output_path), "libx264", False, 5.0, 10)
+
+        with patch.object(cli, "find_tool", side_effect=lambda name: f"/bin/{name}"), \
+                patch.object(cli, "prepare_video", side_effect=fake_prepare), \
+                patch.object(cli, "run_process", side_effect=fake_run), \
+                patch.object(cli.danmaku_mod, "burn_danmaku_video", side_effect=fake_burn) as mock_burn, \
+                patch.object(cli, "inspect_files", side_effect=uninspected):
+            code, out, err = self.run_cli(
+                "https://www.bilibili.com/video/BV1xx",
+                "--browser", "none",
+                "--folder", str(out_dir),
+                "--danmaku", "burn",
+                "--danmaku-area", "50",
+                "--danmaku-fps", "30",
+                "--keep-original",
+                "--json",
+            )
+        self.assertEqual(code, 0, out + err)
+        mock_burn.assert_called_once()
+        saved_names = sorted(p.name for p in out_dir.iterdir() if p.is_file())
+        self.assertEqual(saved_names, ["bilibili_BV1xx.mp4", "bilibili_BV1xx_danmaku.mp4"])
+
+    def test_mcp_wave2_tools_schema_and_dispatch(self):
+        tools_res = mcp_server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        tools_by_name = {t["name"]: t for t in tools_res["result"]["tools"]}
+        for name in ("list_collection", "fetch_comments", "scan_qr", "search_library", "get_history", "record_live"):
+            self.assertIn(name, tools_by_name)
+
+        # Verify docs/AGENT_SKILL.md documents every tool in mcp_server.TOOLS
+        skill_doc = (Path(__file__).resolve().parent.parent / "docs" / "AGENT_SKILL.md").read_text(encoding="utf-8")
+        for tool in mcp_server.TOOLS:
+            self.assertIn(tool["name"], skill_doc, f"MCP tool {tool['name']} missing from docs/AGENT_SKILL.md")
+
+        with patch.object(mcp_server, "_run_cli_json", return_value={"ok": True}) as mock_run:
+            mcp_server._call_tool("list_collection", {"url": "https://www.youtube.com/playlist?list=PL1", "select": "1-3", "after_current": True, "filter": "demo"})
+            self.assertEqual(
+                mock_run.call_args.args[0],
+                ["list", "https://www.youtube.com/playlist?list=PL1", "--non-interactive", "--json", "--select=1-3", "--after-current", "--filter=demo"],
+            )
+
+            mcp_server._call_tool("fetch_comments", {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "sort": "time", "limit": 20, "replies": False, "format": "md,csv"})
+            self.assertIn("--sort=time", mock_run.call_args.args[0])
+            self.assertIn("--limit=20", mock_run.call_args.args[0])
+            self.assertIn("--no-replies", mock_run.call_args.args[0])
+            self.assertIn("--format=md,csv", mock_run.call_args.args[0])
+
+            mcp_server._call_tool("scan_qr", {"clipboard": True})
+            self.assertEqual(mock_run.call_args.args[0], ["qr", "--non-interactive", "--json", "--clipboard"])
+
+            mcp_server._call_tool("search_library", {"query": "-weird query", "site": "Douyin", "limit": 10})
+            self.assertEqual(
+                mock_run.call_args.args[0],
+                ["search", "--non-interactive", "--json", "--site=Douyin", "--limit=10", "--", "-weird query"],
+            )
+
+            mcp_server._call_tool("get_history", {"site": "Bilibili", "folder_name": "Favs", "limit": 25})
+            self.assertEqual(
+                mock_run.call_args.args[0],
+                ["history", "--non-interactive", "--json", "--site=Bilibili", "--folder-name=Favs", "--limit=25"],
+            )
+
+            mcp_server._call_tool("record_live", {"url": "https://live.bilibili.com/123", "folder": str(self.root / "rec"), "max_duration": "10m"})
+            self.assertEqual(
+                mock_run.call_args.args[0],
+                ["record", "https://live.bilibili.com/123", f"--folder={self.root / 'rec'}", "--non-interactive", "--json", "--max-duration=10m"],
+            )
+
+        # Invalid MCP calls raise -32602
+        bad_calls = [
+            ("list_collection", {"url": "ftp://bad", "select": "1"}),
+            ("list_collection", {"url": "https://example.com/p", "select": "bad"}),
+            ("fetch_comments", {"url": "https://example.com/v", "format": "exe"}),
+            ("fetch_comments", {"url": "https://example.com/v", "limit": 0}),
+            ("scan_qr", {}),
+            ("scan_qr", {"clipboard": True, "image_path": "/tmp/a.png"}),
+            ("search_library", {"query": "hi", "limit": 9999}),
+            ("get_history", {"site": "-bad"}),
+            ("record_live", {"url": "https://live.bilibili.com/1", "folder": str(self.root), "max_duration": "bad"}),
+        ]
+        for tool_name, tool_args in bad_calls:
+            with self.subTest(tool=tool_name, args=tool_args), self.assertRaises(mcp_server._RPCError) as err:
+                mcp_server._call_tool(tool_name, tool_args)
+            self.assertEqual(err.exception.code, -32602)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,7 +15,7 @@ import time
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import accounts, agent_output, article_archive, article_image, cleanup, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
+    from . import accounts, agent_output, article_archive, article_image, cleanup, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from .runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from .output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
     from .batch import run_batch
@@ -36,7 +36,7 @@ if __package__:
     from .audio import AUDIO_FORMATS, prepare_audio
     from .live import prepare_pairs, save_pairs
 else:  # Homebrew launches this file directly.
-    import accounts, agent_output, article_archive, article_image, cleanup, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
+    import accounts, agent_output, article_archive, article_image, cleanup, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
     from batch import run_batch
@@ -166,6 +166,8 @@ def account_command(args, parser):
             parser.error("Use linkget auth to check all sites, or linkget auth SITE to connect one.")
         if args.profile and args.browser in {"auto", "none"}:
             parser.error("--profile requires an explicit --browser.")
+        if getattr(args, "qr", False) or getattr(args, "browser_login", False) or getattr(args, "encrypt_sessions", False):
+            return commands_wave2.run_auth_extras(args, sites)
         states = show_logins(args, detailed_site=sites[0] if sites else None)
         if sites:
             site = sites[0]
@@ -934,6 +936,18 @@ def _apply_download_config_defaults(args):
         args.save_subs = bool(prefs.get("save_subs", False))
     if getattr(args, "embed_subs", None) is None:
         args.embed_subs = bool(prefs.get("embed_subs", False))
+    explicit_proxy = getattr(args, "proxy", None)
+    config_proxy = prefs.get("proxy") if isinstance(prefs.get("proxy"), str) else None
+    if explicit_proxy is not None or config_proxy is not None:
+        resolved = proxy_net.resolve_proxy(
+            explicit_proxy=explicit_proxy,
+            config_proxy=config_proxy,
+            env={},
+            macos_proxy_reader=lambda: proxy_net.SystemProxyConfig(),
+        )
+        args._resolved_proxy = resolved.url
+    else:
+        args._resolved_proxy = None
 
 
 def _has_download_extra_flags(args):
@@ -945,6 +959,9 @@ def _has_download_extra_flags(args):
         or args.gif or args.gif_max_size is not None or args.gif_original
         or args.items is not None or args.subfolder is not None or args.filename_template is not None
         or args.sniff
+        or args.danmaku is not None or args.danmaku_area is not None or args.danmaku_fps is not None
+        or args.keep_original or args.proxy is not None or args.clear_proxy
+        or args.upload_gdrive or args.trash_after_upload
     )
 
 
@@ -1166,7 +1183,7 @@ def _extract_naming_metadata(info_data, download_info, media_dir, site, media_re
         meta.update(download_info.metadata)
     if isinstance(info_data, dict):
         meta.update(info_data)
-    if not meta.get("title") or not meta.get("author"):
+    if (not meta.get("title") or not meta.get("author")) and media_dir is not None and media_dir.is_dir():
         for sidecar in sorted(media_dir.glob("*.json")):
             try:
                 parsed = json.loads(sidecar.read_text(errors="replace"))
@@ -1225,8 +1242,11 @@ def configure(args, parser):
             or args.rendered_backend or args.live_photos or args.report or args.article or args.no_assets
             or args.quality is not None or args.no_hdr or args.clip_accurate or args.save_cover
             or args.sub_langs is not None or args.gif or args.gif_max_size is not None or args.gif_original
-            or args.items is not None or args.no_pcdn or args.sniff or args.no_dynamic):
-        parser.error("Use linkget config with --photos, --folder, --audio-folder, --article-folder, --reader-browser, --subfolder, --filename-template, --codec, --connections, --fragment-threads, --embed-cover, --save-subs, or --embed-subs.")
+            or args.items is not None or args.no_pcdn or args.sniff or args.no_dynamic
+            or args.danmaku is not None or args.danmaku_area is not None or args.danmaku_fps is not None
+            or args.keep_original or args.upload_gdrive or args.trash_after_upload
+            or args.qr or args.browser_login or args.encrypt_sessions or args.verify_integrity):
+        parser.error("Use linkget config with --photos, --folder, --audio-folder, --article-folder, --reader-browser, --subfolder, --filename-template, --codec, --connections, --fragment-threads, --embed-cover, --save-subs, --embed-subs, --proxy, or --clear-proxy.")
     if args.photos:
         setting = {"mode": "photos"}
     elif args.folder is True:
@@ -1290,6 +1310,15 @@ def configure(args, parser):
         changes["save_subs"] = args.save_subs
     if args.embed_subs is not None:
         changes["embed_subs"] = args.embed_subs
+    if args.clear_proxy and args.proxy is not None:
+        parser.error("Do not combine --proxy with --clear-proxy.")
+    if args.clear_proxy:
+        changes["proxy"] = None
+    elif args.proxy is not None:
+        normalized_proxy = proxy_net.normalize_proxy_url(args.proxy)
+        if not normalized_proxy:
+            raise ValueError("Proxy URL must be a valid http/https/socks URL.")
+        changes["proxy"] = normalized_proxy
     if changes:
         accounts.set_preferences(**changes)
     description = {"photos": "Photos", "cwd": "Current folder (where you run linkget)", "folder": setting.get("path")}[setting["mode"]]
@@ -1316,6 +1345,8 @@ def configure(args, parser):
     embed_cover_pref = preferences.get("embed_cover") is True
     save_subs_pref = preferences.get("save_subs") is True
     embed_subs_pref = preferences.get("embed_subs") is True
+    proxy_pref = preferences.get("proxy")
+    proxy_display = proxy_net.redact_proxy_url(proxy_pref) if proxy_pref else None
     choice = rendered_page.selection()
     sources = preferences.get('sources', {})
     names = sorted({value.split('/', 1)[0].split(':', 1)[0] for value in sources.values() if isinstance(value, str)})
@@ -1338,6 +1369,7 @@ def configure(args, parser):
             "embed_cover": embed_cover_pref,
             "save_subs": save_subs_pref,
             "embed_subs": embed_subs_pref,
+            "proxy": proxy_display,
             "page_controller": choice,
             "login_browsers": names,
             "saved_browser": preferences.get("browser"),
@@ -1358,6 +1390,8 @@ def configure(args, parser):
     status("Embed cover", "On" if embed_cover_pref else "Off")
     status("Save subtitles", "On" if save_subs_pref else "Off")
     status("Embed subtitles", "On" if embed_subs_pref else "Off")
+    if proxy_display:
+        status("Proxy", proxy_display)
     status("Effective reader", choice['browser'] + " · " + choice['source'] + ("" if choice['supported'] else " · controller unavailable"))
     status("Login browser sources", ", ".join(names) if names else preferences.get('browser') or "None configured")
     status("Selection", "Page option > browser option > environment > personal reader > saved browser > system default")
@@ -1497,6 +1531,9 @@ def _main(argv=None):
         else:
             from read_tasks import main as read_content
         return read_content(tokens[1:])
+    wave2_code = commands_wave2.dispatch_subcommand(tokens, sys.modules[__name__])
+    if wave2_code is not None:
+        return wave2_code
     parser = argparse.ArgumentParser(
         prog="linkget",
         description="Save photos, videos, and audio from supported sites to macOS Photos or a folder.",
@@ -1508,6 +1545,17 @@ def _main(argv=None):
   sites                List supported sites and media
   inspect URL          Inspect one URL or local file without downloading
   sniff URL            Sniff direct video, audio, HLS, and DASH streams from a page
+  list URL             List, filter, and optionally download playlists and collections
+  record URL           Record a live stream to a fragmented crash-safe MP4 file
+  comments URL         Fetch and export Bilibili or YouTube comments (HTML/XLSX/CSV/MD)
+  qr IMAGE|--clipboard Decode QR codes from an image or macOS clipboard
+  history              List recent items recorded in the local SQLite library
+  search QUERY         Full-text FTS5 search across the local media library
+  folders [ACTION]     Manage custom library folders (list/create/rename/delete/move)
+  info ID              Inspect detailed metadata for one library item
+  cloud [ACTION]       Configure or upload backups to Google Drive (setup/status/upload)
+  tui                  Launch the interactive dark terminal UI
+  help --search QUERY  Search built-in commands and troubleshooting topics
   read URL --folder D  Read/transcribe in the background (read --help)
   read status [TASK]   Show background reading progress and results
   read wait [TASK]     Wait for a background read task to finish
@@ -1669,6 +1717,30 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
                         help="sniff and download direct/HLS media streams from a web page")
     parser.add_argument("--no-dynamic", action="store_true",
                         help="sniff only: disable headless browser CDP fallback and use static HTML sniffing only")
+    parser.add_argument("--danmaku", choices=["ass", "burn"], default=None,
+                        help="save Bilibili danmaku as .ass or burn directly into SDR video")
+    parser.add_argument("--danmaku-area", metavar="PERCENT", default=None,
+                        help="vertical screen area for danmaku (10-100 or 0.1-1.0)")
+    parser.add_argument("--danmaku-fps", type=int, metavar="FPS", default=None,
+                        help="output frame rate when burning danmaku (1-120, default: 60)")
+    parser.add_argument("--keep-original", action="store_true",
+                        help="with --danmaku burn: keep the unburned original video alongside the burned copy")
+    parser.add_argument("--proxy", metavar="URL", default=None,
+                        help="HTTP/HTTPS/SOCKS proxy URL (or 'direct' to bypass system/env proxy)")
+    parser.add_argument("--clear-proxy", action="store_true",
+                        help="config only: clear the saved default proxy URL")
+    parser.add_argument("--upload-gdrive", action="store_true",
+                        help="upload saved files to Google Drive after download completes")
+    parser.add_argument("--trash-after-upload", action="store_true",
+                        help="with --upload-gdrive: move local file to Trash after confirmed remote upload")
+    parser.add_argument("--qr", action="store_true",
+                        help="auth only: sign in to Bilibili via TV/Web QR code")
+    parser.add_argument("--browser-login", action="store_true",
+                        help="auth only: open an isolated login browser and capture cookies via CDP")
+    parser.add_argument("--encrypt-sessions", action="store_true",
+                        help="auth only: migrate plaintext session cookie files to Keychain-encrypted storage")
+    parser.add_argument("--verify-integrity", action="store_true",
+                        help="doctor only: verify SHA-256 integrity of managed engine overrides")
     tokens = list(sys.argv[1:] if argv is None else argv)
     # An HTTP URL immediately after a bare folder option is the post.
     for index in range(len(tokens) - 2, -1, -1):
@@ -1681,7 +1753,7 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
     if command_help.show(parser, tokens):
         return 0
     for action in parser._actions:
-        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply', 'no_dynamic'}:
+        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply', 'no_dynamic', 'clear_proxy', 'qr', 'browser_login', 'encrypt_sessions', 'verify_integrity'}:
             action.help = argparse.SUPPRESS
     args = parser.parse_intermixed_args(tokens)
     if args.non_interactive or args.json:
@@ -1755,6 +1827,31 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
         parser.error("--gif-max-size and --gif-original require --gif.")
     if args.no_dynamic and not (args.sniff or (args.link and args.link[0] == "sniff")):
         parser.error("--no-dynamic applies to linkget sniff or --sniff downloads only.")
+    if args.danmaku_area is not None:
+        try:
+            args.danmaku_area = commands_wave2.parse_danmaku_area(args.danmaku_area)
+        except ValueError as error:
+            parser.error(str(error))
+    if args.danmaku_fps is not None:
+        try:
+            _validate_bounded_int(args.danmaku_fps, "--danmaku-fps", low=1, high=120)
+        except ValueError as error:
+            parser.error(str(error))
+    if (args.danmaku_area is not None or args.danmaku_fps is not None or args.keep_original) and args.danmaku is None:
+        parser.error("--danmaku-area, --danmaku-fps, and --keep-original require --danmaku ass|burn.")
+    if args.trash_after_upload and not args.upload_gdrive:
+        parser.error("--trash-after-upload requires --upload-gdrive.")
+    if args.clear_proxy and args.link != ["config"]:
+        parser.error("--clear-proxy applies to linkget config only.")
+    if args.proxy is not None and args.proxy.lower() not in {"direct", "none"}:
+        try:
+            proxy_net.normalize_proxy_url(args.proxy)
+        except ValueError as error:
+            parser.error(str(error))
+    if (args.qr or args.browser_login or args.encrypt_sessions) and (not args.link or args.link[0] != "auth"):
+        parser.error("--qr, --browser-login, and --encrypt-sessions apply to linkget auth only.")
+    if args.verify_integrity and args.link != ["doctor"]:
+        parser.error("--verify-integrity applies to linkget doctor only.")
     if args.no_network and (not args.link or args.link[0] != "inspect"):
         parser.error("--no-network applies to linkget inspect only.")
     if (args.probe_browser or args.check_session) and args.link != ["doctor"]:
@@ -2120,6 +2217,18 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             doc_payload, doc_rows, code = collect_doctor(args)
             if not args.json:
                 _print_doctor(doc_payload, doc_rows)
+            if getattr(args, "verify_integrity", False):
+                integrity = commands_wave2.verify_engine_integrity()
+                doc_payload["engine_integrity"] = integrity
+                if not integrity["ok"]:
+                    code = 1
+                    doc_payload["ok"] = False
+                if not args.json:
+                    status(
+                        "Engine integrity",
+                        "Verified" if integrity["ok"] else "; ".join(integrity["errors"]) or "Fallback to system engines",
+                        "32" if integrity["ok"] else "33",
+                    )
             if args.folder is not None or args.photos or args.live_photos or args.audio:
                 try:
                     if args.audio:
@@ -2599,9 +2708,10 @@ def download(args, setup_results, records=None, media_consumer=None):
         save_subs_on = (media_consumer is None) and bool(getattr(args, "save_subs", False))
         embed_subs_on = (media_consumer is None) and bool(getattr(args, "embed_subs", False))
         gif_on = (media_consumer is None) and bool(getattr(args, "gif", False))
+        danmaku_mode = getattr(args, "danmaku", None) if media_consumer is None else None
         needs_ffmpeg = (
             engine == "yt-dlp" or audio_mode or clip_range is not None
-            or embed_cover_on or embed_subs_on or gif_on
+            or embed_cover_on or embed_subs_on or gif_on or danmaku_mode == "burn"
         )
         required = ([] if engine in {"douyin", "xiaohongshu", "kuaishou", "pixiv", "weixin_channels", "sniff"} else [engine]) + (
             ["ffmpeg", "ffprobe"] if needs_ffmpeg
@@ -2883,6 +2993,10 @@ def download(args, setup_results, records=None, media_consumer=None):
                     sorted(path for path in media_dir.iterdir() if path.is_file() and path.suffix.lower() in _SUBTITLE_EXTS)
                     if (save_subs_on or embed_subs_on) else []
                 )
+                danmaku_xml_files = (
+                    sorted(path for path in media_dir.iterdir() if path.is_file() and path.suffix.lower() == ".xml")
+                    if danmaku_mode else []
+                )
                 all_media_paths = sorted(path for path in media_dir.iterdir() if path.is_file() and path.suffix.lower() in accepted)
                 cover_sidecars = []
                 if engine == "yt-dlp" and (save_cover_on or embed_cover_on):
@@ -2899,6 +3013,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                     {".json"}
                     | (_SUBTITLE_EXTS if (save_subs_on or embed_subs_on) else set())
                     | (_COVER_IMAGE_EXTS if (save_cover_on or embed_cover_on) else set())
+                    | ({".xml"} if danmaku_mode else set())
                 )
                 unfinished = [path for path in media_dir.iterdir() if path.suffix.lower() not in accepted | allowed_extra_exts]
                 if unfinished:
@@ -3098,6 +3213,50 @@ def download(args, setup_results, records=None, media_consumer=None):
                 download_info.live_pairs = []
                 download_info.expected_count = len(files)
             phase = 'download'
+        danmaku_items = []
+        if danmaku_mode and danmaku_xml_files:
+            danmaku_items = danmaku_mod.parse_bilibili_xml_danmaku(
+                danmaku_xml_files[0].read_text(encoding="utf-8", errors="replace")
+            )
+        danmaku_opts = (
+            danmaku_mod.DanmakuOptions(area_percent=getattr(args, "danmaku_area", None) or 75)
+            if danmaku_mode else None
+        )
+        if media_consumer is None and not audio_mode and danmaku_mode == "burn" and danmaku_items:
+            phase = 'postprocess'
+            dm_stage = stage / "danmaku"
+            dm_stage.mkdir(parents=True, exist_ok=True, mode=0o700)
+            dm_fps = getattr(args, "danmaku_fps", None) or 60
+            keep_orig = bool(getattr(args, "keep_original", False))
+            burned_paths, burned_proofs = [], []
+            for path in files:
+                if path.suffix.lower() in VIDEO:
+                    ass_path = danmaku_mod.save_danmaku_ass(
+                        danmaku_items,
+                        dm_stage / path.name,
+                        options=danmaku_opts,
+                        overwrite=True,
+                    )
+                    burned_out = dm_stage / (f"{path.stem}_danmaku{path.suffix}" if keep_orig else path.name)
+                    danmaku_mod.burn_danmaku_video(
+                        path,
+                        ass_path,
+                        burned_out,
+                        fps=dm_fps,
+                        ffmpeg_bin=tools.get("ffmpeg"),
+                        ffprobe_bin=tools.get("ffprobe"),
+                    )
+                    if keep_orig:
+                        burned_paths.append(path)
+                        burned_proofs.append(files.proof(path))
+                    burned_paths.append(burned_out)
+                    burned_proofs.append(ownership.FileProof.observe(burned_out))
+                else:
+                    burned_paths.append(path)
+                    burned_proofs.append(files.proof(path))
+            files = ownership.FileList(burned_paths, burned_proofs)
+            download_info.expected_count = len(files)
+            phase = 'download'
         panel_metadata = dict(download_info.metadata)
         if audio_mode and media_consumer is None:
             metadata_by_file = {}
@@ -3194,7 +3353,7 @@ def download(args, setup_results, records=None, media_consumer=None):
             jobs.record(destination_files=[])
             if folder:
                 saved, skipped = save_folder(files, folder)
-                if (save_cover_on and cover_source is not None) or (save_subs_on and selected_sub_tracks):
+                if (save_cover_on and cover_source is not None) or (save_subs_on and selected_sub_tracks) or (danmaku_mode == "ass" and danmaku_items):
                     dest_candidates = []
                     if current:
                         dest_candidates = [
@@ -3209,6 +3368,24 @@ def download(args, setup_results, records=None, media_consumer=None):
                             media_extras.save_cover_image(cover_source, dest_video)
                         if save_subs_on and selected_sub_tracks:
                             media_extras.save_subtitle_files(dest_video, selected_sub_tracks)
+                        if danmaku_mode == "ass" and danmaku_items:
+                            danmaku_mod.save_danmaku_ass(danmaku_items, dest_video, options=danmaku_opts)
+                if getattr(args, "upload_gdrive", False):
+                    upload_targets = []
+                    if current:
+                        upload_targets = [
+                            Path(entry["path"])
+                            for entry in journal.data["items"][index - 1].get("destination_files", [])
+                            if isinstance(entry, dict) and isinstance(entry.get("path"), str) and Path(entry["path"]).is_file()
+                        ]
+                    if not upload_targets:
+                        upload_targets = [folder / p.name for p in files if (folder / p.name).is_file()]
+                    if upload_targets:
+                        evidence["gdrive_uploads"] = commands_wave2.upload_files_to_gdrive(
+                            upload_targets,
+                            site=site,
+                            trash_after_upload=bool(getattr(args, "trash_after_upload", False)),
+                        )
                 if prepared:
                     live_saved, live_skipped = save_pairs(prepared, folder / "Live Photos")
                     evidence['paired_exports'] = len(live_saved) // 2
@@ -3231,6 +3408,27 @@ def download(args, setup_results, records=None, media_consumer=None):
         if skipped:
             status("Skipped", f"{skipped} duplicate{'s' if skipped != 1 else ''}")
         evidence.update(status="completed", saved_count=len(saved), skipped_count=skipped)
+        lib_paths = []
+        if current:
+            lib_paths = [
+                entry["path"]
+                for entry in journal.data["items"][index - 1].get("destination_files", [])
+                if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+            ]
+        elif folder:
+            lib_paths = [str(folder / p.name) for p in files]
+        lib_meta = _extract_naming_metadata(info_data, download_info, media_dir, site, media_records)
+        commands_wave2.record_download_best_effort(
+            url,
+            local_paths=lib_paths,
+            media_id=str(lib_meta.get("id")) if lib_meta.get("id") is not None else None,
+            site=site,
+            media_type="audio" if audio_mode else ("photo" if photo_mode else "video"),
+            title=str(lib_meta.get("title") or ""),
+            author=str(lib_meta.get("author") or ""),
+            filesize_bytes=sum(int(rec.get("bytes") or 0) for rec in media_records) or None,
+            quality_summary=quality_summary(media_records),
+        )
         return 0
     except LoginRequired as error:
         record_failure(args, error, "login")

@@ -287,12 +287,79 @@ def run_upgrade(
     )
     parser.add_argument("-h", "--help", action="store_true", help="Show this help message and exit")
     parser.add_argument("--check", action="store_true", help="Check for updates without installing")
+    parser.add_argument("--engines", action="store_true", help="Check or hot-update managed yt-dlp/gallery-dl engine overrides")
+    parser.add_argument("--channel", choices=["stable", "nightly"], default="stable", help="Engine update channel (with --engines)")
+    parser.add_argument("--mirror", metavar="URL", help="PyPI mirror base URL override (with --engines)")
     parser.add_argument("--json", action="store_true", help="Print update check result as JSON")
     args = parser.parse_args([] if argv is None else argv)
 
     if args.help:
         parser.print_help(out)
         return 0
+
+    if args.engines:
+        if __package__:
+            from . import accounts, agent_output, engine_update
+        else:
+            import accounts, agent_output, engine_update
+        overrides_root = accounts.directory().parent / "engine_overrides"
+        try:
+            releases = engine_update.check_ytdlp_bundle_updates(
+                channel=args.channel,
+                mirror_url=args.mirror,
+            )
+            releases["gallery-dl"] = engine_update.check_package_update(
+                "gallery-dl",
+                channel=args.channel,
+                mirror_url=args.mirror,
+            )
+            staged = {}
+            if not args.check:
+                for pkg_name, rel in releases.items():
+                    res = engine_update.install_wheel_override(rel, overrides_root)
+                    staged[pkg_name] = {
+                        "version": res.version,
+                        "sha256": res.sha256,
+                        "activated": res.activated,
+                    }
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "upgrade",
+                "engines": True,
+                "channel": args.channel,
+                "check_only": bool(args.check),
+                "overrides_root": str(overrides_root),
+                "releases": {
+                    pkg: {
+                        "version": rel.version,
+                        "channel": rel.channel,
+                        "sha256": rel.sha256,
+                        "update_available": rel.update_available,
+                    }
+                    for pkg, rel in releases.items()
+                },
+                "staged": staged,
+            }
+            if args.json:
+                out.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            else:
+                for pkg, rel in releases.items():
+                    action = "staged" if pkg in staged else "available"
+                    out.write(f"{pkg}: {rel.version} ({rel.channel}, {action})\n")
+            return 0
+        except (OSError, ValueError, RuntimeError, engine_update.EngineUpdateError) as exc:
+            if args.json:
+                out.write(json.dumps({
+                    "schema_version": agent_output.SCHEMA_VERSION,
+                    "ok": False,
+                    "command": "upgrade",
+                    "engines": True,
+                    "error": str(exc),
+                }, ensure_ascii=False) + "\n")
+            else:
+                err.write(f"Could not update managed engines: {exc}\n")
+            return 1
 
     try:
         info = refresh_cache(

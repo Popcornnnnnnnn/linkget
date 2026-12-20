@@ -406,10 +406,15 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
             if getattr(args, "save_subs", False) or getattr(args, "embed_subs", False):
                 sub_langs = getattr(args, "sub_langs", None) or "all"
                 command.extend(["--write-subs", "--write-auto-subs", "--sub-format", "srt/vtt/best", "--sub-langs", sub_langs])
+            elif domain == "bilibili.com" and getattr(args, "danmaku", None):
+                command.extend(["--write-subs", "--sub-langs", "danmaku"])
         clip_raw = getattr(args, "clip", None)
         if clip_raw and not getattr(args, "clip_accurate", False):
             clip_range = media_limits.parse_clip(clip_raw)
             command.extend(["--download-sections", media_limits.ytdlp_section(clip_range)])
+    proxy_url = getattr(args, "_resolved_proxy", None) or getattr(args, "proxy", None)
+    if proxy_url and str(proxy_url).lower() not in {"direct", "none"}:
+        command.extend(["--proxy", str(proxy_url)])
     if cookie_path is not None:
         command.extend(["--cookies", str(cookie_path)])
     command.append(url)

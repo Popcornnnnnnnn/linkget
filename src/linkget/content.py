@@ -203,6 +203,17 @@ def read_videos(args):
             nonlocal completed
             if not result.get('text'):
                 raise ValueError('No readable source text was available.')
+            if not local and (getattr(args, 'comments', False) or getattr(args, 'danmaku', False)):
+                if __package__:
+                    from . import commands_wave2
+                else:
+                    import commands_wave2
+                commands_wave2.enrich_read_result(
+                    result,
+                    url=url,
+                    include_comments=bool(getattr(args, 'comments', False)),
+                    include_danmaku=bool(getattr(args, 'danmaku', False)),
+                )
             result.update(schema_version=read_store.SCHEMA, send_enabled=False)
             read_formats.export(folder, result, formats)
             read_store.write_json(output, result)
@@ -742,6 +753,8 @@ An enabled AI fallback switches on provider outages; config --help lists options
     parser.add_argument('--frames', action='store_true', help='Extract representative video keyframes with timestamps into frames/')
     parser.add_argument('--max-frames', type=int, default=read_frames.DEFAULT_MAX_FRAMES, help='Maximum keyframes to extract per video (1-60; default: 12)')
     parser.add_argument('--frame-ocr', action='store_true', help='Run local macOS Vision OCR on extracted keyframes (implies --frames)')
+    parser.add_argument('--comments', action='store_true', help='Include fetched Bilibili/YouTube comments in read output')
+    parser.add_argument('--danmaku', action='store_true', help='Include Bilibili danmaku timeline highlights in read output')
     parser.add_argument('--no-assets', action='store_true', help='Article reads: skip downloading embedded images and videos')
     parser.add_argument('--refresh', action='store_true', help='Bypass the 24-hour complete-content cache')
     parser.add_argument('--keep-media', action='store_true')
