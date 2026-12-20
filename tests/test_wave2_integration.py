@@ -614,6 +614,207 @@ class Wave2IntegrationTests(unittest.TestCase):
         self.assertEqual(qr_json["download_exit_code"], 0)
         self.assertEqual(qr_json["download_result"]["command"], "download")
 
+    def test_gdrive_oauth_positional_setup_login_and_auto_refresh(self):
+        import threading
+        import time
+        import urllib.parse
+        import urllib.request
+
+        client_json = self.root / "desktop_client.json"
+        client_json.write_text(
+            json.dumps(
+                {
+                    "installed": {
+                        "client_id": "12345.apps.googleusercontent.com",
+                        "client_secret": "GOCSPX-mock-secret",
+                        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                        "token_uri": "https://oauth2.googleapis.com/token",
+                        "redirect_uris": ["http://127.0.0.1"],
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        # 1. Positional `linkget cloud setup /path/to/client.json --no-browser --json`
+        code, out, err = self.run_cli("cloud", "setup", str(client_json), "--no-browser", "--json")
+        self.assertEqual(code, 0, out + err)
+        setup_pos = json.loads(out)
+        self.assertTrue(setup_pos["ok"])
+        self.assertTrue(setup_pos["configured"])
+        self.assertFalse(setup_pos["authenticated"])
+        self.assertIn("https://accounts.google.com/o/oauth2/auth", setup_pos["authorization_url"])
+
+        # 2. `linkget cloud login --no-browser --json` returns auth URL without opening browser
+        with patch.object(commands_wave2.webbrowser, "open", side_effect=AssertionError("must not open browser")):
+            code, out, err = self.run_cli("cloud", "login", "--no-browser", "--json")
+        self.assertEqual(code, 0, out + err)
+        login_nobrowser = json.loads(out)
+        self.assertTrue(login_nobrowser["ok"])
+        self.assertEqual(login_nobrowser["action"], "login")
+        self.assertIn("authorization_url", login_nobrowser)
+
+        # 3. Interactive `linkget cloud login --json` runs real LoopbackOAuthCallbackServer + exchange_auth_code + SecretStore
+        mem_key = secure_store.MemoryKeyProvider()
+        real_store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=mem_key)
+        opened_urls: list[str] = []
+
+        def fake_open_browser(auth_url: str) -> bool:
+            opened_urls.append(auth_url)
+            parsed = urllib.parse.urlsplit(auth_url)
+            qs = urllib.parse.parse_qs(parsed.query)
+            redirect_uri = qs["redirect_uri"][0]
+            state = qs["state"][0]
+
+            def _hit_callback() -> None:
+                cb_url = f"{redirect_uri}?code=FAKE_AUTH_CODE_42&state={urllib.parse.quote(state)}"
+                with urllib.request.urlopen(cb_url, timeout=5) as resp:
+                    resp.read()
+
+            threading.Thread(target=_hit_callback, daemon=True).start()
+            return True
+
+        initial_token = gdrive_backup.OAuthToken(
+            access_token="ya29.INITIAL_EXPIRED_TOKEN",
+            refresh_token="1//REFRESH_TOKEN_ABC",
+            token_type="Bearer",
+            expires_at=time.time() - 120.0,  # Already expired to verify auto-refresh next!
+            scope=gdrive_backup.GDRIVE_SCOPE,
+        )
+
+        with patch.object(commands_wave2, "_gdrive_secret_store", return_value=real_store), \
+                patch.object(commands_wave2.webbrowser, "open", side_effect=fake_open_browser), \
+                patch.object(gdrive_backup, "exchange_auth_code", return_value=initial_token) as mock_exchange:
+            code, out, err = self.run_cli("cloud", "login", "--json")
+
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(len(opened_urls), 1)
+        mock_exchange.assert_called_once()
+        self.assertEqual(mock_exchange.call_args.kwargs["code"], "FAKE_AUTH_CODE_42")
+        login_res = json.loads(out)
+        self.assertTrue(login_res["ok"])
+        self.assertTrue(login_res["authenticated"])
+        self.assertTrue(login_res["has_refresh_token"])
+        self.assertEqual(login_res["secret_name"], "gdrive_oauth_token")
+        self.assertNotIn("ya29.INITIAL_EXPIRED_TOKEN", out)
+        self.assertNotIn("1//REFRESH_TOKEN_ABC", out)
+
+        # 3b. Interactive positional `linkget cloud setup /path/to/client.json` also runs browser OAuth + SecretStore
+        with patch.object(commands_wave2, "_gdrive_secret_store", return_value=real_store), \
+                patch.object(commands_wave2.webbrowser, "open", side_effect=fake_open_browser), \
+                patch.object(gdrive_backup, "exchange_auth_code", return_value=initial_token) as mock_setup_exchange:
+            code, out, err = self.run_cli("cloud", "setup", str(client_json))
+        self.assertEqual(code, 0, out + err)
+        mock_setup_exchange.assert_called_once()
+        self.assertEqual(len(opened_urls), 2)
+
+        # `cloud status --json` sees encrypted SecretStore token without Keychain decryption
+        code, out, err = self.run_cli("cloud", "status", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(json.loads(out)["authenticated"])
+
+        # 4. `_resolve_gdrive_access_token()` detects expired SecretStore token, auto-refreshes, and persists!
+        refreshed_token = gdrive_backup.OAuthToken(
+            access_token="ya29.FRESH_REFRESHED_TOKEN_99",
+            refresh_token="1//REFRESH_TOKEN_ABC",
+            token_type="Bearer",
+            expires_at=time.time() + 3600.0,
+            scope=gdrive_backup.GDRIVE_SCOPE,
+        )
+        with patch.object(commands_wave2, "_gdrive_secret_store", return_value=real_store), \
+                patch.object(gdrive_backup, "refresh_access_token", return_value=refreshed_token) as mock_refresh:
+            resolved = commands_wave2._resolve_gdrive_access_token()
+            self.assertEqual(resolved, "ya29.FRESH_REFRESHED_TOKEN_99")
+            mock_refresh.assert_called_once()
+
+            # Second call uses the newly persisted unexpired token without refreshing again!
+            resolved_again = commands_wave2._resolve_gdrive_access_token()
+            self.assertEqual(resolved_again, "ya29.FRESH_REFRESHED_TOKEN_99")
+            self.assertEqual(mock_refresh.call_count, 1)
+
+    def test_auth_status_json_all_sixteen_platforms_offline(self):
+        # Populate a few representative sessions/secrets offline
+        mem_key = secure_store.MemoryKeyProvider()
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=mem_key)
+        store.save_secret("weixin_yuanbao_hy_token", b'{"hy_token":"tok"}')
+        store.save_secret("pan_baidu", b'{"bduss":"b"}')
+        store.save_secret("gdrive_oauth_token", b'{"access_token":"a"}')
+
+        sessions_dir = accounts.directory()
+        sessions_dir.mkdir(parents=True, exist_ok=True)
+        (sessions_dir / "bilibili.com.txt").write_text(
+            "# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tvalid_val\n",
+            encoding="utf-8",
+        )
+        accounts.set_preferences(blocked=["weibo.com"])
+
+        # Must NEVER call urlopen or launch any browser!
+        with patch.object(commands_wave2.urllib.request, "urlopen", side_effect=AssertionError("no network allowed")), \
+                patch.object(isolated_browser, "launch_login_window", side_effect=AssertionError("no browser allowed")):
+            code, out, err = self.run_cli("auth", "status", "--json")
+
+        self.assertEqual(code, 0, out + err)
+        data = json.loads(out)
+        self.assertEqual(data["schema_version"], 1)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["command"], "auth status")
+
+        expected_platforms = [
+            "weixin", "bilibili", "douyin", "xiaohongshu", "x", "youtube",
+            "weibo", "instagram", "tiktok", "baidu", "quark", "pan123",
+            "pikpak", "mega", "telegram", "gdrive",
+        ]
+        self.assertEqual(data["platform_count"], 16)
+        self.assertEqual([item["id"] for item in data["items"]], expected_platforms)
+        self.assertEqual(set(data["platforms"].keys()), set(expected_platforms))
+
+        self.assertTrue(data["platforms"]["weixin"]["ready"])
+        self.assertEqual(data["platforms"]["weixin"]["state"], "saved")
+        self.assertTrue(data["platforms"]["bilibili"]["ready"])
+        self.assertEqual(data["platforms"]["bilibili"]["state"], "saved")
+        self.assertFalse(data["platforms"]["weibo"]["ready"])
+        self.assertEqual(data["platforms"]["weibo"]["state"], "blocked")
+        self.assertTrue(data["platforms"]["baidu"]["ready"])
+        self.assertFalse(data["platforms"]["quark"]["ready"])
+        self.assertTrue(data["platforms"]["mega"]["ready"])
+        self.assertEqual(data["platforms"]["mega"]["state"], "no_login_required")
+        self.assertTrue(data["platforms"]["gdrive"]["ready"])
+
+    def test_mcp_config_command_all_and_per_client(self):
+        with patch.object(commands_wave2.shutil, "which", return_value="/opt/homebrew/bin/linkget"):
+            code, out, err = self.run_cli("mcp-config", "--json")
+            self.assertEqual(code, 0, out + err)
+            all_data = json.loads(out)
+            self.assertEqual(all_data["schema_version"], 1)
+            self.assertTrue(all_data["ok"])
+            self.assertEqual(all_data["command"], "mcp-config")
+            self.assertEqual(all_data["client"], "all")
+            self.assertEqual(all_data["binary_path"], "/opt/homebrew/bin/linkget")
+            self.assertEqual(all_data["server"]["command"], "/opt/homebrew/bin/linkget")
+            self.assertEqual(all_data["server"]["args"], ["mcp"])
+            self.assertEqual(set(all_data["clients"].keys()), {"claude", "cursor", "codex", "t3"})
+            for name in ("claude", "cursor", "codex", "t3"):
+                entry = all_data["clients"][name]
+                parsed_snippet = json.loads(entry["snippet"])
+                self.assertEqual(
+                    parsed_snippet["mcpServers"]["linkget"],
+                    {"command": "/opt/homebrew/bin/linkget", "args": ["mcp"]},
+                )
+            self.assertIn("[mcp_servers.linkget]", all_data["clients"]["codex"]["toml_snippet"])
+
+            # Per-client JSON and plain ready-to-paste output
+            for client_name in ("claude", "cursor", "codex", "t3"):
+                code, out, err = self.run_cli("mcp-config", "--client", client_name, "--json")
+                self.assertEqual(code, 0, out + err)
+                one = json.loads(out)
+                self.assertEqual(one["client"], client_name)
+                self.assertEqual(list(one["clients"].keys()), [client_name])
+                self.assertEqual(json.loads(one["snippet"])["mcpServers"]["linkget"]["command"], "/opt/homebrew/bin/linkget")
+
+                code, plain_out, err = self.run_cli("mcp-config", "--client", client_name)
+                self.assertEqual(code, 0, plain_out + err)
+                self.assertEqual(json.loads(plain_out)["mcpServers"]["linkget"]["command"], "/opt/homebrew/bin/linkget")
+
 
 if __name__ == "__main__":
     unittest.main()

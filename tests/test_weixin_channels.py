@@ -8,8 +8,10 @@ import threading
 import unittest
 from urllib.error import URLError
 
+from linkget import accounts, failures, inspect_url, secure_store
 from linkget.weixin_channels import (
     CHANNELS_FEED_INFO_PATH,
+    CHANNELS_FEED_REFERER_PATH,
     YUANBAO_PARSE_PATH,
     ChannelsApiError,
     ChannelsAuthRequiredError,
@@ -44,6 +46,7 @@ class _LoopbackApiServer:
                     {
                         "path": self.path,
                         "cookie": self.headers.get("Cookie"),
+                        "referer": self.headers.get("Referer"),
                         "body": parsed_body,
                     }
                 )
@@ -103,6 +106,18 @@ class UrlAndSsrfTests(unittest.TestCase):
         self.assertNotIn("secret_nonce_9", feed_info.canonical_url)
         self.assertTrue(
             is_weixin_channels_url("https://channels.weixin.qq.com/web/pages/feed?oid=1&nid=2")
+        )
+
+        preview_info = parse_channels_url(
+            "https://channels.weixin.qq.com/finder-preview/pages/feed?eid=export_abc&token=secret_gen_tok"
+        )
+        self.assertEqual(preview_info.kind, "feed")
+        self.assertEqual(preview_info.export_id, "export_abc")
+        self.assertEqual(preview_info.general_token, "secret_gen_tok")
+        self.assertNotIn("secret_gen_tok", preview_info.canonical_url)
+        self.assertEqual(
+            preview_info.canonical_url,
+            "https://channels.weixin.qq.com/finder-preview/pages/feed",
         )
 
     def test_rejects_invalid_or_unsafe_urls(self) -> None:
@@ -322,11 +337,20 @@ class TwoStepExtractionTests(unittest.TestCase):
         }
 
         def handle_yuanbao(headers: object, body: dict[str, object]) -> tuple[int, dict[str, str], dict[str, object]]:
-            if body.get("shareCode") in {"ShareCodeAAA", "ShareCodeBBB"}:
+            if body.get("type") == "video_channel_url" and body.get("scene") == 1 and body.get("url") in {
+                "https://weixin.qq.com/sph/ShareCodeAAA",
+                "https://weixin.qq.com/sph/ShareCodeBBB",
+            }:
                 return (
                     200,
                     {"Content-Type": "application/json"},
-                    {"code": 0, "data": {"objectId": "obj_998877", "objectNonceId": "nonce_xyz"}},
+                    {
+                        "code": 0,
+                        "data": {
+                            "playable_url": "https://channels.weixin.qq.com/finder-preview/pages/feed?token=gen_tok_xyz&eid=eid_998877",
+                            "wx_export_id": "eid_998877",
+                        },
+                    },
                 )
             return (404, {"Content-Type": "application/json"}, {"code": 404})
 
@@ -357,6 +381,14 @@ class TwoStepExtractionTests(unittest.TestCase):
             self.assertEqual(len(feed_reqs), 2)
             self.assertEqual(yuanbao_reqs[0]["cookie"], f"hy_token={secret_token}")
             self.assertIsNone(feed_reqs[0]["cookie"])
+            self.assertEqual(
+                feed_reqs[0]["body"],
+                {"baseReq": {"generalToken": "gen_tok_xyz"}, "exportId": "eid_998877"},
+            )
+            self.assertEqual(
+                feed_reqs[0]["referer"],
+                f"{server.base_url}{CHANNELS_FEED_REFERER_PATH}",
+            )
 
         self.assertEqual(feed_a.media_type, "video")
         self.assertEqual(feed_a.title, "京都雨夜街拍")
@@ -486,6 +518,210 @@ class TwoStepExtractionTests(unittest.TestCase):
             parse_feed_payload({"object": {"objectDesc": {"media": "not-a-list"}}}, canonical_url="https://weixin.qq.com/sph/abc1")
         with self.assertRaises(ChannelsApiError):
             parse_feed_payload({"object": {"objectDesc": {"media": []}}}, canonical_url="https://weixin.qq.com/sph/abc1")
+
+
+class LiveProtocolAndClassificationTests(unittest.TestCase):
+    def test_yuanbao_three_cookie_bundle_and_live_feed_info_schema(self) -> None:
+        self.assertEqual(YUANBAO_PARSE_PATH, "/api/weixin/get_parse_result")
+
+        def handle_yuanbao(headers: object, body: dict[str, object]) -> tuple[int, dict[str, str], dict[str, object]]:
+            cookie_hdr = str(headers.get("Cookie") or "")
+            # Live Yuanbao requires all 3 cookies together; hy_token alone returns HTTP 401.
+            if not ("hy_token=TOK_1" in cookie_hdr and "hy_user=USER_2" in cookie_hdr and "hy_source=web" in cookie_hdr):
+                return (401, {"Content-Type": "application/json"}, {"code": 401, "msg": "missing cookies"})
+            if body != {
+                "type": "video_channel_url",
+                "url": "https://weixin.qq.com/sph/AALlDB2hSS",
+                "scene": 1,
+            }:
+                return (400, {"Content-Type": "application/json"}, {"code": 400, "msg": "bad payload"})
+            return (
+                200,
+                {"Content-Type": "application/json"},
+                {
+                    "code": 0,
+                    "msg": "",
+                    "data": {
+                        "wx_export_id": "export/live_eid_1",
+                        "playable_url": "https://channels.weixin.qq.com/finder-preview/pages/feed?appid=1&eid=export%2Flive_eid_1&token=live_gen_tok_99",
+                    },
+                },
+            )
+
+        live_feed_response = {
+            "errCode": 0,
+            "errMsg": "",
+            "data": {
+                "authorInfo": {
+                    "nickname": "网易音乐频道",
+                    "headImgUrl": "https://wx.qlogo.cn/finderhead/ver_1/avatar",
+                },
+                "feedInfo": {
+                    "picInfo": [],
+                    "videoUrl": "https://finder.video.qq.com/251/20302/stodownload?k=h264",
+                    "description": "深夜民谣现场\n第二行简介",
+                    "mediaType": 4,
+                    "favCountFmt": "1.2万",
+                    "likeCountFmt": "7379",
+                    "forwardCountFmt": "2560",
+                    "commentCountFmt": "182",
+                    "h264VideoInfo": {
+                        "videoUrl": "https://finder.video.qq.com/251/20302/stodownload?k=h264",
+                        "width": 720,
+                        "height": 1280,
+                        "bitrate": 533000,
+                        "fileSize": 2817624,
+                    },
+                    "h265VideoInfo": {
+                        "videoUrl": "https://finder.video.qq.com/251/20302/stodownload?k=h265",
+                        "width": 1080,
+                        "height": 1920,
+                        "bitrate": 1200000,
+                        "fileSize": 4100000,
+                    },
+                    "createtime": 1784102554,
+                    "coverUrl": "https://finder.video.qq.com/251/20304/stodownload?k=cover",
+                },
+                "sceneInfo": {"dynamicExportId": "export/dyn_1"},
+            },
+        }
+
+        routes = {
+            YUANBAO_PARSE_PATH: handle_yuanbao,
+            CHANNELS_FEED_INFO_PATH: (200, {"Content-Type": "application/json"}, live_feed_response),
+        }
+        with _LoopbackApiServer(routes) as server:
+            # Sending hy_token alone fails with 401 -> ChannelsAuthRequiredError
+            with self.assertRaises(ChannelsAuthRequiredError) as ctx:
+                extract_channels_feed(
+                    "https://weixin.qq.com/sph/AALlDB2hSS",
+                    hy_token="TOK_1",
+                    yuanbao_base_url=server.base_url,
+                    channels_base_url=server.base_url,
+                    allow_loopback=True,
+                )
+            self.assertNotIn("TOK_1", str(ctx.exception))
+
+            # Sending all 3 cookies succeeds end-to-end!
+            feed = extract_channels_feed(
+                "https://weixin.qq.com/sph/AALlDB2hSS",
+                cookies={"hy_token": "TOK_1", "hy_user": "USER_2", "hy_source": "web"},
+                yuanbao_base_url=server.base_url,
+                channels_base_url=server.base_url,
+                allow_loopback=True,
+            )
+
+            feed_req = [r for r in server.requests if r["path"] == CHANNELS_FEED_INFO_PATH][0]
+            self.assertEqual(
+                feed_req["body"],
+                {"baseReq": {"generalToken": "live_gen_tok_99"}, "exportId": "export/live_eid_1"},
+            )
+            self.assertEqual(feed_req["referer"], f"{server.base_url}{CHANNELS_FEED_REFERER_PATH}")
+            self.assertIsNone(feed_req["cookie"])
+
+        self.assertEqual(feed.media_type, "video")
+        self.assertEqual(feed.author, "网易音乐频道")
+        self.assertEqual(feed.title, "深夜民谣现场")
+        self.assertEqual(feed.created_at, 1784102554)
+        self.assertEqual(feed.like_count_fmt, "7379")
+        self.assertEqual(feed.fav_count_fmt, "1.2万")
+        self.assertEqual(feed.comment_count_fmt, "182")
+        self.assertEqual(feed.forward_count_fmt, "2560")
+        self.assertEqual(len(feed.video_formats), 2)  # videoUrl deduplicated with h264VideoInfo!
+        self.assertEqual({f.codec for f in feed.video_formats}, {"h264", "h265"})
+        self.assertEqual(feed.video_formats[0].codec, "h265")  # 1080x1920 ranks above 720x1280
+        self.assertEqual(feed.video_formats[0].height, 1920)
+        self.assertEqual(feed.video_formats[1].codec, "h264")
+        self.assertEqual(feed.video_formats[1].filesize_bytes, 2817624)
+
+    def test_live_feed_info_video_url_fallback_and_pic_info_gallery(self) -> None:
+        fallback_only = parse_feed_payload(
+            {
+                "errCode": 0,
+                "data": {
+                    "authorInfo": {"nickname": "创作者A"},
+                    "feedInfo": {
+                        "description": "纯 videoUrl 回退测试",
+                        "createtime": 1784102500,
+                        "videoUrl": "https://finder.video.qq.com/fallback.mp4",
+                        "h264VideoInfo": {},
+                        "h265VideoInfo": {},
+                        "picInfo": [],
+                    },
+                },
+            },
+            canonical_url="https://weixin.qq.com/sph/Fallback1",
+            share_code="Fallback1",
+        )
+        self.assertEqual(fallback_only.media_type, "video")
+        self.assertEqual(len(fallback_only.video_formats), 1)
+        self.assertEqual(fallback_only.video_formats[0].url, "https://finder.video.qq.com/fallback.mp4")
+
+        gallery = parse_feed_payload(
+            {
+                "errCode": 0,
+                "data": {
+                    "authorInfo": {"nickname": "图文博主"},
+                    "feedInfo": {
+                        "description": "春日图文分享",
+                        "createtime": 1784102600,
+                        "mediaType": 2,
+                        "videoUrl": "",
+                        "picInfo": [
+                            {"url": "https://mmbiz.qpic.cn/pic1.jpg", "width": 1080, "height": 1440},
+                            "https://mmbiz.qpic.cn/pic2.jpg",
+                            {"url": "http://169.254.169.254/ssrf.jpg"},
+                        ],
+                    },
+                },
+            },
+            canonical_url="https://weixin.qq.com/sph/Gallery1",
+            share_code="Gallery1",
+        )
+        self.assertEqual(gallery.media_type, "gallery")
+        self.assertEqual(gallery.author, "图文博主")
+        self.assertEqual(len(gallery.photos), 2)
+        self.assertEqual([p.url for p in gallery.photos], ["https://mmbiz.qpic.cn/pic1.jpg", "https://mmbiz.qpic.cn/pic2.jpg"])
+        self.assertEqual(gallery.cover_url, "https://mmbiz.qpic.cn/pic1.jpg")
+
+    def test_channels_auth_error_classified_as_login_required_and_inspect_session_state(self) -> None:
+        failure = failures.classify(
+            ChannelsAuthRequiredError(
+                "WeChat Channels share-code resolution requires a caller-supplied Yuanbao hy_token cookie."
+            )
+        )
+        self.assertEqual(failure.category, "login_required")
+        self.assertNotEqual(failure.category, "unknown")
+
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(accounts, "directory", return_value=root / "sessions"), \
+                    mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("LINKGET_YUANBAO_HY_TOKEN", None)
+                missing_res = inspect_url.inspect_target(
+                    "https://weixin.qq.com/sph/AALlDB2hSS",
+                    no_network=True,
+                )
+                self.assertTrue(missing_res["ok"])
+                self.assertTrue(missing_res["supports_auth"])
+                self.assertEqual(missing_res["session_state"], "missing")
+
+                # Saving encrypted secret flips session_state to "saved" without touching Keychain.
+                kp = secure_store.MemoryKeyProvider()
+                store = secure_store.SecretStore(root / "secure_sessions", key_provider=kp)
+                store.save_secret("weixin_yuanbao_hy_token", b'{"hy_token":"tok"}')
+                saved_res = inspect_url.inspect_target(
+                    "https://weixin.qq.com/sph/AALlDB2hSS",
+                    no_network=True,
+                )
+                self.assertTrue(saved_res["ok"])
+                self.assertTrue(saved_res["supports_auth"])
+                self.assertEqual(saved_res["session_state"], "saved")
 
 
 if __name__ == "__main__":

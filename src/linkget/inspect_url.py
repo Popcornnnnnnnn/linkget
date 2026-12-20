@@ -1,5 +1,6 @@
 """Side-effect-free URL/local-file inspection for CLI and AI agent callers."""
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -7,12 +8,12 @@ import tempfile
 from urllib.parse import parse_qs, urlsplit
 
 if __package__:
-    from . import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, toutiao, web_article, weixin_channels, x_article
+    from . import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, secure_store, toutiao, web_article, weixin_channels, x_article
     from .agent_output import classify_error
     from .media import AUDIO, VIDEO, reference
     from .runtime import run_process
 else:
-    import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, toutiao, web_article, weixin_channels, x_article
+    import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, secure_store, toutiao, web_article, weixin_channels, x_article
     from agent_output import classify_error
     from media import AUDIO, VIDEO, reference
     from runtime import run_process
@@ -35,9 +36,23 @@ def _is_short_url(url):
     )
 
 
-def _session_state(domain, supports_auth):
+def _weixin_channels_session_state():
+    if (os.environ.get("LINKGET_YUANBAO_HY_TOKEN") or "").strip():
+        return "saved"
+    try:
+        store = secure_store.SecretStore(accounts.directory().parent / "secure_sessions")
+        if "weixin_yuanbao_hy_token" in set(store.list_secrets()):
+            return "saved"
+    except Exception:
+        pass
+    return "missing"
+
+
+def _session_state(domain, supports_auth, *, engine=None):
     if not supports_auth:
         return "not_applicable"
+    if engine == "weixin_channels" or domain == "channels.weixin.qq.com":
+        return _weixin_channels_session_state()
     blocked = set(accounts.preferences().get("blocked", []))
     if domain in blocked:
         return "blocked"
@@ -311,7 +326,7 @@ def inspect_target(
     if article and not is_article_target:
         err = ValueError("Unsupported URL for article mode. Use a public web page or X Article link.")
         return {"ok": False, "supported": False, "error": classify_error(err)}
-    supports_auth = domain in accounts.SITES.values()
+    supports_auth = (domain in accounts.SITES.values()) or (engine == "weixin_channels")
     tools_required = _required_tools(engine, domain, effective_audio)
     tools_missing = [name for name in tools_required if not find_tool(name)]
 
@@ -351,7 +366,7 @@ def inspect_target(
         "supports_article_download": is_article_target or domain == "x.com",
         "supports_article_photos": bool(engine == "x_article" or domain == "x.com"),
         "supports_auth": supports_auth,
-        "session_state": _session_state(domain, supports_auth),
+        "session_state": _session_state(domain, supports_auth, engine=engine),
         "tools_required": tools_required,
         "tools_missing": tools_missing,
         "destination_preview": dest_preview,

@@ -9,10 +9,13 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import shutil
 import sys
 import tempfile
 import urllib.parse
 import urllib.request
+import webbrowser
 
 if __package__:
     from . import (
@@ -52,6 +55,7 @@ WAVE2_COMMANDS = frozenset({
     "info",
     "cloud",
     "tui",
+    "mcp-config",
 })
 
 
@@ -746,20 +750,157 @@ def _gdrive_token_path() -> Path:
     return gdrive_state_dir() / "token.json"
 
 
-def _resolve_gdrive_access_token() -> str:
-    env_token = os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN")
-    if env_token:
-        return env_token.strip()
+def _gdrive_secret_store() -> secure_store.SecretStore:
+    return secure_store.SecretStore(secure_store_root())
+
+
+def _load_stored_gdrive_token(
+    *,
+    secret_store: secure_store.SecretStore | None = None,
+) -> tuple[dict | None, str]:
+    """Load Google Drive OAuth token dict from SecretStore first, then legacy token.json."""
+    store = secret_store or _gdrive_secret_store()
+    try:
+        stored = onboarding_guide.load_gdrive_token(secret_store=store)
+        if isinstance(stored, dict) and (stored.get("access_token") or stored.get("refresh_token")):
+            return stored, "secret_store"
+    except (secure_store.SecretStoreError, OSError):
+        pass
     token_file = _gdrive_token_path()
-    if token_file.is_file():
-        data = json.loads(token_file.read_text(encoding="utf-8"))
-        token = str(data.get("access_token") or "").strip()
-        if token:
-            return token
-    raise ValueError(
-        "Google Drive is not authenticated. Run `linkget cloud setup --client-secret PATH` "
-        "or supply LINKGET_GDRIVE_ACCESS_TOKEN."
+    if token_file.is_file() and not token_file.is_symlink():
+        try:
+            data = json.loads(token_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and (data.get("access_token") or data.get("refresh_token")):
+                return data, "legacy_file"
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+    return None, "none"
+
+
+def _persist_gdrive_oauth_token(
+    token: gdrive_backup.OAuthToken,
+    *,
+    secret_store: secure_store.SecretStore | None = None,
+) -> dict:
+    store = secret_store or _gdrive_secret_store()
+    return onboarding_guide.save_gdrive_token(
+        {
+            "access_token": token.access_token,
+            "refresh_token": token.refresh_token,
+            "token_type": token.token_type,
+            "expires_at": token.expires_at,
+            "scope": token.scope,
+        },
+        secret_store=store,
     )
+
+
+def _run_gdrive_pkce_oauth(
+    cfg: gdrive_backup.OAuthClientConfig,
+    *,
+    timeout: float = 180.0,
+    allow_loopback: bool = False,
+    open_browser_fn=None,
+    secret_store: secure_store.SecretStore | None = None,
+) -> tuple[gdrive_backup.OAuthToken, dict]:
+    """Run loopback PKCE OAuth2 flow, exchange code, and save encrypted token in SecretStore."""
+    state = secrets.token_urlsafe(24)
+    browser_opener = open_browser_fn or webbrowser.open
+    with gdrive_backup.LoopbackOAuthCallbackServer(state) as callback_server:
+        pkce = gdrive_backup.build_pkce_auth_request(
+            cfg,
+            redirect_uri=callback_server.redirect_uri,
+            state=state,
+        )
+        if not runtime.json_mode():
+            status("Google Drive", "Opening browser for Google Drive authorization (drive.file scope)...")
+            status("Auth URL", pkce.auth_url)
+        browser_opener(pkce.auth_url)
+        auth_code = callback_server.wait_for_code(timeout=timeout)
+    token = gdrive_backup.exchange_auth_code(
+        cfg,
+        code=auth_code,
+        code_verifier=pkce.code_verifier,
+        redirect_uri=pkce.redirect_uri,
+        allow_loopback=allow_loopback,
+    )
+    saved = _persist_gdrive_oauth_token(token, secret_store=secret_store)
+    return token, saved
+
+
+def _resolve_gdrive_access_token(
+    *,
+    secret_store: secure_store.SecretStore | None = None,
+    allow_loopback: bool = False,
+) -> str:
+    env_token = os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN")
+    if env_token and env_token.strip():
+        return env_token.strip()
+
+    store = secret_store or _gdrive_secret_store()
+    data, source = _load_stored_gdrive_token(secret_store=store)
+    if data is None:
+        raise ValueError(
+            "Google Drive is not authenticated. Run `linkget cloud setup /path/to/client_secret.json` "
+            "or `linkget cloud login`, or supply LINKGET_GDRIVE_ACCESS_TOKEN."
+        )
+
+    access_token = str(data.get("access_token") or "").strip()
+    refresh_token = str(data.get("refresh_token") or "").strip() or None
+    expires_raw = data.get("expires_at")
+    expires_at = (
+        float(expires_raw)
+        if isinstance(expires_raw, (int, float)) and not isinstance(expires_raw, bool)
+        else None
+    )
+    token_obj = gdrive_backup.OAuthToken(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        token_type=str(data.get("token_type") or "Bearer"),
+        expires_at=expires_at,
+        scope=str(data.get("scope") or gdrive_backup.GDRIVE_SCOPE),
+    )
+
+    if access_token and not token_obj.is_expired():
+        return access_token
+
+    if not refresh_token:
+        raise gdrive_backup.GDriveAuthError(
+            "Google Drive access token has expired and no refresh_token is stored. "
+            "Run `linkget cloud login` to re-authorize."
+        )
+
+    client_path_raw = accounts.preferences().get("gdrive_client_secret")
+    if not client_path_raw or not Path(str(client_path_raw)).is_file():
+        raise gdrive_backup.GDriveAuthError(
+            "Google Drive access token expired and client_secret.json is not configured. "
+            "Run `linkget cloud setup /path/to/client_secret.json`."
+        )
+    cfg = gdrive_backup.load_oauth_client_config(
+        Path(str(client_path_raw)),
+        allow_loopback=allow_loopback,
+    )
+    refreshed = gdrive_backup.refresh_access_token(
+        cfg,
+        refresh_token,
+        allow_loopback=allow_loopback,
+    )
+    _persist_gdrive_oauth_token(refreshed, secret_store=store)
+    if source == "legacy_file":
+        try:
+            gdrive_backup._atomic_write_json(
+                _gdrive_token_path(),
+                {
+                    "access_token": refreshed.access_token,
+                    "refresh_token": refreshed.refresh_token,
+                    "token_type": refreshed.token_type,
+                    "expires_at": refreshed.expires_at,
+                    "scope": refreshed.scope,
+                },
+            )
+        except OSError:
+            pass
+    return refreshed.access_token
 
 
 def upload_files_to_gdrive(
@@ -794,43 +935,92 @@ def upload_files_to_gdrive(
     return results
 
 
+def _has_gdrive_token_fast() -> bool:
+    if (os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN") or "").strip():
+        return True
+    try:
+        if onboarding_guide.GDRIVE_TOKEN_SECRET_NAME in set(_gdrive_secret_store().list_secrets()):
+            return True
+    except Exception:
+        pass
+    return _gdrive_token_path().is_file()
+
+
 def cmd_cloud(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="linkget cloud",
-        description="Configure or upload backups to Google Drive using minimal drive.file OAuth2 PKCE scope.",
+        description="Configure, sign in, or upload backups to Google Drive using minimal drive.file OAuth2 PKCE scope.",
     )
-    parser.add_argument("action", nargs="?", default="status", choices=["setup", "status", "upload"])
-    parser.add_argument("target", nargs="?", type=Path, help="Local file path for upload")
-    parser.add_argument("--client-secret", type=Path, help="Path to Google Desktop OAuth client_secret.json (setup)")
+    parser.add_argument("action", nargs="?", default="status", choices=["setup", "login", "status", "upload"])
+    parser.add_argument("target", nargs="?", type=Path, help="Local file path (upload) or client_secret.json path (setup/login)")
+    parser.add_argument("--client-secret", type=Path, help="Path to Google Desktop OAuth client_secret.json (setup/login)")
+    parser.add_argument("--no-browser", action="store_true", help="Return authorization URL without launching browser or waiting for loopback callback")
+    parser.add_argument("--timeout", type=float, default=180.0, help="Seconds to wait for OAuth browser callback (default: 180)")
     parser.add_argument("--category", default="Media", help="Remote folder category under LinkGet/ (upload)")
     parser.add_argument("--site", default="other", help="Remote site/provider subfolder name (upload)")
     parser.add_argument("--trash-after-upload", action="store_true", help="Move local file to Trash after confirmed upload")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output on stdout")
-    parser.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+    parser.add_argument("--non-interactive", action="store_true", help="Never prompt or launch browser")
     args = parser.parse_args(argv)
     _setup_modes(args)
     try:
         prefs = accounts.preferences()
-        if args.action == "setup":
-            if args.client_secret is None:
-                raise ValueError("Use linkget cloud setup --client-secret /path/to/client_secret.json.")
-            client_path = args.client_secret.expanduser().resolve()
+        if args.action in {"setup", "login"}:
+            if args.client_secret is not None and args.target is not None:
+                if args.client_secret.expanduser().resolve() != args.target.expanduser().resolve():
+                    raise ValueError("Provide client_secret.json either positionally or via --client-secret, not both.")
+            chosen_client = args.client_secret or args.target
+            if chosen_client is None and args.action == "login":
+                saved_path = prefs.get("gdrive_client_secret")
+                if saved_path:
+                    chosen_client = Path(str(saved_path))
+            if chosen_client is None:
+                if args.action == "login":
+                    raise ValueError(
+                        "Google Drive is not configured yet. Run `linkget cloud setup /path/to/client_secret.json` first."
+                    )
+                raise ValueError("Use linkget cloud setup /path/to/client_secret.json (or --client-secret PATH).")
+
+            client_path = chosen_client.expanduser().resolve()
             cfg = gdrive_backup.load_oauth_client_config(client_path)
             accounts.set_preferences(gdrive_client_secret=str(client_path))
-            pkce = gdrive_backup.build_pkce_auth_request(cfg)
-            payload = {
-                "schema_version": agent_output.SCHEMA_VERSION,
-                "ok": True,
-                "command": "cloud",
-                "action": "setup",
-                "configured": True,
-                "scope": gdrive_backup.GDRIVE_SCOPE,
-                "client_secret_path": str(client_path),
-                "authorization_url": pkce.auth_url,
-            }
+
+            run_oauth = (
+                not bool(args.non_interactive)
+                and not bool(args.no_browser)
+                and (args.action == "login" or not bool(args.json))
+            )
+            if run_oauth:
+                token, saved = _run_gdrive_pkce_oauth(cfg, timeout=max(1.0, float(args.timeout)))
+                payload = {
+                    "schema_version": agent_output.SCHEMA_VERSION,
+                    "ok": True,
+                    "command": "cloud",
+                    "action": args.action,
+                    "configured": True,
+                    "authenticated": True,
+                    "scope": token.scope,
+                    "client_secret_path": str(client_path),
+                    "secret_name": saved["secret_name"],
+                    "has_refresh_token": bool(token.refresh_token),
+                    "expires_at": token.expires_at,
+                }
+            else:
+                pkce = gdrive_backup.build_pkce_auth_request(cfg)
+                payload = {
+                    "schema_version": agent_output.SCHEMA_VERSION,
+                    "ok": True,
+                    "command": "cloud",
+                    "action": args.action,
+                    "configured": True,
+                    "authenticated": _has_gdrive_token_fast(),
+                    "scope": gdrive_backup.GDRIVE_SCOPE,
+                    "client_secret_path": str(client_path),
+                    "authorization_url": pkce.auth_url,
+                }
         elif args.action == "status":
             client_path = prefs.get("gdrive_client_secret")
-            token_present = bool(os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN")) or _gdrive_token_path().is_file()
+            token_present = _has_gdrive_token_fast()
             payload = {
                 "schema_version": agent_output.SCHEMA_VERSION,
                 "ok": True,
@@ -861,9 +1051,12 @@ def cmd_cloud(argv: list[str]) -> int:
         if args.json:
             agent_output.emit(payload)
         else:
-            status("Cloud", f"Google Drive ({args.action}) · scope={gdrive_backup.GDRIVE_SCOPE}")
+            if args.action in {"setup", "login"} and payload.get("authenticated"):
+                status("Connected", f"Google Drive authorized & encrypted ({onboarding_guide.GDRIVE_TOKEN_SECRET_NAME})", "32")
+            else:
+                status("Cloud", f"Google Drive ({args.action}) · scope={gdrive_backup.GDRIVE_SCOPE}")
         return 0
-    except (OSError, ValueError, RuntimeError, gdrive_backup.GDriveError) as error:
+    except (OSError, ValueError, RuntimeError, gdrive_backup.GDriveError, secure_store.SecretStoreError) as error:
         return _emit_or_error("cloud", args, error)
 
 
@@ -1109,6 +1302,388 @@ def enrich_read_result(
     return result
 
 
+AUTH_STATUS_PLATFORMS: tuple[str, ...] = (
+    "weixin",
+    "bilibili",
+    "douyin",
+    "xiaohongshu",
+    "x",
+    "youtube",
+    "weibo",
+    "instagram",
+    "tiktok",
+    "baidu",
+    "quark",
+    "pan123",
+    "pikpak",
+    "mega",
+    "telegram",
+    "gdrive",
+)
+
+_SOCIAL_PLATFORM_META: tuple[tuple[str, str, str, str, str], ...] = (
+    ("bilibili", "Bilibili", "bilibili.com", "qr", "linkget auth bilibili --qr"),
+    ("douyin", "Douyin", "douyin.com", "browser", "linkget auth douyin"),
+    ("xiaohongshu", "Xiaohongshu", "xiaohongshu.com", "browser", "linkget auth xiaohongshu"),
+    ("x", "X (Twitter)", "x.com", "browser", "linkget auth x"),
+    ("youtube", "YouTube", "youtube.com", "browser", "linkget auth youtube"),
+    ("weibo", "Weibo", "weibo.com", "browser", "linkget auth weibo"),
+    ("instagram", "Instagram", "instagram.com", "browser", "linkget auth instagram"),
+    ("tiktok", "TikTok", "tiktok.com", "browser", "linkget auth tiktok"),
+)
+
+_PAN_PLATFORM_META: tuple[tuple[str, str, str, bool, bool, str], ...] = (
+    ("baidu", "Baidu Netdisk", "qr", True, False, "linkget pan login baidu"),
+    ("quark", "Quark Drive", "qr", True, False, "linkget pan login quark"),
+    ("pan123", "123Pan", "qr", False, True, "linkget pan login pan123"),
+    ("pikpak", "PikPak", "oauth", False, True, "linkget pan login pikpak"),
+)
+
+
+def collect_auth_status() -> dict:
+    """Inspect local auth/session readiness across all 16 platforms with zero network or browser prompts."""
+    try:
+        prefs = accounts.preferences()
+    except Exception:
+        prefs = {}
+    blocked = set(prefs.get("blocked", []) or [])
+
+    try:
+        stored_secrets = set(secure_store.SecretStore(secure_store_root()).list_secrets())
+    except Exception:
+        stored_secrets = set()
+
+    platforms: dict[str, dict] = {}
+
+    # 1. WeChat Channels (Yuanbao)
+    wx_env = bool((os.environ.get("LINKGET_YUANBAO_HY_TOKEN") or "").strip())
+    wx_secret = onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME in stored_secrets
+    wx_ready = wx_secret or wx_env
+    platforms["weixin"] = {
+        "id": "weixin",
+        "display_name": "WeChat Channels",
+        "category": "social",
+        "ready": wx_ready,
+        "state": "saved" if wx_ready else "missing",
+        "auth_required": True,
+        "anonymous_supported": False,
+        "auth_method": "browser_login",
+        "source": "secret_store" if wx_secret else ("env" if wx_env else "none"),
+        "setup_command": "linkget setup weixin",
+    }
+
+    # 2-9. Social platforms backed by accounts / encrypted sessions (zero network!)
+    for site_id, display_name, domain, auth_method, setup_cmd in _SOCIAL_PLATFORM_META:
+        has_secret = (site_id in stored_secrets) or (domain in stored_secrets)
+        if has_secret:
+            state_str, ready, source = "saved", True, "secret_store"
+        elif domain in blocked:
+            state_str, ready, source = "blocked", False, "none"
+        else:
+            cookie_path = accounts.path_for(domain)
+            if cookie_path.is_symlink():
+                state_str, ready, source = "unknown", False, "none"
+            elif cookie_path.is_file():
+                try:
+                    _, sess = accounts.read_session(cookie_path, domain)
+                    if sess.state == "unverified":
+                        state_str, ready, source = "saved", True, "session_file"
+                    elif sess.state == "invalid":
+                        state_str, ready, source = "expired", False, "session_file"
+                    else:
+                        state_str, ready, source = "missing", False, "none"
+                except (OSError, ValueError):
+                    state_str, ready, source = "invalid", False, "session_file"
+            else:
+                state_str, ready, source = "missing", False, "none"
+
+        platforms[site_id] = {
+            "id": site_id,
+            "display_name": display_name,
+            "category": "social",
+            "domain": domain,
+            "ready": ready,
+            "state": state_str,
+            "auth_required": False,
+            "anonymous_supported": True,
+            "auth_method": auth_method,
+            "source": source,
+            "setup_command": setup_cmd,
+        }
+
+    # 10-13. Cloud drives backed by pan-engine SecretStore entries
+    for prov_id, display_name, auth_method, auth_req, anon_ok, setup_cmd in _PAN_PLATFORM_META:
+        secret_key = f"pan_{prov_id}"
+        has_secret = secret_key in stored_secrets
+        platforms[prov_id] = {
+            "id": prov_id,
+            "display_name": display_name,
+            "category": "cloud_drive",
+            "ready": has_secret,
+            "state": "saved" if has_secret else "missing",
+            "auth_required": auth_req,
+            "anonymous_supported": anon_ok,
+            "auth_method": auth_method,
+            "source": "secret_store" if has_secret else "none",
+            "setup_command": setup_cmd,
+        }
+
+    # 14. Mega.nz (zero login required)
+    platforms["mega"] = {
+        "id": "mega",
+        "display_name": "Mega.nz",
+        "category": "cloud_drive",
+        "ready": True,
+        "state": "no_login_required",
+        "auth_required": False,
+        "anonymous_supported": True,
+        "auth_method": "none",
+        "source": "anonymous",
+        "setup_command": None,
+    }
+
+    # 15. Telegram (read-only channels/groups/Saved Messages)
+    tg_session_secret = "pan_telegram" in stored_secrets
+    tg_api_secret = onboarding_guide.TELEGRAM_CREDS_SECRET_NAME in stored_secrets
+    tg_env_api = bool((os.environ.get("LINKGET_TG_API_ID") or "").strip())
+    tg_builtin_env = str(os.environ.get("LINKGET_TG_BUILTIN_CREDENTIALS") or "").strip().lower() in {"1", "true", "yes"}
+    if tg_session_secret:
+        tg_ready, tg_state, tg_source = True, "saved", "secret_store"
+    elif tg_api_secret:
+        tg_ready, tg_state, tg_source = False, "configured", "secret_store"
+    elif tg_builtin_env:
+        tg_ready, tg_state, tg_source = False, "configured", "env"
+    elif tg_env_api:
+        tg_ready, tg_state, tg_source = False, "configured", "env"
+    else:
+        tg_ready, tg_state, tg_source = False, "missing", "none"
+    platforms["telegram"] = {
+        "id": "telegram",
+        "display_name": "Telegram",
+        "category": "messenger",
+        "ready": tg_ready,
+        "state": tg_state,
+        "api_configured": bool(tg_session_secret or tg_api_secret or tg_env_api or tg_builtin_env),
+        "auth_required": True,
+        "anonymous_supported": False,
+        "auth_method": "qr",
+        "source": tg_source,
+        "setup_command": "linkget tg login --qr" if (tg_api_secret or tg_builtin_env or tg_env_api) else "linkget setup telegram",
+    }
+
+    # 16. Google Drive backup (minimal drive.file OAuth2 PKCE)
+    gd_client_configured = bool(prefs.get("gdrive_client_secret"))
+    gd_env = bool((os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN") or "").strip())
+    gd_secret = onboarding_guide.GDRIVE_TOKEN_SECRET_NAME in stored_secrets
+    gd_legacy = _gdrive_token_path().is_file()
+    gd_ready = gd_secret or gd_legacy or gd_env
+    if gd_ready:
+        gd_state = "saved"
+        gd_source = "secret_store" if gd_secret else ("legacy_file" if gd_legacy else "env")
+    elif gd_client_configured:
+        gd_state = "configured"
+        gd_source = "client_secret"
+    else:
+        gd_state = "missing"
+        gd_source = "none"
+    platforms["gdrive"] = {
+        "id": "gdrive",
+        "display_name": "Google Drive",
+        "category": "cloud_backup",
+        "ready": gd_ready,
+        "state": gd_state,
+        "client_configured": gd_client_configured,
+        "auth_required": True,
+        "anonymous_supported": False,
+        "auth_method": "oauth_pkce",
+        "source": gd_source,
+        "setup_command": "linkget cloud login" if gd_client_configured else "linkget setup gdrive",
+    }
+
+    ordered_items = [platforms[pid] for pid in AUTH_STATUS_PLATFORMS]
+    return {
+        "schema_version": agent_output.SCHEMA_VERSION,
+        "ok": True,
+        "command": "auth status",
+        "platform_count": len(ordered_items),
+        "ready_count": sum(1 for item in ordered_items if item["ready"]),
+        "platforms": platforms,
+        "items": ordered_items,
+    }
+
+
+def cmd_auth_status(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="linkget auth status",
+        description="Inspect offline login/readiness status across all supported LinkGet platforms without browser prompts or network calls.",
+    )
+    parser.add_argument("--json", action="store_true", help="Print structured JSON output on stdout")
+    parser.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+    args = parser.parse_args(argv)
+    _setup_modes(args)
+    try:
+        payload = collect_auth_status()
+        if args.json:
+            agent_output.emit(payload)
+        else:
+            status("Auth status", f"{payload['ready_count']}/{payload['platform_count']} platforms ready")
+            for item in payload["items"]:
+                color = "32" if item["ready"] else "33"
+                detail = item["state"]
+                if not item["ready"] and item.get("setup_command"):
+                    detail = f"{detail} · {item['setup_command']}"
+                status(item["display_name"], detail, color)
+        return 0
+    except (OSError, ValueError, RuntimeError) as error:
+        return _emit_or_error("auth status", args, error)
+
+
+def detect_linkget_mcp_command() -> tuple[str, list[str], str]:
+    """Detect the real executable path for invoking `linkget mcp` across CLI and GUI environments."""
+    on_path = shutil.which("linkget")
+    if on_path:
+        return on_path, ["mcp"], on_path
+
+    candidates = [
+        Path("/opt/homebrew/bin/linkget"),
+        Path("/usr/local/bin/linkget"),
+        Path.home() / ".local" / "bin" / "linkget",
+        Path(sys.executable).resolve().parent / "linkget",
+    ]
+    if sys.argv and sys.argv[0]:
+        argv0 = Path(sys.argv[0]).expanduser()
+        if argv0.name == "linkget":
+            candidates.insert(0, argv0)
+
+    for candidate in candidates:
+        try:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                resolved = str(candidate)
+                return resolved, ["mcp"], resolved
+        except OSError:
+            continue
+
+    py_bin = sys.executable or "python3"
+    return py_bin, ["-m", "linkget", "mcp"], py_bin
+
+
+def build_mcp_config_payload(client: str = "all") -> dict:
+    """Generate exact ready-to-paste MCP client configuration snippets with the detected binary path."""
+    chosen = (client or "all").strip().lower()
+    valid_clients = ("claude", "cursor", "codex", "t3")
+    if chosen != "all" and chosen not in valid_clients:
+        raise ValueError(f"Unsupported MCP client {client!r}; expected one of: claude, cursor, codex, t3, all.")
+
+    cmd, cmd_args, binary_path = detect_linkget_mcp_command()
+    server_spec = {"command": cmd, "args": list(cmd_args)}
+    mcp_servers_doc = {"mcpServers": {"linkget": server_spec}}
+    json_snippet = json.dumps(mcp_servers_doc, indent=2, ensure_ascii=False)
+    cli_suffix = " ".join([cmd, *cmd_args])
+    toml_args = ", ".join(json.dumps(arg) for arg in cmd_args)
+    codex_toml = (
+        "[mcp_servers.linkget]\n"
+        f"command = {json.dumps(cmd)}\n"
+        f"args = [{toml_args}]\n"
+    )
+
+    all_clients: dict[str, dict] = {
+        "claude": {
+            "client": "claude",
+            "display_name": "Claude Desktop / Claude Code",
+            "config_path": "~/Library/Application Support/Claude/claude_desktop_config.json",
+            "cli_command": f"claude mcp add linkget -- {cli_suffix}",
+            "config": mcp_servers_doc,
+            "snippet": json_snippet,
+        },
+        "cursor": {
+            "client": "cursor",
+            "display_name": "Cursor",
+            "config_path": "~/.cursor/mcp.json",
+            "cli_command": None,
+            "config": mcp_servers_doc,
+            "snippet": json_snippet,
+        },
+        "codex": {
+            "client": "codex",
+            "display_name": "OpenAI Codex CLI",
+            "config_path": "~/.codex/config.toml",
+            "cli_command": f"codex mcp add linkget -- {cli_suffix}",
+            "config": mcp_servers_doc,
+            "snippet": json_snippet,
+            "toml_snippet": codex_toml,
+        },
+        "t3": {
+            "client": "t3",
+            "display_name": "T3 / Antigravity",
+            "config_path": "~/.t3/mcp.json",
+            "cli_command": None,
+            "config": mcp_servers_doc,
+            "snippet": json_snippet,
+        },
+    }
+
+    selected = all_clients if chosen == "all" else {chosen: all_clients[chosen]}
+    payload: dict = {
+        "schema_version": agent_output.SCHEMA_VERSION,
+        "ok": True,
+        "command": "mcp-config",
+        "client": chosen,
+        "binary_path": binary_path,
+        "server": {
+            "name": "linkget",
+            "transport": "stdio",
+            "command": cmd,
+            "args": list(cmd_args),
+        },
+        "clients": selected,
+    }
+    if chosen != "all":
+        entry = all_clients[chosen]
+        payload["config_path"] = entry["config_path"]
+        payload["config"] = entry["config"]
+        payload["snippet"] = entry["snippet"]
+        if entry.get("toml_snippet"):
+            payload["toml_snippet"] = entry["toml_snippet"]
+        if entry.get("cli_command"):
+            payload["cli_command"] = entry["cli_command"]
+    return payload
+
+
+def cmd_mcp_config(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="linkget mcp-config",
+        description="Output ready-to-paste MCP configuration snippets with the detected linkget binary path.",
+    )
+    parser.add_argument(
+        "--client",
+        choices=("claude", "cursor", "codex", "t3", "all"),
+        default="all",
+        help="Target AI client (default: all)",
+    )
+    parser.add_argument("--json", action="store_true", help="Print structured JSON output on stdout")
+    parser.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+    args = parser.parse_args(argv)
+    _setup_modes(args)
+    try:
+        payload = build_mcp_config_payload(client=args.client)
+        if args.json:
+            agent_output.emit(payload)
+        else:
+            if args.client != "all":
+                print(payload["snippet"])
+            else:
+                for key in ("claude", "cursor", "codex", "t3"):
+                    entry = payload["clients"][key]
+                    print(f"# {entry['display_name']} ({entry['config_path']})")
+                    print(entry["snippet"])
+                    if entry.get("cli_command"):
+                        print(f"# CLI: {entry['cli_command']}")
+                    print()
+        return 0
+    except (OSError, ValueError, RuntimeError) as error:
+        return _emit_or_error("mcp-config", args, error)
+
+
 def dispatch_subcommand(tokens: list[str], cli_mod) -> int | None:
     """Dispatch Wave 2 standalone subcommands before top-level download parsing."""
     if not tokens:
@@ -1118,6 +1693,10 @@ def dispatch_subcommand(tokens: list[str], cli_mod) -> int | None:
         return cmd_help_search(tokens[1:])
     if head == "help" and len(tokens) == 2 and tokens[1] in WAVE2_COMMANDS:
         return dispatch_subcommand([tokens[1], "--help"], cli_mod)
+    if head == "auth" and len(tokens) >= 2 and tokens[1] == "status":
+        return cmd_auth_status(tokens[2:])
+    if head == "mcp-config":
+        return cmd_mcp_config(tokens[1:])
     if head == "list":
         return cmd_list(tokens[1:], cli_mod)
     if head == "record":
