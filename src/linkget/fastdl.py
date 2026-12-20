@@ -556,11 +556,11 @@ class _Segment:
 class _CandidateRotator:
     """Thread-safe candidate URL rotator that demotes failed/stalled mirrors."""
 
-    def __init__(self, urls: Sequence[str]):
+    def __init__(self, urls: Sequence[str], *, start_index: int = 0, initial_failovers: int = 0):
         self._urls = list(urls)
         self._lock = threading.Lock()
-        self._current = 0
-        self._failovers = 0
+        self._current = start_index % len(self._urls)
+        self._failovers = max(0, int(initial_failovers))
 
     @property
     def count(self) -> int:
@@ -937,7 +937,7 @@ class FastDownloader:
                 raise DownloadCancelledError("Download cancelled during probe.")
             try:
                 return self._probe_single_url(target, idx)
-            except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as exc:
+            except (FastDownloadError, urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as exc:
                 last_error = exc
         detail = redact_text(str(last_error)) if last_error else "unknown error"
         raise FastDownloadError(
@@ -1166,11 +1166,15 @@ class FastDownloader:
         progress_callback: Callable[[int, int | None, float, int], None] | None,
         started_at: float,
     ) -> DownloadResult:
-        rotator = _CandidateRotator(urls)
+        rotator = _CandidateRotator(
+            urls,
+            start_index=remote.url_index,
+            initial_failovers=remote.url_index,
+        )
         max_attempts = max(1, self.options.max_retries + 1)
         last_error: Exception | None = None
         last_url_index: int | None = None
-        final_url = urls[0]
+        final_url = remote.url
 
         for attempt in range(max_attempts):
             if cancel.is_set():
@@ -1348,7 +1352,11 @@ class FastDownloader:
             connections=self.options.connections,
             min_split_size=min_split,
         )
-        rotator = _CandidateRotator(urls)
+        rotator = _CandidateRotator(
+            urls,
+            start_index=remote.url_index,
+            initial_failovers=remote.url_index,
+        )
 
         fatal_lock = threading.Lock()
         fatal_error: list[BaseException] = []
@@ -1618,7 +1626,7 @@ class FastDownloader:
             proof=proof,
             total_bytes=total_size,
             sha256=proof.sha256,
-            url=redact_url(urls[0]),
+            url=redact_url(remote.url),
             connections_used=max(1, scheduler.peak_active),
             resumed_bytes=resumed_bytes,
             work_steals=scheduler.work_steals,

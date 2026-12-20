@@ -66,7 +66,7 @@ class _HlsMockServer:
                     return
 
                 range_hdr = self.headers.get("Range")
-                if range_hdr and range_hdr.startswith("bytes="):
+                if range_hdr and range_hdr.startswith("bytes=") and action != "ignore_range":
                     start_s, end_s = range_hdr[6:].split("-", 1)
                     start = int(start_s)
                     end = int(end_s) if end_s else len(data) - 1
@@ -407,6 +407,42 @@ class HlsFixTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 fetch_hls_segments(valid_playlist, output_path=Path(tmp), overwrite=True)
+
+    def test_byterange_segment_rejects_http_200_from_range_ignoring_server(self):
+        blob = b"AAAA1111" + b"BBBB2222"
+        playlist_text = (
+            "#EXTM3U\n"
+            "#EXT-X-VERSION:4\n"
+            "#EXT-X-TARGETDURATION:4\n"
+            "#EXTINF:4.0,\n"
+            "#EXT-X-BYTERANGE:8@0\n"
+            "combined.m4s\n"
+            "#EXTINF:4.0,\n"
+            "#EXT-X-BYTERANGE:8@8\n"
+            "combined.m4s\n"
+            "#EXT-X-ENDLIST\n"
+        )
+        mock = _HlsMockServer(
+            {"/index.m3u8": playlist_text.encode("utf-8"), "/combined.m4s": blob},
+            behaviors={"/combined.m4s": ["ignore_range", "ignore_range", "ignore_range", "ignore_range"]},
+        )
+        base = mock.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out_file = Path(tmp) / "must_refuse.m4s"
+                with self.assertRaises(HlsIncompleteError) as ctx:
+                    fetch_hls_segments(
+                        f"{base}/index.m3u8",
+                        output_path=out_file,
+                        threads=2,
+                        max_retries=1,
+                        segment_timeout=1.0,
+                        backoff_base=0.01,
+                    )
+                self.assertEqual(ctx.exception.expected_count, 2)
+                self.assertFalse(out_file.exists())
+        finally:
+            mock.stop()
 
 
 if __name__ == "__main__":

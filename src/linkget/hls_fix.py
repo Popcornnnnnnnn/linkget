@@ -25,6 +25,7 @@ if __package__:
         _build_opener,
         _merge_headers,
         _parse_content_length,
+        _parse_content_range,
         _shutdown_connection_socket,
         _shutdown_response_socket,
         _validate_http_url,
@@ -38,6 +39,7 @@ else:
         _build_opener,
         _merge_headers,
         _parse_content_length,
+        _parse_content_range,
         _shutdown_connection_socket,
         _shutdown_response_socket,
         _validate_http_url,
@@ -730,9 +732,19 @@ def fetch_hls_segments(
                 handle.attach(resp)
 
                 status = getattr(resp, "status", resp.getcode())
-                if byte_range is not None and status not in (200, 206):
-                    raise HlsError(f"Unexpected HTTP {status} for byte-range segment {seg_index}")
-                if byte_range is None and status not in (200, 206):
+                if byte_range is not None:
+                    if status != 206:
+                        raise HlsError(
+                            f"Expected HTTP 206 Partial Content for byte-range segment {seg_index}, got HTTP {status}"
+                        )
+                    cr_header = resp.headers.get("Content-Range")
+                    if cr_header is not None:
+                        parsed_cr = _parse_content_range(cr_header)
+                        if parsed_cr is None or parsed_cr[0] != byte_range.offset:
+                            raise HlsError(
+                                f"Content-Range mismatch for byte-range segment {seg_index}: {cr_header!r}"
+                            )
+                elif status not in (200, 206):
                     raise HlsError(f"Unexpected HTTP {status} for segment {seg_index}")
 
                 expected_len = (

@@ -40,6 +40,7 @@ class _MockFileState:
         stall_after_bytes: int | None = None,
         stall_only_once: bool = False,
         stall_forever: bool = False,
+        fail_status: int | None = None,
     ):
         self.data = data
         self.accept_ranges = accept_ranges
@@ -52,6 +53,7 @@ class _MockFileState:
         self.stall_after_bytes = stall_after_bytes
         self.stall_only_once = stall_only_once
         self.stall_forever = stall_forever
+        self.fail_status = fail_status
         self.lock = threading.Lock()
         self.requests: list[tuple[str, str | None]] = []
         self.range_requests: list[tuple[int, int]] = []
@@ -78,6 +80,12 @@ def _start_server(state: _MockFileState) -> tuple[ThreadingHTTPServer, str]:
         def do_HEAD(self):
             with state.lock:
                 state.requests.append(("HEAD", self.headers.get("Range")))
+            if state.fail_status is not None:
+                self.send_response(state.fail_status)
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                return
             if state.reject_head:
                 self.send_response(405)
                 self.send_header("Content-Length", "0")
@@ -94,6 +102,12 @@ def _start_server(state: _MockFileState) -> tuple[ThreadingHTTPServer, str]:
             range_hdr = self.headers.get("Range")
             with state.lock:
                 state.requests.append(("GET", range_hdr))
+            if state.fail_status is not None:
+                self.send_response(state.fail_status)
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                return
 
             total = len(state.data)
             if state.accept_ranges and range_hdr:
@@ -567,6 +581,36 @@ class FastDlTests(unittest.TestCase):
                 result.proof.verify(fresh=True)
         finally:
             _stop_server(server, state)
+
+    def test_probe_503_fails_over_to_healthy_backup_and_starts_workers_there(self):
+        payload = bytes((i * 23 + 11) % 256 for i in range(128 * 1024))
+        expected_sha = hashlib.sha256(payload).hexdigest()
+
+        dead_primary = _MockFileState(b"", fail_status=503)
+        healthy_backup = _MockFileState(payload)
+        p_srv, p_url = _start_server(dead_primary)
+        b_srv, b_url = _start_server(healthy_backup)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "probe_failover.bin"
+                result = download_file(
+                    p_url,
+                    dest,
+                    candidate_urls=[b_url],
+                    connections=4,
+                    chunk_size=16 * 1024,
+                )
+                self.assertEqual(result.sha256, expected_sha)
+                self.assertEqual(dest.read_bytes(), payload)
+                self.assertEqual(result.failovers, 1)
+                self.assertEqual(result.url, b_url)
+                # Dead primary should only have seen the initial HEAD probe, never worker GETs.
+                self.assertEqual([method for method, _ in dead_primary.requests], ["HEAD"])
+                self.assertGreaterEqual(len(healthy_backup.range_requests), 4)
+                result.proof.verify(fresh=True)
+        finally:
+            _stop_server(p_srv, dead_primary)
+            _stop_server(b_srv, healthy_backup)
 
 
 if __name__ == "__main__":
