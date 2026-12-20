@@ -100,7 +100,7 @@ jobs:
         if: steps.detect.outputs.present == 'true'
         with:
           go-version-file: pan-engine/go.mod
-          cache-dependency-path: pan-engine/go.sum
+          cache: false
       - name: Run Go vet and race tests
         if: steps.detect.outputs.present == 'true'
         working-directory: pan-engine

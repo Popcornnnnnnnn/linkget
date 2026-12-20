@@ -217,8 +217,10 @@ class ConsistencyChecksUnitTests(unittest.TestCase):
             "go test -race ./...",
             "macos/MenuBar/Package.swift",
             "swift test",
+            "cache: false",
         ):
             self.assertIn(expected, text)
+        self.assertNotIn("cache-dependency-path: pan-engine/go.sum", text)
 
 
 if __name__ == "__main__":
