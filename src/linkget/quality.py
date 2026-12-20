@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Any, Iterable, Sequence
 
 if __package__:
@@ -102,6 +104,28 @@ _YTDLP_CODEC_FILTERS: dict[str, str] = {
 _YTDLP_NO_HDR_FILTER = "[dynamic_range?=SDR][vcodec!~='^(dvh1|dvhe|dav1|vp9\\.2|vp09\\.02)']"
 
 _VIDEOTOOLBOX_CODECS: frozenset[str] = frozenset({"h264_videotoolbox", "hevc_videotoolbox"})
+_SAFE_CODEC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _has_control_or_whitespace(text: str) -> bool:
+    return any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in text)
+
+
+def _validate_safe_token(raw: Any, field_name: str, *, strict_codec: bool = False) -> str:
+    if not isinstance(raw, str):
+        raise ValueError(f"{field_name} must be a string.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise ValueError(f"{field_name} must not contain control characters.")
+    cleaned = raw.strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} must be a non-empty string.")
+    if cleaned.startswith("-"):
+        raise ValueError(f"{field_name} must not start with '-': {cleaned!r}.")
+    if _has_control_or_whitespace(cleaned):
+        raise ValueError(f"{field_name} must not contain whitespace or control characters: {cleaned!r}.")
+    if strict_codec and not _SAFE_CODEC_NAME_RE.fullmatch(cleaned):
+        raise ValueError(f"Invalid {field_name}: {cleaned!r}.")
+    return cleaned
 
 
 def _positive_int(value: Any) -> int | None:
@@ -311,9 +335,7 @@ class QualityPreference:
     allow_hdr: bool = True
 
     def __post_init__(self) -> None:
-        raw_quality = _clean_str(self.quality)
-        if not raw_quality:
-            raise ValueError("Quality preference must be a non-empty string.")
+        raw_quality = _validate_safe_token(self.quality, "Quality preference")
         q_lower = raw_quality.lower()
         if q_lower in {"best", "audio"} or q_lower in QUALITY_HEIGHT_PRESETS or _HEIGHT_TOKEN_RE.fullmatch(q_lower):
             object.__setattr__(self, "quality", q_lower)
@@ -652,8 +674,8 @@ def select_format(
             size_val = opt.effective_bytes if opt.effective_bytes is not None else float("inf")
             bitrate_val = opt.bitrate_kbps if opt.bitrate_kbps is not None else float("inf")
             return (
-                c_rank,
                 -(opt.height or 0),
+                c_rank,
                 size_val,
                 bitrate_val,
                 opt.format_id,
@@ -808,6 +830,8 @@ def build_ffmpeg_clip_command(
         raise ValueError("Both input_path and output_path are required.")
 
     start, _end, duration = _validate_clip_window(start_seconds, end_seconds)
+    vcodec = _validate_safe_token(video_codec, "video_codec", strict_codec=True) if video_codec is not None else "libx264"
+    acodec = _validate_safe_token(audio_codec, "audio_codec", strict_codec=True) if audio_codec is not None else "aac"
 
     cmd: list[str] = [
         ffmpeg,
@@ -846,9 +870,6 @@ def build_ffmpeg_clip_command(
         cmd.extend(["-i", src, "-ss", f"{start:.3f}"])
 
     cmd.extend(["-t", f"{duration:.3f}"])
-
-    vcodec = _clean_str(video_codec) or "libx264"
-    acodec = _clean_str(audio_codec) or "aac"
 
     cmd.extend(["-c:v", vcodec])
     if vcodec == "libx264":
@@ -942,6 +963,8 @@ def run_ffmpeg_clip(
     dest = Path(output_path)
     if dest.is_symlink():
         raise ValueError("Clip output path must not be a symbolic link.")
+    if dest.is_dir():
+        raise ValueError("Clip output path must not be a directory.")
     if src.resolve() == dest.resolve():
         raise ValueError("Clip output path must be different from input path.")
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -950,7 +973,8 @@ def run_ffmpeg_clip(
     if not ffprobe:
         raise RuntimeError("Verifying clipped media requires ffprobe.")
 
-    cmd = build_ffmpeg_clip_command(
+    # Validate arguments before creating any temporary file on disk.
+    build_ffmpeg_clip_command(
         ffmpeg_bin,
         src,
         dest,
@@ -960,28 +984,51 @@ def run_ffmpeg_clip(
         video_codec=video_codec,
         audio_codec=audio_codec,
     )
-    result = run_process(
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        stdin=subprocess.DEVNULL,
-    )
-    if result.returncode != 0 or not dest.is_file() or dest.stat().st_size <= 0:
-        dest.unlink(missing_ok=True)
-        stderr_lines = (result.stderr or "").strip().splitlines()
-        detail = stderr_lines[-1] if stderr_lines else f"ffmpeg clip failed with exit code {result.returncode}."
-        raise RuntimeError(detail)
 
-    duration = probe_media_duration(ffprobe, dest)
-    if duration is None or duration <= 0:
-        dest.unlink(missing_ok=True)
-        raise RuntimeError(f"Clipped output {dest.name} has zero or unreadable duration.")
+    tmp_fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{dest.stem}.",
+        suffix=f".tmp{dest.suffix}",
+        dir=str(dest.parent),
+    )
+    os.close(tmp_fd)
+    tmp_path = Path(tmp_name)
+
+    try:
+        cmd = build_ffmpeg_clip_command(
+            ffmpeg_bin,
+            src,
+            tmp_path,
+            start_seconds,
+            end_seconds,
+            accurate=accurate,
+            video_codec=video_codec,
+            audio_codec=audio_codec,
+        )
+        result = run_process(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+        )
+        if result.returncode != 0 or not tmp_path.is_file() or tmp_path.stat().st_size <= 0:
+            stderr_lines = (result.stderr or "").strip().splitlines()
+            detail = stderr_lines[-1] if stderr_lines else f"ffmpeg clip failed with exit code {result.returncode}."
+            raise RuntimeError(detail)
+
+        duration = probe_media_duration(ffprobe, tmp_path)
+        if duration is None or duration <= 0:
+            raise RuntimeError(f"Clipped output {dest.name} has zero or unreadable duration.")
+
+        size_bytes = tmp_path.stat().st_size
+        os.replace(tmp_path, dest)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
     return ClipResult(
         output_path=dest,
         duration_seconds=duration,
-        filesize_bytes=dest.stat().st_size,
+        filesize_bytes=size_bytes,
         accurate=bool(accurate),
         command=tuple(cmd),
     )

@@ -241,6 +241,11 @@ class QualityPreferenceTests(unittest.TestCase):
             QualityPreference(codec="mpeg2")
         with self.assertRaises(ValueError):
             QualityPreference(codec="")
+        # Flag injection, whitespace, and control-char guards on exact format_id / quality
+        for bad_quality in ("-f", "--exec", "137 --exec", "137\t140", "137\n140", "1080p\x00"):
+            with self.subTest(bad_quality=bad_quality):
+                with self.assertRaises(ValueError):
+                    QualityPreference(quality=bad_quality)
 
 
 class NormalizeFormatsTests(unittest.TestCase):
@@ -462,6 +467,19 @@ class SelectFormatTests(unittest.TestCase):
 
         self.assertIsNone(select_format(self.options, QualityPreference(quality="does-not-exist")))
 
+    def test_size_mode_preserves_highest_resolution_over_lower_res_av1(self):
+        # Real YouTube case: 1080p only has VP9/H.264 while 360p has AV1.
+        # Size mode must pick the most efficient 1080p stream (VP9), not drop to 360p AV1.
+        mixed = normalize_formats(
+            [
+                {"format_id": "137", "height": 1080, "width": 1920, "vcodec": "avc1.640028", "ext": "mp4", "tbr": 4500.0},
+                {"format_id": "248", "height": 1080, "width": 1920, "vcodec": "vp09.00.40.08", "ext": "webm", "tbr": 2800.0},
+                {"format_id": "396", "height": 360, "width": 640, "vcodec": "av01.0.01M.08", "ext": "mp4", "tbr": 450.0},
+            ]
+        )
+        chosen = select_format(mixed, QualityPreference(quality="1080p", codec="size"))
+        self.assertEqual(chosen.format_id, "248")
+
     def test_fallback_when_preferred_codec_absent(self):
         # Only H.264 and VP9 at 1080p — request AV1 -> falls back to VP9; request H.265 -> falls back to H.264
         subset = [opt for opt in self.options if opt.format_id in {"137", "248"}]
@@ -633,6 +651,15 @@ class ClipCommandAndExecutionTests(unittest.TestCase):
             build_ffmpeg_clip_command("ffmpeg", "in.mp4", "out.mp4", True, 2.0)
         with self.assertRaises(ValueError):
             build_ffmpeg_clip_command("", "in.mp4", "out.mp4", 0.0, 1.0)
+        # Reject flag injection, whitespace, or control chars in video_codec / audio_codec
+        for bad_codec in ("-filter_complex", "--help", "libx264 -y", "aac\n", "libx264\x00", ""):
+            with self.subTest(bad_codec=bad_codec):
+                with self.assertRaises(ValueError):
+                    build_ffmpeg_clip_command("ffmpeg", "in.mp4", "out.mp4", 0.0, 1.0, accurate=True, video_codec=bad_codec)
+                with self.assertRaises(ValueError):
+                    build_ffmpeg_clip_command("ffmpeg", "in.mp4", "out.mp4", 0.0, 1.0, accurate=True, audio_codec=bad_codec)
+                with self.assertRaises(ValueError):
+                    build_ffmpeg_clip_command("ffmpeg", "in.mp4", "out.mp4", 0.0, 1.0, accurate=False, video_codec=bad_codec)
 
     def test_run_ffmpeg_clip_real_offline_accurate_and_fast(self):
         ffmpeg = shutil.which("ffmpeg")
@@ -740,18 +767,39 @@ class ClipCommandAndExecutionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run_ffmpeg_clip("ffmpeg", src, link, 0.0, 1.0)
 
+            out_dir = root / "existing_dir"
+            out_dir.mkdir()
+            with self.assertRaisesRegex(ValueError, "directory"):
+                run_ffmpeg_clip("ffmpeg", src, out_dir, 0.0, 1.0)
+
             with patch.object(quality, "_resolve_ffprobe", return_value=None):
                 with self.assertRaisesRegex(RuntimeError, "ffprobe"):
                     run_ffmpeg_clip("ffmpeg", src, out, 0.0, 1.0)
 
-            # Failed ffmpeg cleans up partial output and raises RuntimeError
+            # Pre-existing dest file must remain untouched when ffmpeg fails, with temp file cleaned up
+            sentinel = b"existing-precious-data"
+            out.write_bytes(sentinel)
             fake_fail = subprocess.CompletedProcess(["ffmpeg"], 1, "", "mock failure detail\n")
             with patch.object(quality, "_resolve_ffprobe", return_value="/usr/bin/ffprobe"), patch.object(
                 quality, "run_process", return_value=fake_fail
             ):
                 with self.assertRaisesRegex(RuntimeError, "mock failure detail"):
                     run_ffmpeg_clip("ffmpeg", src, out, 0.0, 1.0)
-                self.assertFalse(out.exists())
+                self.assertEqual(out.read_bytes(), sentinel)
+                self.assertEqual(list(root.glob(".*.tmp*")), [])
+
+            # Pre-existing dest file must also remain untouched when ffprobe rejects zero/unreadable duration
+            def fake_write_corrupt(cmd, **kwargs):
+                Path(cmd[-1]).write_bytes(b"corrupt-partial")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with patch.object(quality, "_resolve_ffprobe", return_value="/usr/bin/ffprobe"), patch.object(
+                quality, "run_process", side_effect=fake_write_corrupt
+            ), patch.object(quality, "probe_media_duration", return_value=None):
+                with self.assertRaisesRegex(RuntimeError, "zero or unreadable duration"):
+                    run_ffmpeg_clip("ffmpeg", src, out, 0.0, 1.0)
+                self.assertEqual(out.read_bytes(), sentinel)
+                self.assertEqual(list(root.glob(".*.tmp*")), [])
 
 
 if __name__ == "__main__":
