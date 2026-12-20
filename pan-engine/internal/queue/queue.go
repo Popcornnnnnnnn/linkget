@@ -341,6 +341,9 @@ func (m *Manager) scheduleAvailable() {
 		if len(m.active)+len(toStart) >= m.config.MaxConcurrent {
 			break
 		}
+		if _, stillActive := m.active[id]; stillActive {
+			continue
+		}
 		t := m.tasks[id]
 		if t == nil || t.State != StateQueued {
 			continue
@@ -421,6 +424,10 @@ func (m *Manager) runTask(ctx context.Context, taskSnap *Task) {
 		t.Speed = 0
 		t.UpdatedAt = now
 		switch {
+		case hasReason && reason == StateQueued:
+			// Resumed while previous run was still winding down; keep queued so triggerDispatch launches cleanly.
+			t.State = StateQueued
+			t.Error = ""
 		case hasReason && reason == StatePaused:
 			t.State = StatePaused
 			ev = &Event{Type: "task_paused", TaskID: t.ID, State: StatePaused, Task: t.clone()}
@@ -538,6 +545,9 @@ func (m *Manager) Pause(id string) (*Task, error) {
 		m.mu.Unlock()
 		return cp, nil
 	case StateQueued:
+		if _, stillActive := m.active[id]; stillActive {
+			m.stopReason[id] = StatePaused
+		}
 		t.State = StatePaused
 		t.UpdatedAt = time.Now().UTC()
 		_ = m.saveLocked()
@@ -578,6 +588,9 @@ func (m *Manager) Resume(id string) (*Task, error) {
 	}
 	switch t.State {
 	case StatePaused, StateFailed, StateCancelled:
+		if _, stillActive := m.active[id]; stillActive {
+			m.stopReason[id] = StateQueued
+		}
 		t.State = StateQueued
 		t.Error = ""
 		t.UpdatedAt = time.Now().UTC()

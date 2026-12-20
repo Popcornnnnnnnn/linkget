@@ -231,14 +231,16 @@ func (ws *workScheduler) acquire(ctx context.Context) *activeSegment {
 	}
 }
 
-func (ws *workScheduler) release(seg *activeSegment, requeue bool, watchdogReset bool) {
+func (ws *workScheduler) release(seg *activeSegment, requeue bool, watchdogReset bool) int {
 	ws.mu.Lock()
+	retries := 0
 	if seg != nil {
 		seg.Assigned = false
 		seg.InFlightEnd = seg.Current
 		if requeue {
 			seg.Retries++
 		}
+		retries = seg.Retries
 		if watchdogReset {
 			ws.watchdogResets++
 		}
@@ -248,6 +250,31 @@ func (ws *workScheduler) release(seg *activeSegment, requeue bool, watchdogReset
 	}
 	ws.cond.Broadcast()
 	ws.mu.Unlock()
+	return retries
+}
+
+func (ws *workScheduler) releaseOnError(seg *activeSegment, maxRetries int, watchdogReset bool) (bool, int) {
+	ws.mu.Lock()
+	shouldRetry := false
+	retries := 0
+	if seg != nil {
+		seg.Assigned = false
+		seg.InFlightEnd = seg.Current
+		if seg.Retries < maxRetries {
+			seg.Retries++
+			shouldRetry = true
+		}
+		retries = seg.Retries
+		if watchdogReset {
+			ws.watchdogResets++
+		}
+	}
+	if ws.activeWorkers > 0 {
+		ws.activeWorkers--
+	}
+	ws.cond.Broadcast()
+	ws.mu.Unlock()
+	return shouldRetry, retries
 }
 
 func (ws *workScheduler) snapshot() ([]SegmentState, int64, int) {
@@ -512,10 +539,9 @@ func (d *Downloader) Download(ctx context.Context, opts DownloadOptions) (Downlo
 					sched.release(seg, false, false)
 					return
 				}
-				// Retry transient/watchdog failures up to maxRetries.
-				if seg.Retries < maxRetries {
-					sched.release(seg, true, watchdogTriggered)
-					backoff := time.Duration(minInt(seg.Retries, 4)) * 50 * time.Millisecond
+				// Retry transient/watchdog failures up to maxRetries (reads/updates seg.Retries under ws.mu).
+				if shouldRetry, retryCount := sched.releaseOnError(seg, maxRetries, watchdogTriggered); shouldRetry {
+					backoff := time.Duration(minInt(retryCount, 4)) * 50 * time.Millisecond
 					if backoff > 0 {
 						timer := time.NewTimer(backoff)
 						select {
@@ -527,7 +553,6 @@ func (d *Downloader) Download(ctx context.Context, opts DownloadOptions) (Downlo
 					}
 					continue
 				}
-				sched.release(seg, false, watchdogTriggered)
 				setErr(err)
 				return
 			}

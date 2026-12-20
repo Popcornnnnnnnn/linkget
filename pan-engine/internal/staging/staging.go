@@ -127,6 +127,7 @@ type Store struct {
 	stagingPrefix string
 	secret        []byte
 	receipts      map[string]StagingReceipt
+	inFlight      map[string]bool
 }
 
 // NewStore opens or initializes a staging receipt store at storePath.
@@ -148,6 +149,7 @@ func NewStoreWithPrefix(storePath, stagingPrefix string) (*Store, error) {
 		path:          storePath,
 		stagingPrefix: prefix,
 		receipts:      make(map[string]StagingReceipt),
+		inFlight:      make(map[string]bool),
 	}
 
 	if err := s.loadOrInit(); err != nil {
@@ -369,7 +371,8 @@ func (s *Store) verifyLocked(receipt StagingReceipt, expectedAccountID, expected
 }
 
 // SafeDelete verifies ownership BEFORE invoking deleter.DeleteRemote. If ownership
-// cannot be cryptographically proven, deleter is NEVER called and ErrUnverifiedOwner is returned.
+// cannot be cryptographically proven or another deletion for the same receipt is
+// already in-flight, deleter is NEVER called and ErrUnverifiedOwner is returned.
 func (s *Store) SafeDelete(ctx context.Context, receipt StagingReceipt, expectedAccountID, expectedTaskID string, deleter RemoteDeleter) error {
 	if deleter == nil {
 		return fmt.Errorf("%w: nil deleter", ErrInvalidRequest)
@@ -380,14 +383,21 @@ func (s *Store) SafeDelete(ctx context.Context, receipt StagingReceipt, expected
 		s.mu.Unlock()
 		return err
 	}
+	if s.inFlight[receipt.ReceiptID] {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: receipt deletion already in-flight", ErrUnverifiedOwner)
+	}
+	s.inFlight[receipt.ReceiptID] = true
 	s.mu.Unlock()
 
-	if err := deleter.DeleteRemote(ctx, receipt.Provider, receipt.AccountID, receipt.RemoteID, receipt.RemotePath); err != nil {
-		return err
-	}
+	err := deleter.DeleteRemote(ctx, receipt.Provider, receipt.AccountID, receipt.RemoteID, receipt.RemotePath)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.inFlight, receipt.ReceiptID)
+	if err != nil {
+		return err
+	}
 	if stored, ok := s.receipts[receipt.ReceiptID]; ok {
 		stored.Consumed = true
 		s.receipts[receipt.ReceiptID] = stored

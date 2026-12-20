@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -145,3 +147,57 @@ func TestStagingRefusesUnverifiedOwnership(t *testing.T) {
 		t.Fatalf("deleter MUST NEVER be invoked when ownership verification fails")
 	}
 }
+
+func TestStagingConcurrentSafeDeleteOnlyDeletesOnce(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "staging.json")
+	store, err := NewStore(storePath)
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	rcpt, err := store.Issue(IssueRequest{
+		Provider:   "baidu",
+		AccountID:  "acct-1",
+		TaskID:     "task-race",
+		RemoteID:   "fs-race",
+		RemotePath: "/.linkget-staging/task-race/file.bin",
+	})
+	if err != nil {
+		t.Fatalf("Issue failed: %v", err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var deleteCalls atomic.Int32
+
+	deleter := RemoteDeleterFunc(func(context.Context, string, string, string, string) error {
+		if deleteCalls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return nil
+	})
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		errs[0] = store.SafeDelete(context.Background(), rcpt, "acct-1", "task-race", deleter)
+	}()
+
+	<-entered
+	errs[1] = store.SafeDelete(context.Background(), rcpt, "acct-1", "task-race", deleter)
+	close(release)
+	wg.Wait()
+
+	if errs[0] != nil {
+		t.Fatalf("first SafeDelete failed: %v", errs[0])
+	}
+	if !errors.Is(errs[1], ErrUnverifiedOwner) {
+		t.Fatalf("concurrent SafeDelete should fail with ErrUnverifiedOwner, got %v", errs[1])
+	}
+	if deleteCalls.Load() != 1 {
+		t.Fatalf("DeleteRemote must be invoked strictly once, got %d", deleteCalls.Load())
+	}
+}
+

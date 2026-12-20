@@ -261,3 +261,68 @@ func TestQueueCancelAndRemoveDeletesPartFiles(t *testing.T) {
 	}
 }
 
+func TestQueuePauseImmediateResumeDoesNotOverlapOrFail(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "queue.json")
+	firstStarted := make(chan struct{})
+	var attempt atomic.Int32
+	var activeOnTask atomic.Int32
+	var maxConcurrentOnTask atomic.Int32
+
+	runner := func(ctx context.Context, task *Task, _ *engine.Limiter, _ func(engine.Progress)) error {
+		cur := activeOnTask.Add(1)
+		for {
+			prev := maxConcurrentOnTask.Load()
+			if cur <= prev || maxConcurrentOnTask.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer activeOnTask.Add(-1)
+
+		runNum := attempt.Add(1)
+		if runNum == 1 {
+			close(firstStarted)
+			<-ctx.Done()
+			// Simulate slow flush of .state.json after cancellation while Resume() has already been called.
+			time.Sleep(80 * time.Millisecond)
+			return ctx.Err()
+		}
+		return nil
+	}
+
+	mgr, err := NewManager(storePath, Config{MaxConcurrent: 2, DefaultConnections: 2}, runner, nil)
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = mgr.Shutdown(ctx)
+	}()
+
+	task, err := mgr.Add(AddTaskRequest{
+		URL:      "https://example.com/overlap.bin",
+		DestPath: filepath.Join(t.TempDir(), "overlap.bin"),
+	})
+	if err != nil {
+		t.Fatalf("Add failed: %v", err)
+	}
+	<-firstStarted
+
+	// Immediately Pause then Resume while run 1 is still winding down!
+	if _, err := mgr.Pause(task.ID); err != nil {
+		t.Fatalf("Pause failed: %v", err)
+	}
+	if _, err := mgr.Resume(task.ID); err != nil {
+		t.Fatalf("Resume failed: %v", err)
+	}
+
+	waitForState(t, mgr, task.ID, StateCompleted, 3*time.Second)
+	if maxConcurrentOnTask.Load() != 1 {
+		t.Fatalf("task overlapped with itself! maxConcurrentOnTask=%d want 1", maxConcurrentOnTask.Load())
+	}
+	if attempt.Load() != 2 {
+		t.Fatalf("expected exactly 2 runner invocations (paused run + resumed run), got %d", attempt.Load())
+	}
+}
+
+
