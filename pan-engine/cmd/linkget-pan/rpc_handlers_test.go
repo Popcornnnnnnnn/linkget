@@ -612,3 +612,145 @@ func TestFormatVersionLineReflectsTelegramBuiltin(t *testing.T) {
 		t.Fatalf("expected telegram_builtin=true when set, got %q", got)
 	}
 }
+
+func TestRPCBaiduRealWireListAndStagedDownload(t *testing.T) {
+	filePayload := bytes.Repeat([]byte("baidu-staged-mp4-bytes-"), 2048)
+	var mockURL string
+	var sawDelete bool
+
+	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/loginStatus":
+			if !strings.Contains(r.Header.Get("Cookie"), "BDUSS=valid_bduss") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"errno": -6, "show_msg": "账户已过期"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno":      0,
+				"login_info": map[string]any{"uk": "777888", "username": "bduser", "vip_type": 0},
+			})
+		case "/share/verify":
+			if r.URL.Query().Get("surl") != "X11q3knRdqqJFgWAunHrIQ" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"errno": 105})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0, "randsk": "rk%2Fval%3D%3D"})
+		case "/share/list":
+			if r.URL.Query().Get("shorturl") != "X11q3knRdqqJFgWAunHrIQ" || !strings.Contains(r.Header.Get("Cookie"), "BDCLND=rk%2Fval%3D%3D") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"errno": -9})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno":    0,
+				"share_id": 22874928593,
+				"uk":       2432473435,
+				"list": []map[string]any{
+					{
+						"fs_id":           "575303898682645",
+						"isdir":           "0",
+						"md5":             "cc981bd6eq1f32c283c3e178c60e9a31",
+						"path":            "/demo/004.猜名字.mp4",
+						"server_filename": "004.猜名字.mp4",
+						"size":            strconv.Itoa(len(filePayload)),
+					},
+				},
+			})
+		case "/api/gettemplatevariable":
+			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0, "result": map[string]any{"bdstoken": "bds_tok"}})
+		case "/api/create":
+			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0})
+		case "/share/transfer":
+			if r.URL.Query().Get("shareid") != "22874928593" || r.URL.Query().Get("from") != "2432473435" {
+				t.Errorf("share/transfer missing ShareID/UK populated from /share/list: %s", r.URL.RawQuery)
+			}
+			_ = r.ParseForm()
+			targetDir := r.FormValue("path")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno": 0,
+				"extra": map[string]any{
+					"list": []map[string]any{
+						{"from": "/demo/004.猜名字.mp4", "to": targetDir + "/004.猜名字.mp4", "to_fs_id": 998877},
+					},
+				},
+			})
+		case "/api/filemetas":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno": 0,
+				"info": []map[string]any{
+					{
+						"fs_id": "998877",
+						"dlink": mockURL + "/cdn/004.mp4",
+						"md5":   "cc981bd6eq1f32c283c3e178c60e9a31",
+						"size":  strconv.Itoa(len(filePayload)),
+					},
+				},
+			})
+		case "/api/filemanager":
+			sawDelete = true
+			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0})
+		case "/cdn/004.mp4":
+			w.Header().Set("Content-Length", strconv.Itoa(len(filePayload)))
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			_, _ = w.Write(filePayload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockAPI.Close()
+	mockURL = mockAPI.URL
+
+	srv, err := newServer(t.TempDir(), queue.DefaultConfig(), io.Discard)
+	if err != nil {
+		t.Fatalf("newServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.queueMgr.Shutdown(ctx)
+	}()
+
+	// 1. Anonymous pan_list_files works on public Baidu share link.
+	ls := callRPC(t, srv, "pan_list_files", map[string]any{
+		"url":      "https://pan.baidu.com/s/1X11q3knRdqqJFgWAunHrIQ",
+		"passcode": "fzK6",
+		"base_url": mockAPI.URL,
+	})
+	if ls.Error != nil || ls.Result.(map[string]any)["count"] != 1 {
+		t.Fatalf("anonymous baidu pan_list_files failed: %+v", ls)
+	}
+
+	// 2. pan_download with expired BDUSS returns errCodeAuthRequired cleanly.
+	destDir := t.TempDir()
+	expiredDL := callRPC(t, srv, "pan_download", map[string]any{
+		"url":      "https://pan.baidu.com/s/1X11q3knRdqqJFgWAunHrIQ",
+		"passcode": "fzK6",
+		"dest_dir": destDir,
+		"bduss":    "expired_short_token",
+		"base_url": mockAPI.URL,
+	})
+	if expiredDL.Error == nil || expiredDL.Error.Code != errCodeAuthRequired {
+		t.Fatalf("expected errCodeAuthRequired for expired BDUSS, got %+v", expiredDL.Error)
+	}
+
+	// 3. pan_download with valid BDUSS auto-resolves account_id, stages, downloads, and cleans up.
+	dl := callRPC(t, srv, "pan_download", map[string]any{
+		"url":      "https://pan.baidu.com/s/1X11q3knRdqqJFgWAunHrIQ",
+		"passcode": "fzK6",
+		"dest_dir": destDir,
+		"bduss":    "valid_bduss",
+		"base_url": mockAPI.URL,
+	})
+	if dl.Error != nil {
+		t.Fatalf("baidu staged pan_download failed: %+v", dl.Error)
+	}
+	got, err := os.ReadFile(filepath.Join(destDir, "004.猜名字.mp4"))
+	if err != nil || !bytes.Equal(got, filePayload) {
+		t.Fatalf("downloaded 004.猜名字.mp4 mismatch: err=%v len=%d", err, len(got))
+	}
+	if !sawDelete {
+		t.Fatalf("expected cryptographic staging cleanup to delete temporary remote copy")
+	}
+}

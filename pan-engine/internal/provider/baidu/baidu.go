@@ -2,12 +2,14 @@
 package baidu
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"path"
 	"regexp"
@@ -21,12 +23,13 @@ import (
 )
 
 const (
-	ProviderName       = "baidu"
-	DefaultBaseURL     = "https://pan.baidu.com"
-	DefaultPassportURL = "https://passport.baidu.com"
-	DefaultUserAgent   = "netdisk;linkget-pan/1.0"
-	maxJSONResponse    = 8 << 20
-	maxSearchNodes     = 5000
+	ProviderName        = "baidu"
+	DefaultBaseURL      = "https://pan.baidu.com"
+	DefaultPassportURL  = "https://passport.baidu.com"
+	DefaultUserAgent    = "netdisk;linkget-pan/1.0"
+	DefaultWebUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+	maxJSONResponse     = 8 << 20
+	maxSearchNodes      = 5000
 )
 
 var (
@@ -78,12 +81,13 @@ type Config struct {
 
 // ShareSession holds verified share access credentials (never serialized raw in logs).
 type ShareSession struct {
-	ShortURL string `json:"short_url"`
-	ShareID  int64  `json:"share_id"`
-	UK       int64  `json:"uk"`
-	Randsk   string `json:"-"`
-	SeKey    string `json:"-"`
-	Verified bool   `json:"verified"`
+	ShortURL string            `json:"short_url"`
+	ShareID  int64             `json:"share_id"`
+	UK       int64             `json:"uk"`
+	Randsk   string            `json:"-"`
+	SeKey    string            `json:"-"`
+	Cookies  map[string]string `json:"-"`
+	Verified bool              `json:"verified"`
 }
 
 // ShareItem describes a file or folder inside a Baidu share.
@@ -140,6 +144,7 @@ type QRSession struct {
 type QRPollResult struct {
 	Status  QRStatus `json:"status"`
 	BDUSS   string   `json:"-"`
+	SToken  string   `json:"-"`
 	Cookie  string   `json:"-"`
 	Message string   `json:"message,omitempty"`
 }
@@ -227,6 +232,131 @@ func sanitizeTaskSegment(taskID string) string {
 	return b.String()
 }
 
+// flexInt64 unmarshals JSON integers encoded as either numbers (e.g. 123) or strings (e.g. "123").
+// Real Baidu /share/list responses encode fs_id, size, isdir, and timestamps as JSON strings.
+type flexInt64 int64
+
+func (f *flexInt64) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*f = 0
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return err
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			*f = 0
+			return nil
+		}
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return err
+		}
+		*f = flexInt64(n)
+		return nil
+	}
+	var n int64
+	if err := json.Unmarshal(trimmed, &n); err == nil {
+		*f = flexInt64(n)
+		return nil
+	}
+	var fl float64
+	if err := json.Unmarshal(trimmed, &fl); err != nil {
+		return err
+	}
+	*f = flexInt64(fl)
+	return nil
+}
+
+// NormalizeShortURL strips the leading "1" from Baidu /s/1<surl> share codes so they match
+// the surl / shorturl parameter required by Baidu /share/verify and /share/list APIs.
+func NormalizeShortURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.Contains(s, "://") {
+		if u, err := url.Parse(s); err == nil {
+			if strings.HasPrefix(u.Path, "/s/") {
+				s = strings.Trim(strings.TrimPrefix(u.Path, "/s/"), "/")
+			} else if strings.HasPrefix(u.Path, "/share/init") {
+				s = strings.TrimSpace(u.Query().Get("surl"))
+			}
+		}
+	}
+	if idx := strings.IndexAny(s, "?#/"); idx >= 0 {
+		s = s[:idx]
+	}
+	s = strings.TrimSpace(s)
+	if len(s) > 1 && s[0] == '1' {
+		return s[1:]
+	}
+	return s
+}
+
+// IsValidHexChecksum reports whether s is a non-empty hexadecimal checksum string.
+// Baidu /share/list often returns obfuscated non-hex md5 strings (containing letters like 'q'),
+// which must not be passed to strict MD5 download verifiers.
+func IsValidHexChecksum(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+func formatBDCLND(randsk string) string {
+	val := strings.TrimSpace(randsk)
+	if val == "" {
+		return ""
+	}
+	// Real Baidu /share/verify returns randsk already percent-encoded (e.g. %2F, %3D).
+	// Re-encoding turns %2F into %252F and causes errno=-9 on /share/list.
+	if unescaped, err := url.QueryUnescape(val); err == nil && unescaped != val {
+		return val
+	}
+	return url.QueryEscape(val)
+}
+
+func unescapeRandsk(randsk string) string {
+	val := strings.TrimSpace(randsk)
+	if val == "" {
+		return ""
+	}
+	if unescaped, err := url.QueryUnescape(val); err == nil {
+		return unescaped
+	}
+	return val
+}
+
+func pickErrMsg(msgs ...string) string {
+	for _, m := range msgs {
+		if trimmed := strings.TrimSpace(m); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+type httpStatusError struct {
+	Code int
+	URL  string
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("baidu: HTTP %d from %s", e.Code, RedactSecrets(e.URL))
+}
+
 // Provider implements Baidu Netdisk share inspection, direct/staged download resolution, and QR login.
 type Provider struct {
 	mu            sync.RWMutex
@@ -240,6 +370,7 @@ type Provider struct {
 	stagingStore  *staging.Store
 	stagingPrefix string
 	userAgent     string
+	webUserAgent  string
 }
 
 // New constructs a Baidu Netdisk Provider with defaults suitable for production or httptest injection.
@@ -257,8 +388,10 @@ func New(cfg Config) *Provider {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	ua := strings.TrimSpace(cfg.UserAgent)
+	webUA := ua
 	if ua == "" {
 		ua = DefaultUserAgent
+		webUA = DefaultWebUserAgent
 	}
 	prefix := strings.TrimSpace(cfg.StagingPrefix)
 	if prefix == "" {
@@ -277,10 +410,11 @@ func New(cfg Config) *Provider {
 		stagingStore:  cfg.StagingStore,
 		stagingPrefix: prefix,
 		userAgent:     ua,
+		webUserAgent:  webUA,
 	}
 }
 
-func (p *Provider) cookieHeader(extraRandsk string) string {
+func (p *Provider) cookieHeader(extraRandsk string, extraCookies ...map[string]string) string {
 	p.mu.RLock()
 	cookie := p.cookie
 	bduss := p.bduss
@@ -288,131 +422,249 @@ func (p *Provider) cookieHeader(extraRandsk string) string {
 	p.mu.RUnlock()
 
 	var parts []string
+	seen := map[string]bool{}
+	addPair := func(k, v string) {
+		k = strings.TrimSpace(k)
+		if k == "" || v == "" || seen[strings.ToUpper(k)] {
+			return
+		}
+		seen[strings.ToUpper(k)] = true
+		parts = append(parts, k+"="+v)
+	}
 	if cookie != "" {
-		parts = append(parts, cookie)
+		for _, seg := range strings.Split(cookie, ";") {
+			seg = strings.TrimSpace(seg)
+			if seg == "" {
+				continue
+			}
+			if idx := strings.IndexByte(seg, '='); idx > 0 {
+				name := strings.TrimSpace(seg[:idx])
+				val := strings.TrimSpace(seg[idx+1:])
+				if strings.EqualFold(name, "BDCLND") && extraRandsk != "" {
+					continue
+				}
+				addPair(name, val)
+			}
+		}
 	}
-	if bduss != "" && !strings.Contains(cookie, "BDUSS=") {
-		parts = append(parts, "BDUSS="+bduss)
+	if bduss != "" {
+		addPair("BDUSS", bduss)
 	}
-	if stoken != "" && !strings.Contains(cookie, "STOKEN=") {
-		parts = append(parts, "STOKEN="+stoken)
+	if stoken != "" {
+		addPair("STOKEN", stoken)
 	}
-	if extraRandsk != "" {
-		parts = append(parts, "BDCLND="+url.QueryEscape(extraRandsk))
+	for _, m := range extraCookies {
+		for k, v := range m {
+			if strings.EqualFold(k, "BDCLND") && extraRandsk != "" {
+				continue
+			}
+			addPair(k, v)
+		}
+	}
+	if bdclnd := formatBDCLND(extraRandsk); bdclnd != "" {
+		addPair("BDCLND", bdclnd)
 	}
 	return strings.Join(parts, "; ")
 }
 
-func (p *Provider) doJSON(ctx context.Context, method, fullURL string, form url.Values, extraRandsk string, out any) error {
+type reqOptions struct {
+	Referer      string
+	UserAgent    string
+	ExtraRandsk  string
+	ExtraCookies map[string]string
+}
+
+func (p *Provider) doJSONOpts(ctx context.Context, method, fullURL string, form url.Values, opts reqOptions, out any) (map[string]string, error) {
 	var body io.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
 	}
 	req, err := http.NewRequestWithContext(ctx, method, fullURL, body)
 	if err != nil {
-		return fmt.Errorf("baidu: build request: %s", RedactSecrets(err.Error()))
+		return nil, fmt.Errorf("baidu: build request: %s", RedactSecrets(err.Error()))
 	}
-	req.Header.Set("User-Agent", p.userAgent)
-	req.Header.Set("Referer", p.baseURL+"/")
+	ua := opts.UserAgent
+	if ua == "" {
+		ua = p.webUserAgent
+	}
+	req.Header.Set("User-Agent", ua)
+	referer := opts.Referer
+	if referer == "" {
+		referer = p.baseURL + "/"
+	}
+	req.Header.Set("Referer", referer)
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	if ch := p.cookieHeader(extraRandsk); ch != "" {
+	if ch := p.cookieHeader(opts.ExtraRandsk, opts.ExtraCookies); ch != "" {
 		req.Header.Set("Cookie", ch)
 	}
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("baidu: request failed (%s): %s", RedactSecrets(fullURL), RedactSecrets(err.Error()))
+		return nil, fmt.Errorf("baidu: request failed (%s): %s", RedactSecrets(fullURL), RedactSecrets(err.Error()))
 	}
 	defer resp.Body.Close()
 
+	setCookies := make(map[string]string)
+	for _, c := range resp.Cookies() {
+		if c != nil && c.Name != "" && c.Value != "" {
+			setCookies[c.Name] = c.Value
+		}
+	}
+
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return ErrRateLimited
+		return setCookies, ErrRateLimited
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return ErrAuthRequired
+		return setCookies, ErrAuthRequired
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("baidu: HTTP %d from %s", resp.StatusCode, RedactSecrets(fullURL))
+		return setCookies, &httpStatusError{Code: resp.StatusCode, URL: fullURL}
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONResponse))
 	if err != nil {
-		return fmt.Errorf("baidu: read body: %s", RedactSecrets(err.Error()))
+		return setCookies, fmt.Errorf("baidu: read body: %s", RedactSecrets(err.Error()))
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("baidu: decode json from %s: %w", RedactSecrets(fullURL), err)
+		return setCookies, fmt.Errorf("baidu: decode json from %s: %w", RedactSecrets(fullURL), err)
 	}
-	return nil
+	return setCookies, nil
 }
 
-// VerifyPasscode exchanges a share short code and optional passcode for a verified ShareSession.
-func (p *Provider) VerifyPasscode(ctx context.Context, shortURL, passcode string) (ShareSession, error) {
-	surl := strings.TrimSpace(shortURL)
-	if surl == "" {
-		return ShareSession{}, errors.New("baidu: short_url is required")
-	}
+func (p *Provider) doJSON(ctx context.Context, method, fullURL string, form url.Values, extraRandsk string, out any) error {
+	_, err := p.doJSONOpts(ctx, method, fullURL, form, reqOptions{ExtraRandsk: extraRandsk}, out)
+	return err
+}
 
-	endpoint := fmt.Sprintf("%s/share/verify?surl=%s&t=%d", p.baseURL, url.QueryEscape(surl), time.Now().UnixMilli())
+func classifyShareErrno(errno int, msg, captchaID, imgURL, op string) error {
+	switch errno {
+	case 0:
+		return nil
+	case -6:
+		return ErrAuthRequired
+	case -9, -12, 9019:
+		return ErrPasscodeInvalid
+	case -7, -8, 105, -130, 140:
+		return ErrShareExpired
+	case -62, -20:
+		return &CaptchaError{
+			CaptchaID: captchaID,
+			ImageURL:  imgURL,
+			Message:   msg,
+		}
+	case 31034:
+		return ErrRateLimited
+	default:
+		return fmt.Errorf("baidu: %s failed (errno=%d): %s", op, errno, RedactSecrets(msg))
+	}
+}
+
+func (p *Provider) verifyPasscodeAttempt(ctx context.Context, surl, passcode string) (ShareSession, int, error) {
+	endpoint := fmt.Sprintf(
+		"%s/share/verify?surl=%s&t=%d&channel=chunlei&web=1&app_id=250528&clienttype=0",
+		p.baseURL,
+		url.QueryEscape(surl),
+		time.Now().UnixMilli(),
+	)
 	form := url.Values{}
 	form.Set("pwd", strings.TrimSpace(passcode))
 	form.Set("vcode", "")
 	form.Set("vcode_str", "")
 
 	var resp struct {
-		Errno     int    `json:"errno"`
-		ErrMsg    string `json:"err_msg"`
-		Randsk    string `json:"randsk"`
-		ShareID   int64  `json:"share_id"`
-		UK        int64  `json:"uk"`
-		CaptchaID string `json:"vcode_str"`
-		ImageURL  string `json:"img"`
+		Errno     int       `json:"errno"`
+		ErrMsg    string    `json:"err_msg"`
+		ErrMsgAlt string    `json:"errmsg"`
+		ShowMsg   string    `json:"show_msg"`
+		Randsk    string    `json:"randsk"`
+		ShareID   flexInt64 `json:"share_id"`
+		UK        flexInt64 `json:"uk"`
+		CaptchaID string    `json:"vcode_str"`
+		ImageURL  string    `json:"img"`
 	}
-	if err := p.doJSON(ctx, http.MethodPost, endpoint, form, "", &resp); err != nil {
-		return ShareSession{}, err
+	setCookies, err := p.doJSONOpts(ctx, http.MethodPost, endpoint, form, reqOptions{
+		Referer: fmt.Sprintf("%s/share/init?surl=%s", p.baseURL, url.QueryEscape(surl)),
+	}, &resp)
+	if err != nil {
+		return ShareSession{}, 0, err
 	}
 
-	switch resp.Errno {
-	case 0:
-		return ShareSession{
-			ShortURL: surl,
-			ShareID:  resp.ShareID,
-			UK:       resp.UK,
-			Randsk:   resp.Randsk,
-			SeKey:    resp.Randsk,
-			Verified: true,
-		}, nil
-	case -9, -12:
-		return ShareSession{}, ErrPasscodeInvalid
-	case -7, -8, 105, -130:
-		return ShareSession{}, ErrShareExpired
-	case -62, -20:
-		return ShareSession{}, &CaptchaError{
-			CaptchaID: resp.CaptchaID,
-			ImageURL:  resp.ImageURL,
-			Message:   resp.ErrMsg,
-		}
-	case 31034:
-		return ShareSession{}, ErrRateLimited
-	default:
-		return ShareSession{}, fmt.Errorf("baidu: verify failed (errno=%d): %s", resp.Errno, RedactSecrets(resp.ErrMsg))
+	if resp.Errno != 0 {
+		msg := pickErrMsg(resp.ErrMsg, resp.ErrMsgAlt, resp.ShowMsg)
+		return ShareSession{}, resp.Errno, classifyShareErrno(resp.Errno, msg, resp.CaptchaID, resp.ImageURL, "verify")
 	}
+
+	randsk := strings.TrimSpace(resp.Randsk)
+	if randsk == "" && setCookies["BDCLND"] != "" {
+		randsk = setCookies["BDCLND"]
+	}
+	return ShareSession{
+		ShortURL: surl,
+		ShareID:  int64(resp.ShareID),
+		UK:       int64(resp.UK),
+		Randsk:   randsk,
+		SeKey:    unescapeRandsk(randsk),
+		Cookies:  setCookies,
+		Verified: true,
+	}, 0, nil
+}
+
+// VerifyPasscode exchanges a share short code and optional passcode for a verified ShareSession.
+func (p *Provider) VerifyPasscode(ctx context.Context, shortURL, passcode string) (ShareSession, error) {
+	raw := strings.TrimSpace(shortURL)
+	surl := NormalizeShortURL(raw)
+	if surl == "" {
+		return ShareSession{}, errors.New("baidu: short_url is required")
+	}
+
+	sess, errno, err := p.verifyPasscodeAttempt(ctx, surl, passcode)
+	if err == nil {
+		return sess, nil
+	}
+	// If the caller supplied a /share/init?surl=1... code whose real surl starts with '1',
+	// retry once with the raw code on share-not-found errors.
+	if (errno == -7 || errno == 105 || errno == 140) && raw != "" && raw != surl && !strings.Contains(raw, "://") {
+		if retrySess, _, retryErr := p.verifyPasscodeAttempt(ctx, raw, passcode); retryErr == nil {
+			return retrySess, nil
+		}
+	}
+	// For passcode-less public shares, /share/verify with empty pwd may return -9/-12 while /share/list works directly.
+	if strings.TrimSpace(passcode) == "" && errors.Is(err, ErrPasscodeInvalid) {
+		probe := ShareSession{ShortURL: surl, Verified: true}
+		if _, listErr := p.ListFilesWithSession(ctx, &probe, "/"); listErr == nil {
+			return probe, nil
+		}
+	}
+	return ShareSession{}, err
 }
 
 // ListFiles lists files and folders in a Baidu share directory with pagination.
 func (p *Provider) ListFiles(ctx context.Context, sess ShareSession, dirPath string) ([]ShareItem, error) {
-	if strings.TrimSpace(sess.ShortURL) == "" {
+	return p.ListFilesWithSession(ctx, &sess, dirPath)
+}
+
+// ListFilesWithSession lists files and folders in a Baidu share directory and populates
+// ShareID and UK on sess when returned by Baidu's /share/list response.
+func (p *Provider) ListFilesWithSession(ctx context.Context, sess *ShareSession, dirPath string) ([]ShareItem, error) {
+	if sess == nil || strings.TrimSpace(sess.ShortURL) == "" {
 		return nil, errors.New("baidu: share session missing short_url")
+	}
+	surl := NormalizeShortURL(sess.ShortURL)
+	if surl == "" {
+		surl = strings.TrimSpace(sess.ShortURL)
 	}
 	rootMode := strings.TrimSpace(dirPath) == "" || dirPath == "/"
 	var items []ShareItem
 
 	for page := 1; page <= 100; page++ {
 		q := url.Values{}
-		q.Set("shorturl", sess.ShortURL)
+		q.Set("shorturl", surl)
 		q.Set("page", strconv.Itoa(page))
 		q.Set("num", "100")
+		q.Set("web", "5")
+		q.Set("clienttype", "0")
 		if rootMode {
 			q.Set("root", "1")
 		} else {
@@ -427,32 +679,40 @@ func (p *Provider) ListFiles(ctx context.Context, sess ShareSession, dirPath str
 
 		endpoint := fmt.Sprintf("%s/share/list?%s", p.baseURL, q.Encode())
 		var resp struct {
-			Errno   int    `json:"errno"`
-			ErrMsg  string `json:"err_msg"`
-			HasMore int    `json:"has_more"`
-			List    []struct {
-				FSID           int64  `json:"fs_id"`
-				Path           string `json:"path"`
-				ServerFilename string `json:"server_filename"`
-				Size           int64  `json:"size"`
-				IsDir          int    `json:"isdir"`
-				MD5            string `json:"md5"`
-				ServerMtime    int64  `json:"server_mtime"`
+			Errno     int       `json:"errno"`
+			ErrMsg    string    `json:"err_msg"`
+			ErrMsgAlt string    `json:"errmsg"`
+			ShowMsg   string    `json:"show_msg"`
+			HasMore   flexInt64 `json:"has_more"`
+			ShareID   flexInt64 `json:"share_id"`
+			UK        flexInt64 `json:"uk"`
+			List      []struct {
+				FSID           flexInt64 `json:"fs_id"`
+				Path           string    `json:"path"`
+				ServerFilename string    `json:"server_filename"`
+				Size           flexInt64 `json:"size"`
+				IsDir          flexInt64 `json:"isdir"`
+				MD5            string    `json:"md5"`
+				ServerMtime    flexInt64 `json:"server_mtime"`
 			} `json:"list"`
 		}
-		if err := p.doJSON(ctx, http.MethodGet, endpoint, nil, sess.Randsk, &resp); err != nil {
+		_, err := p.doJSONOpts(ctx, http.MethodGet, endpoint, nil, reqOptions{
+			Referer:      fmt.Sprintf("%s/s/1%s", p.baseURL, url.PathEscape(surl)),
+			ExtraRandsk:  sess.Randsk,
+			ExtraCookies: sess.Cookies,
+		}, &resp)
+		if err != nil {
 			return nil, err
 		}
-		switch resp.Errno {
-		case 0:
-		case -7, -8, 105:
-			return nil, ErrShareExpired
-		case -9, -12:
-			return nil, ErrPasscodeInvalid
-		case 31034:
-			return nil, ErrRateLimited
-		default:
-			return nil, fmt.Errorf("baidu: list failed (errno=%d): %s", resp.Errno, RedactSecrets(resp.ErrMsg))
+		if resp.Errno != 0 {
+			msg := pickErrMsg(resp.ErrMsg, resp.ErrMsgAlt, resp.ShowMsg)
+			return nil, classifyShareErrno(resp.Errno, msg, "", "", "list")
+		}
+		if resp.ShareID > 0 && sess.ShareID == 0 {
+			sess.ShareID = int64(resp.ShareID)
+		}
+		if resp.UK > 0 && sess.UK == 0 {
+			sess.UK = int64(resp.UK)
 		}
 
 		for _, row := range resp.List {
@@ -461,13 +721,13 @@ func (p *Provider) ListFiles(ctx context.Context, sess ShareSession, dirPath str
 				name = path.Base(row.Path)
 			}
 			items = append(items, ShareItem{
-				FSID:       row.FSID,
+				FSID:       int64(row.FSID),
 				Path:       row.Path,
 				Name:       name,
-				Size:       row.Size,
+				Size:       int64(row.Size),
 				IsDir:      row.IsDir != 0,
 				MD5:        strings.ToLower(strings.TrimSpace(row.MD5)),
-				ModifiedAt: row.ServerMtime,
+				ModifiedAt: int64(row.ServerMtime),
 			})
 		}
 
@@ -521,6 +781,89 @@ func (p *Provider) SearchFiles(ctx context.Context, sess ShareSession, rootDir, 
 	return matches, nil
 }
 
+func (p *Provider) fetchShareSign(ctx context.Context, sess ShareSession) (string, int64) {
+	surl := NormalizeShortURL(sess.ShortURL)
+	var endpoint string
+	if surl != "" {
+		endpoint = fmt.Sprintf(
+			"%s/share/tplconfig?surl=1%s&fields=sign,timestamp&channel=chunlei&web=1&app_id=250528&clienttype=0",
+			p.baseURL,
+			url.QueryEscape(surl),
+		)
+	} else if sess.ShareID > 0 && sess.UK > 0 {
+		endpoint = fmt.Sprintf(
+			"%s/share/tplconfig?shareid=%d&uk=%d&fields=sign,timestamp&channel=chunlei&web=1&app_id=250528&clienttype=0",
+			p.baseURL,
+			sess.ShareID,
+			sess.UK,
+		)
+	} else {
+		return "", 0
+	}
+	var resp struct {
+		Errno int `json:"errno"`
+		Data  struct {
+			Sign      string    `json:"sign"`
+			Timestamp flexInt64 `json:"timestamp"`
+		} `json:"data"`
+	}
+	referer := p.baseURL + "/"
+	if surl != "" {
+		referer = fmt.Sprintf("%s/s/1%s", p.baseURL, url.PathEscape(surl))
+	}
+	if _, err := p.doJSONOpts(ctx, http.MethodGet, endpoint, nil, reqOptions{
+		Referer:      referer,
+		ExtraRandsk:  sess.Randsk,
+		ExtraCookies: sess.Cookies,
+	}, &resp); err != nil || resp.Errno != 0 {
+		return "", 0
+	}
+	return strings.TrimSpace(resp.Data.Sign), int64(resp.Data.Timestamp)
+}
+
+func (p *Provider) fetchBDSToken(ctx context.Context) string {
+	endpoint := fmt.Sprintf(
+		"%s/api/gettemplatevariable?fields=%s&channel=chunlei&web=1&app_id=250528&clienttype=0",
+		p.baseURL,
+		url.QueryEscape(`["bdstoken"]`),
+	)
+	var resp struct {
+		Errno  int `json:"errno"`
+		Result struct {
+			BDSToken string `json:"bdstoken"`
+		} `json:"result"`
+	}
+	if _, err := p.doJSONOpts(ctx, http.MethodGet, endpoint, nil, reqOptions{
+		Referer: p.baseURL + "/disk/home",
+	}, &resp); err != nil || resp.Errno != 0 {
+		return ""
+	}
+	return strings.TrimSpace(resp.Result.BDSToken)
+}
+
+func (p *Provider) ensureRemoteDir(ctx context.Context, dirPath, bdstoken string) {
+	q := url.Values{}
+	q.Set("a", "commit")
+	q.Set("channel", "chunlei")
+	q.Set("web", "1")
+	q.Set("app_id", "250528")
+	q.Set("clienttype", "0")
+	if bdstoken != "" {
+		q.Set("bdstoken", bdstoken)
+	}
+	endpoint := fmt.Sprintf("%s/api/create?%s", p.baseURL, q.Encode())
+	form := url.Values{}
+	form.Set("path", dirPath)
+	form.Set("isdir", "1")
+	form.Set("block_list", "[]")
+	var resp struct {
+		Errno int `json:"errno"`
+	}
+	_, _ = p.doJSONOpts(ctx, http.MethodPost, endpoint, form, reqOptions{
+		Referer: p.baseURL + "/disk/home",
+	}, &resp)
+}
+
 // ResolveDirectDownload resolves an SVIP direct share download link without occupying cloud storage.
 func (p *Provider) ResolveDirectDownload(ctx context.Context, sess ShareSession, item ShareItem, isSVIP bool) (DownloadSpec, error) {
 	if item.IsDir {
@@ -530,72 +873,117 @@ func (p *Provider) ResolveDirectDownload(ctx context.Context, sess ShareSession,
 		return DownloadSpec{}, ErrDirectDownloadUnavailable
 	}
 
-	endpoint := fmt.Sprintf("%s/api/sharedownload?shareid=%d&uk=%d", p.baseURL, sess.ShareID, sess.UK)
+	q := url.Values{}
+	q.Set("shareid", strconv.FormatInt(sess.ShareID, 10))
+	q.Set("uk", strconv.FormatInt(sess.UK, 10))
+	q.Set("channel", "chunlei")
+	q.Set("web", "1")
+	q.Set("app_id", "250528")
+	q.Set("clienttype", "0")
+	if sign, ts := p.fetchShareSign(ctx, sess); sign != "" && ts > 0 {
+		q.Set("sign", sign)
+		q.Set("timestamp", strconv.FormatInt(ts, 10))
+	}
+
+	endpoint := fmt.Sprintf("%s/api/sharedownload?%s", p.baseURL, q.Encode())
 	form := url.Values{}
+	form.Set("encrypt", "0")
+	form.Set("product", "share")
 	form.Set("fid_list", fmt.Sprintf("[%d]", item.FSID))
 	form.Set("primaryid", strconv.FormatInt(sess.ShareID, 10))
 	form.Set("uk", strconv.FormatInt(sess.UK, 10))
-	if sess.SeKey != "" {
-		extra, _ := json.Marshal(map[string]string{"sekey": sess.SeKey})
+	sekey := sess.SeKey
+	if sekey == "" && sess.Randsk != "" {
+		sekey = unescapeRandsk(sess.Randsk)
+	}
+	if sekey != "" {
+		extra, _ := json.Marshal(map[string]string{"sekey": sekey})
 		form.Set("extra", string(extra))
 	}
 
 	var resp struct {
-		Errno     int    `json:"errno"`
-		ErrMsg    string `json:"err_msg"`
-		CaptchaID string `json:"vcode_str"`
-		ImageURL  string `json:"img"`
-		List      []struct {
-			FSID  int64  `json:"fs_id"`
-			DLink string `json:"dlink"`
-			MD5   string `json:"md5"`
-			Size  int64  `json:"size"`
-		} `json:"list"`
+		Errno     int             `json:"errno"`
+		ErrMsg    string          `json:"err_msg"`
+		ErrMsgAlt string          `json:"errmsg"`
+		ShowMsg   string          `json:"show_msg"`
+		CaptchaID string          `json:"vcode_str"`
+		ImageURL  string          `json:"img"`
+		List      json.RawMessage `json:"list"`
 	}
-	if err := p.doJSON(ctx, http.MethodPost, endpoint, form, sess.Randsk, &resp); err != nil {
+	referer := p.baseURL + "/"
+	if surl := NormalizeShortURL(sess.ShortURL); surl != "" {
+		referer = fmt.Sprintf("%s/s/1%s", p.baseURL, url.PathEscape(surl))
+	}
+	if _, err := p.doJSONOpts(ctx, http.MethodPost, endpoint, form, reqOptions{
+		Referer:      referer,
+		ExtraRandsk:  sess.Randsk,
+		ExtraCookies: sess.Cookies,
+	}, &resp); err != nil {
 		return DownloadSpec{}, err
 	}
 
+	msg := pickErrMsg(resp.ErrMsg, resp.ErrMsgAlt, resp.ShowMsg)
 	switch resp.Errno {
 	case 0:
-		if len(resp.List) == 0 || strings.TrimSpace(resp.List[0].DLink) == "" {
+		var list []struct {
+			FSID  flexInt64 `json:"fs_id"`
+			DLink string    `json:"dlink"`
+			MD5   string    `json:"md5"`
+			Size  flexInt64 `json:"size"`
+		}
+		trimmedList := bytes.TrimSpace(resp.List)
+		if len(trimmedList) == 0 || trimmedList[0] != '[' {
 			return DownloadSpec{}, ErrDirectDownloadUnavailable
 		}
-		md5Val := strings.ToLower(strings.TrimSpace(resp.List[0].MD5))
+		if err := json.Unmarshal(trimmedList, &list); err != nil {
+			return DownloadSpec{}, ErrDirectDownloadUnavailable
+		}
+		if len(list) == 0 || strings.TrimSpace(list[0].DLink) == "" {
+			return DownloadSpec{}, ErrDirectDownloadUnavailable
+		}
+		md5Val := strings.ToLower(strings.TrimSpace(list[0].MD5))
 		if md5Val == "" {
 			md5Val = item.MD5
 		}
-		size := resp.List[0].Size
+		checksumType := ""
+		if IsValidHexChecksum(md5Val) {
+			checksumType = engine.AlgoMD5
+		} else {
+			md5Val = ""
+		}
+		size := int64(list[0].Size)
 		if size <= 0 {
 			size = item.Size
 		}
 		headers := map[string]string{"User-Agent": p.userAgent}
-		if ch := p.cookieHeader(sess.Randsk); ch != "" {
+		if ch := p.cookieHeader(sess.Randsk, sess.Cookies); ch != "" {
 			headers["Cookie"] = ch
 		}
 		return DownloadSpec{
-			URL:          resp.List[0].DLink,
+			URL:          list[0].DLink,
 			Headers:      headers,
 			Filename:     item.Name,
 			Size:         size,
-			ChecksumType: engine.AlgoMD5,
+			ChecksumType: checksumType,
 			Checksum:     md5Val,
 			UsedStaging:  false,
 		}, nil
+	case -6:
+		return DownloadSpec{}, ErrAuthRequired
 	case -20, -62:
 		return DownloadSpec{}, &CaptchaError{
 			CaptchaID: resp.CaptchaID,
 			ImageURL:  resp.ImageURL,
-			Message:   resp.ErrMsg,
+			Message:   msg,
 		}
-	case -1, 118, 31066:
+	case -1, 2, 113, 118, 31066:
 		return DownloadSpec{}, ErrDirectDownloadUnavailable
-	case -7, -8, 105:
+	case -7, -8, 105, 140:
 		return DownloadSpec{}, ErrShareExpired
 	case 31034:
 		return DownloadSpec{}, ErrRateLimited
 	default:
-		return DownloadSpec{}, fmt.Errorf("baidu: direct download failed (errno=%d): %s", resp.Errno, RedactSecrets(resp.ErrMsg))
+		return DownloadSpec{}, fmt.Errorf("baidu: direct download failed (errno=%d): %s", resp.Errno, RedactSecrets(msg))
 	}
 }
 
@@ -618,37 +1006,64 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 	targetDir := path.Clean(prefix + sanitizeTaskSegment(taskID))
 	targetPath := path.Clean(targetDir + "/" + sanitizeRemoteFilename(item.Name))
 
-	endpoint := fmt.Sprintf("%s/share/transfer?shareid=%d&from=%d", p.baseURL, sess.ShareID, sess.UK)
+	bdstoken := p.fetchBDSToken(ctx)
+	p.ensureRemoteDir(ctx, path.Clean(prefix), bdstoken)
+	p.ensureRemoteDir(ctx, targetDir, bdstoken)
+
+	q := url.Values{}
+	q.Set("shareid", strconv.FormatInt(sess.ShareID, 10))
+	q.Set("from", strconv.FormatInt(sess.UK, 10))
+	q.Set("ondup", "newcopy")
+	q.Set("async", "1")
+	q.Set("channel", "chunlei")
+	q.Set("web", "1")
+	q.Set("app_id", "250528")
+	q.Set("clienttype", "0")
+	if bdstoken != "" {
+		q.Set("bdstoken", bdstoken)
+	}
+	endpoint := fmt.Sprintf("%s/share/transfer?%s", p.baseURL, q.Encode())
 	form := url.Values{}
 	form.Set("fsidlist", fmt.Sprintf("[%d]", item.FSID))
 	form.Set("path", targetDir)
 
 	var resp struct {
-		Errno  int    `json:"errno"`
-		ErrMsg string `json:"err_msg"`
-		Extra  struct {
+		Errno     int    `json:"errno"`
+		ErrMsg    string `json:"err_msg"`
+		ErrMsgAlt string `json:"errmsg"`
+		ShowMsg   string `json:"show_msg"`
+		Extra     struct {
 			List []struct {
-				From     string `json:"from"`
-				To       string `json:"to"`
-				ToFSID   int64  `json:"to_fs_id"`
-				RemoteID string `json:"remote_id"`
+				From     string    `json:"from"`
+				To       string    `json:"to"`
+				ToFSID   flexInt64 `json:"to_fs_id"`
+				RemoteID string    `json:"remote_id"`
 			} `json:"list"`
 		} `json:"extra"`
 	}
-	if err := p.doJSON(ctx, http.MethodPost, endpoint, form, sess.Randsk, &resp); err != nil {
+	referer := p.baseURL + "/"
+	if surl := NormalizeShortURL(sess.ShortURL); surl != "" {
+		referer = fmt.Sprintf("%s/s/1%s", p.baseURL, url.PathEscape(surl))
+	}
+	if _, err := p.doJSONOpts(ctx, http.MethodPost, endpoint, form, reqOptions{
+		Referer:      referer,
+		ExtraRandsk:  sess.Randsk,
+		ExtraCookies: sess.Cookies,
+	}, &resp); err != nil {
 		return StageResult{}, err
 	}
 
+	msg := pickErrMsg(resp.ErrMsg, resp.ErrMsgAlt, resp.ShowMsg)
 	switch resp.Errno {
 	case 0:
 	case -6:
 		return StageResult{}, ErrAuthRequired
-	case -7, -8, 105:
+	case -7, -8, 105, 140:
 		return StageResult{}, ErrShareExpired
 	case 31034:
 		return StageResult{}, ErrRateLimited
 	default:
-		return StageResult{}, fmt.Errorf("baidu: stage transfer failed (errno=%d): %s", resp.Errno, RedactSecrets(resp.ErrMsg))
+		return StageResult{}, fmt.Errorf("baidu: stage transfer failed (errno=%d): %s", resp.Errno, RedactSecrets(msg))
 	}
 
 	remoteID := strconv.FormatInt(item.FSID, 10)
@@ -656,7 +1071,7 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 	if len(resp.Extra.List) > 0 {
 		entry := resp.Extra.List[0]
 		if entry.ToFSID > 0 {
-			remoteID = strconv.FormatInt(entry.ToFSID, 10)
+			remoteID = strconv.FormatInt(int64(entry.ToFSID), 10)
 		} else if entry.RemoteID != "" {
 			remoteID = entry.RemoteID
 		}
@@ -686,29 +1101,90 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 
 // DownloadStaged resolves the dlink for a previously staged cloud copy.
 func (p *Provider) DownloadStaged(ctx context.Context, staged StageResult, item ShareItem) (DownloadSpec, error) {
-	endpoint := fmt.Sprintf("%s/rest/2.0/xpan/multimedia?method=filemetas&dlink=1&fsids=[%s]", p.baseURL, url.QueryEscape(staged.RemoteID))
-	var resp struct {
-		Errno  int    `json:"errno"`
-		ErrMsg string `json:"errmsg"`
-		List   []struct {
-			FSID  int64  `json:"fs_id"`
-			DLink string `json:"dlink"`
-			MD5   string `json:"md5"`
-			Size  int64  `json:"size"`
-		} `json:"list"`
+	type fileMetaEntry struct {
+		FSID  flexInt64 `json:"fs_id"`
+		DLink string    `json:"dlink"`
+		MD5   string    `json:"md5"`
+		Size  flexInt64 `json:"size"`
 	}
-	if err := p.doJSON(ctx, http.MethodGet, endpoint, nil, "", &resp); err != nil {
-		return DownloadSpec{}, err
-	}
-	if resp.Errno != 0 || len(resp.List) == 0 || strings.TrimSpace(resp.List[0].DLink) == "" {
-		return DownloadSpec{}, fmt.Errorf("baidu: resolve staged download failed (errno=%d): %s", resp.Errno, RedactSecrets(resp.ErrMsg))
+	var entry *fileMetaEntry
+
+	// 1. Real Baidu web-cookie endpoint: /api/filemetas?dlink=1&target=["/path"]
+	if strings.TrimSpace(staged.RemotePath) != "" {
+		targetJSON, _ := json.Marshal([]string{staged.RemotePath})
+		webEndpoint := fmt.Sprintf(
+			"%s/api/filemetas?dlink=1&blocks=0&target=%s&channel=chunlei&web=1&app_id=250528&clienttype=0",
+			p.baseURL,
+			url.QueryEscape(string(targetJSON)),
+		)
+		var webResp struct {
+			Errno     int             `json:"errno"`
+			ErrMsg    string          `json:"err_msg"`
+			ErrMsgAlt string          `json:"errmsg"`
+			ShowMsg   string          `json:"show_msg"`
+			Info      []fileMetaEntry `json:"info"`
+			List      []fileMetaEntry `json:"list"`
+		}
+		_, err := p.doJSONOpts(ctx, http.MethodGet, webEndpoint, nil, reqOptions{
+			Referer: p.baseURL + "/disk/home",
+		}, &webResp)
+		if err == nil {
+			if webResp.Errno == -6 {
+				return DownloadSpec{}, ErrAuthRequired
+			}
+			if webResp.Errno == 0 {
+				rows := webResp.Info
+				if len(rows) == 0 {
+					rows = webResp.List
+				}
+				if len(rows) > 0 && strings.TrimSpace(rows[0].DLink) != "" {
+					e := rows[0]
+					entry = &e
+				}
+			}
+		} else {
+			var statusErr *httpStatusError
+			if !errors.As(err, &statusErr) || (statusErr.Code != http.StatusNotFound && statusErr.Code != http.StatusBadRequest) {
+				return DownloadSpec{}, err
+			}
+		}
 	}
 
-	md5Val := strings.ToLower(strings.TrimSpace(resp.List[0].MD5))
+	// 2. Fallback to xpan multimedia endpoint (OAuth / mock servers).
+	if entry == nil {
+		endpoint := fmt.Sprintf("%s/rest/2.0/xpan/multimedia?method=filemetas&dlink=1&fsids=[%s]", p.baseURL, url.QueryEscape(staged.RemoteID))
+		var resp struct {
+			Errno     int             `json:"errno"`
+			ErrMsg    string          `json:"errmsg"`
+			ErrMsgAlt string          `json:"err_msg"`
+			ShowMsg   string          `json:"show_msg"`
+			List      []fileMetaEntry `json:"list"`
+		}
+		if err := p.doJSON(ctx, http.MethodGet, endpoint, nil, "", &resp); err != nil {
+			return DownloadSpec{}, err
+		}
+		if resp.Errno == -6 {
+			return DownloadSpec{}, ErrAuthRequired
+		}
+		if resp.Errno != 0 || len(resp.List) == 0 || strings.TrimSpace(resp.List[0].DLink) == "" {
+			msg := pickErrMsg(resp.ErrMsg, resp.ErrMsgAlt, resp.ShowMsg)
+			return DownloadSpec{}, fmt.Errorf("baidu: resolve staged download failed (errno=%d): %s", resp.Errno, RedactSecrets(msg))
+		}
+		e := resp.List[0]
+		entry = &e
+	}
+
+	md5Val := strings.ToLower(strings.TrimSpace(entry.MD5))
 	if md5Val == "" {
 		md5Val = item.MD5
 	}
-	size := resp.List[0].Size
+	checksumType := ""
+	if IsValidHexChecksum(md5Val) {
+		checksumType = engine.AlgoMD5
+	} else {
+		md5Val = ""
+	}
+	size := int64(entry.Size)
 	if size <= 0 {
 		size = item.Size
 	}
@@ -718,11 +1194,11 @@ func (p *Provider) DownloadStaged(ctx context.Context, staged StageResult, item 
 		headers["Cookie"] = ch
 	}
 	return DownloadSpec{
-		URL:          resp.List[0].DLink,
+		URL:          entry.DLink,
 		Headers:      headers,
 		Filename:     item.Name,
 		Size:         size,
-		ChecksumType: engine.AlgoMD5,
+		ChecksumType: checksumType,
 		Checksum:     md5Val,
 		UsedStaging:  true,
 		Receipt:      &rcpt,
@@ -742,19 +1218,35 @@ func (p *Provider) CleanupStaged(ctx context.Context, receipt staging.StagingRec
 	}
 
 	deleter := staging.RemoteDeleterFunc(func(ctx context.Context, provider, acctID, remoteID, remotePath string) error {
-		endpoint := fmt.Sprintf("%s/api/filemanager?opera=delete", p.baseURL)
+		q := url.Values{}
+		q.Set("opera", "delete")
+		q.Set("async", "2")
+		q.Set("onnest", "fail")
+		q.Set("channel", "chunlei")
+		q.Set("web", "1")
+		q.Set("app_id", "250528")
+		q.Set("clienttype", "0")
+		if bdstoken := p.fetchBDSToken(ctx); bdstoken != "" {
+			q.Set("bdstoken", bdstoken)
+		}
+		endpoint := fmt.Sprintf("%s/api/filemanager?%s", p.baseURL, q.Encode())
 		filelist, _ := json.Marshal([]string{remotePath})
 		form := url.Values{}
 		form.Set("filelist", string(filelist))
 		var resp struct {
-			Errno  int    `json:"errno"`
-			ErrMsg string `json:"err_msg"`
+			Errno     int    `json:"errno"`
+			ErrMsg    string `json:"err_msg"`
+			ErrMsgAlt string `json:"errmsg"`
+			ShowMsg   string `json:"show_msg"`
 		}
-		if err := p.doJSON(ctx, http.MethodPost, endpoint, form, "", &resp); err != nil {
+		if _, err := p.doJSONOpts(ctx, http.MethodPost, endpoint, form, reqOptions{
+			Referer: p.baseURL + "/disk/home",
+		}, &resp); err != nil {
 			return err
 		}
 		if resp.Errno != 0 {
-			return fmt.Errorf("baidu: remote delete failed (errno=%d): %s", resp.Errno, RedactSecrets(resp.ErrMsg))
+			msg := pickErrMsg(resp.ErrMsg, resp.ErrMsgAlt, resp.ShowMsg)
+			return fmt.Errorf("baidu: remote delete failed (errno=%d): %s", resp.Errno, RedactSecrets(msg))
 		}
 		return nil
 	})
@@ -763,7 +1255,7 @@ func (p *Provider) CleanupStaged(ctx context.Context, receipt staging.StagingRec
 
 // RequestQR initiates a Baidu QR login session.
 func (p *Provider) RequestQR(ctx context.Context) (QRSession, error) {
-	endpoint := fmt.Sprintf("%s/v2/api/getqrcode?lp=pc&qrloginfrom=pc", p.passportURL)
+	endpoint := fmt.Sprintf("%s/v2/api/getqrcode?lp=pc&qrloginfrom=pc&apiver=v3&tt=%d&tpl=netdisk", p.passportURL, time.Now().UnixMilli())
 	var resp struct {
 		Errno  int    `json:"errno"`
 		Sign   string `json:"sign"`
@@ -787,12 +1279,143 @@ func (p *Provider) RequestQR(ctx context.Context) (QRSession, error) {
 	}, nil
 }
 
+// exchangeQRToken exchanges Baidu's one-time QR confirmation token (`v`) from /channel/unicast
+// for a real BDUSS (+ STOKEN when available) session via /v3/login/main/qrbdusslogin.
+func (p *Provider) exchangeQRToken(ctx context.Context, vToken string) (bduss, stoken, cookie string, err error) {
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{
+		Transport: p.client.Transport,
+		Timeout:   p.client.Timeout,
+		Jar:       jar,
+	}
+
+	nowMs := time.Now().UnixMilli()
+	q := url.Values{}
+	q.Set("v", strconv.FormatInt(nowMs, 10))
+	q.Set("bduss", vToken)
+	q.Set("u", p.baseURL+"/disk/home")
+	q.Set("loginVersion", "v4")
+	q.Set("qrcode", "1")
+	q.Set("tpl", "netdisk")
+	q.Set("apiver", "v3")
+	q.Set("tt", strconv.FormatInt(nowMs, 10))
+	q.Set("traceid", "")
+	q.Set("alg", "v1")
+	q.Set("time", strconv.FormatInt(time.Now().Unix(), 10))
+
+	endpoint := fmt.Sprintf("%s/v3/login/main/qrbdusslogin?%s", p.passportURL, q.Encode())
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if reqErr != nil {
+		return "", "", "", fmt.Errorf("baidu: build qrbdusslogin request: %s", RedactSecrets(reqErr.Error()))
+	}
+	req.Header.Set("User-Agent", p.webUserAgent)
+	req.Header.Set("Referer", p.baseURL+"/")
+
+	resp, doErr := client.Do(req)
+	if doErr != nil {
+		return "", "", "", fmt.Errorf("baidu: qrbdusslogin failed: %s", RedactSecrets(doErr.Error()))
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", "", &httpStatusError{Code: resp.StatusCode, URL: endpoint}
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxJSONResponse))
+	if readErr != nil {
+		return "", "", "", fmt.Errorf("baidu: read qrbdusslogin body: %s", RedactSecrets(readErr.Error()))
+	}
+
+	cookieMap := map[string]string{}
+	for _, c := range resp.Cookies() {
+		if c != nil && c.Name != "" && c.Value != "" {
+			cookieMap[c.Name] = c.Value
+		}
+	}
+	if u, perr := url.Parse(endpoint); perr == nil {
+		for _, c := range jar.Cookies(u) {
+			if c != nil && c.Name != "" && c.Value != "" {
+				cookieMap[c.Name] = c.Value
+			}
+		}
+	}
+	bduss = cookieMap["BDUSS"]
+	stoken = cookieMap["STOKEN"]
+
+	// Baidu qrbdusslogin may return single-quoted JS object notation or standard JSON.
+	normalizedBody := bytes.ReplaceAll(raw, []byte("'"), []byte(`"`))
+	var parsed struct {
+		Code    json.RawMessage `json:"code"`
+		ErrInfo struct {
+			No  string `json:"no"`
+			Msg string `json:"msg"`
+		} `json:"errInfo"`
+		Data struct {
+			Session struct {
+				BDUSS  string `json:"bduss"`
+				SToken string `json:"stoken"`
+			} `json:"session"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(normalizedBody, &parsed) == nil {
+		if bduss == "" && parsed.Data.Session.BDUSS != "" {
+			bduss = parsed.Data.Session.BDUSS
+		}
+		if stoken == "" && parsed.Data.Session.SToken != "" {
+			stoken = parsed.Data.Session.SToken
+		}
+	}
+
+	if bduss == "" {
+		errMsg := pickErrMsg(parsed.ErrInfo.Msg)
+		if parsed.ErrInfo.No != "" && parsed.ErrInfo.No != "0" {
+			return "", "", "", fmt.Errorf("baidu: qrbdusslogin rejected (code=%s): %s", parsed.ErrInfo.No, RedactSecrets(errMsg))
+		}
+		return "", "", "", errors.New("baidu: qrbdusslogin did not return BDUSS cookie")
+	}
+
+	// Best-effort fetch of pan.baidu.com/disk/home to populate STOKEN cookie if not yet set.
+	if stoken == "" {
+		if baseU, perr := url.Parse(p.baseURL); perr == nil {
+			jar.SetCookies(baseU, []*http.Cookie{{Name: "BDUSS", Value: bduss, Path: "/"}})
+			homeReq, herr := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/disk/home", nil)
+			if herr == nil {
+				homeReq.Header.Set("User-Agent", p.webUserAgent)
+				homeReq.Header.Set("Referer", p.baseURL+"/")
+				if homeResp, hdoErr := client.Do(homeReq); hdoErr == nil {
+					_, _ = io.Copy(io.Discard, io.LimitReader(homeResp.Body, 4096))
+					_ = homeResp.Body.Close()
+					for _, c := range jar.Cookies(baseU) {
+						if c != nil && c.Name != "" && c.Value != "" {
+							cookieMap[c.Name] = c.Value
+						}
+					}
+					if cookieMap["STOKEN"] != "" {
+						stoken = cookieMap["STOKEN"]
+					}
+				}
+			}
+		}
+	}
+
+	cookieMap["BDUSS"] = bduss
+	if stoken != "" {
+		cookieMap["STOKEN"] = stoken
+	}
+	var parts []string
+	parts = append(parts, "BDUSS="+bduss)
+	if stoken != "" {
+		parts = append(parts, "STOKEN="+stoken)
+	}
+	cookie = strings.Join(parts, "; ")
+	return bduss, stoken, cookie, nil
+}
+
 // PollQR checks the status of a Baidu QR login session.
 func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, error) {
 	if strings.TrimSpace(sess.Sign) == "" {
 		return QRPollResult{Status: QRStatusFailed}, errors.New("baidu: QR session missing sign")
 	}
-	endpoint := fmt.Sprintf("%s/channel/unicast?channel_id=%s&tpl=netdisk", p.passportURL, url.QueryEscape(sess.Sign))
+	endpoint := fmt.Sprintf("%s/channel/unicast?channel_id=%s&tpl=netdisk&apiver=v3&tt=%d", p.passportURL, url.QueryEscape(sess.Sign), time.Now().UnixMilli())
 	var resp struct {
 		Errno       int    `json:"errno"`
 		ChannelV    string `json:"channel_v"`
@@ -817,20 +1440,27 @@ func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, er
 
 	status := resp.Status
 	bduss := resp.BDUSS
+	stoken := ""
 	cookie := resp.Cookie
+	qrVToken := ""
 	if resp.ChannelV != "" {
 		var inner struct {
 			Status int    `json:"status"`
 			V      string `json:"v"`
 			BDUSS  string `json:"bduss"`
+			SToken string `json:"stoken"`
 			Cookie string `json:"cookie"`
 		}
 		if err := json.Unmarshal([]byte(resp.ChannelV), &inner); err == nil {
 			status = inner.Status
 			if inner.BDUSS != "" {
 				bduss = inner.BDUSS
-			} else if inner.V != "" && bduss == "" {
-				bduss = inner.V
+			}
+			if inner.SToken != "" {
+				stoken = inner.SToken
+			}
+			if inner.V != "" {
+				qrVToken = inner.V
 			}
 			if inner.Cookie != "" {
 				cookie = inner.Cookie
@@ -842,16 +1472,30 @@ func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, er
 	case 1:
 		return QRPollResult{Status: QRStatusScanned, Message: "scanned; awaiting confirmation"}, nil
 	case 0:
+		if bduss == "" && qrVToken != "" {
+			exBDUSS, exSToken, exCookie, exErr := p.exchangeQRToken(ctx, qrVToken)
+			if exErr != nil {
+				return QRPollResult{Status: QRStatusFailed, Message: RedactSecrets(exErr.Error())}, exErr
+			}
+			bduss = exBDUSS
+			stoken = exSToken
+			if cookie == "" {
+				cookie = exCookie
+			}
+		}
 		if bduss != "" || cookie != "" {
 			p.mu.Lock()
 			if bduss != "" {
 				p.bduss = bduss
 			}
+			if stoken != "" {
+				p.stoken = stoken
+			}
 			if cookie != "" {
 				p.cookie = cookie
 			}
 			p.mu.Unlock()
-			return QRPollResult{Status: QRStatusConfirmed, BDUSS: bduss, Cookie: cookie, Message: "confirmed"}, nil
+			return QRPollResult{Status: QRStatusConfirmed, BDUSS: bduss, SToken: stoken, Cookie: cookie, Message: "confirmed"}, nil
 		}
 		return QRPollResult{Status: QRStatusWaiting, Message: "waiting"}, nil
 	case 2:
@@ -863,15 +1507,71 @@ func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, er
 
 // CheckAccount verifies current credentials and returns VIP/SVIP membership info.
 func (p *Provider) CheckAccount(ctx context.Context) (AccountInfo, error) {
+	// 1. Try real Baidu web-cookie loginStatus endpoint first.
+	webEndpoint := fmt.Sprintf("%s/api/loginStatus?clienttype=0&app_id=250528&web=1", p.baseURL)
+	var webResp struct {
+		Errno     int    `json:"errno"`
+		ShowMsg   string `json:"show_msg"`
+		LoginInfo struct {
+			UK          flexInt64 `json:"uk"`
+			Username    string    `json:"username"`
+			BaiduName   string    `json:"baidu_name"`
+			VIPType     flexInt64 `json:"vip_type"`
+			VIPIdentity flexInt64 `json:"vip_identity"`
+		} `json:"login_info"`
+	}
+	_, webErr := p.doJSONOpts(ctx, http.MethodGet, webEndpoint, nil, reqOptions{
+		Referer: p.baseURL + "/disk/home",
+	}, &webResp)
+	if webErr == nil {
+		if webResp.Errno == -6 {
+			return AccountInfo{}, ErrAuthRequired
+		}
+		if webResp.Errno == 0 {
+			uk := int64(webResp.LoginInfo.UK)
+			acctID := ""
+			if uk > 0 {
+				acctID = strconv.FormatInt(uk, 10)
+				p.mu.Lock()
+				if p.accountID == "" {
+					p.accountID = acctID
+				}
+				p.mu.Unlock()
+			} else {
+				p.mu.RLock()
+				acctID = p.accountID
+				p.mu.RUnlock()
+			}
+			name := pickErrMsg(webResp.LoginInfo.Username, webResp.LoginInfo.BaiduName)
+			vipType := int(webResp.LoginInfo.VIPType)
+			if vipType == 0 && webResp.LoginInfo.VIPIdentity > 0 {
+				vipType = int(webResp.LoginInfo.VIPIdentity)
+			}
+			return AccountInfo{
+				AccountID: acctID,
+				Username:  name,
+				VIPType:   vipType,
+				IsVIP:     vipType >= 1,
+				IsSVIP:    vipType >= 2,
+			}, nil
+		}
+		return AccountInfo{}, fmt.Errorf("baidu: account check failed (errno=%d): %s", webResp.Errno, RedactSecrets(webResp.ShowMsg))
+	}
+	var statusErr *httpStatusError
+	if !errors.As(webErr, &statusErr) || (statusErr.Code != http.StatusNotFound && statusErr.Code != http.StatusBadRequest) {
+		return AccountInfo{}, webErr
+	}
+
+	// 2. Fallback to xpan uinfo endpoint (OAuth / mock servers).
 	endpoint := fmt.Sprintf("%s/rest/2.0/xpan/nas?method=uinfo", p.baseURL)
 	var resp struct {
-		Errno      int    `json:"errno"`
-		UK         int64  `json:"uk"`
-		BaiduName  string `json:"baidu_name"`
-		NetdiskID  string `json:"netdisk_name"`
-		VIPType    int    `json:"vip_type"`
-		TotalQuota int64  `json:"total"`
-		UsedQuota  int64  `json:"used"`
+		Errno      int       `json:"errno"`
+		UK         flexInt64 `json:"uk"`
+		BaiduName  string    `json:"baidu_name"`
+		NetdiskID  string    `json:"netdisk_name"`
+		VIPType    flexInt64 `json:"vip_type"`
+		TotalQuota flexInt64 `json:"total"`
+		UsedQuota  flexInt64 `json:"used"`
 	}
 	if err := p.doJSON(ctx, http.MethodGet, endpoint, nil, "", &resp); err != nil {
 		return AccountInfo{}, err
@@ -882,8 +1582,9 @@ func (p *Provider) CheckAccount(ctx context.Context) (AccountInfo, error) {
 	if resp.Errno != 0 {
 		return AccountInfo{}, fmt.Errorf("baidu: account check failed (errno=%d)", resp.Errno)
 	}
-	acctID := strconv.FormatInt(resp.UK, 10)
-	if resp.UK == 0 {
+	uk := int64(resp.UK)
+	acctID := strconv.FormatInt(uk, 10)
+	if uk == 0 {
 		p.mu.RLock()
 		acctID = p.accountID
 		p.mu.RUnlock()
@@ -898,13 +1599,14 @@ func (p *Provider) CheckAccount(ctx context.Context) (AccountInfo, error) {
 	if name == "" {
 		name = resp.NetdiskID
 	}
+	vipType := int(resp.VIPType)
 	return AccountInfo{
 		AccountID:  acctID,
 		Username:   name,
-		VIPType:    resp.VIPType,
-		IsVIP:      resp.VIPType >= 1,
-		IsSVIP:     resp.VIPType >= 2,
-		TotalQuota: resp.TotalQuota,
-		UsedQuota:  resp.UsedQuota,
+		VIPType:    vipType,
+		IsVIP:      vipType >= 1,
+		IsSVIP:     vipType >= 2,
+		TotalQuota: int64(resp.TotalQuota),
+		UsedQuota:  int64(resp.UsedQuota),
 	}, nil
 }

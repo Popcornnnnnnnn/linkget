@@ -843,7 +843,7 @@ func (s *server) handleParseShare(req rpcRequest) rpcResponse {
 				resp.Error = mapProviderErr("baidu", verr)
 				return resp
 			}
-			items, lerr := prov.ListFiles(ctx, sess, "/")
+			items, lerr := prov.ListFilesWithSession(ctx, &sess, "/")
 			if lerr != nil {
 				resp.Error = mapProviderErr("baidu", lerr)
 				return resp
