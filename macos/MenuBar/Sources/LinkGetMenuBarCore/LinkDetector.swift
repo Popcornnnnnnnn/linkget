@@ -6,6 +6,8 @@ public enum DetectedLinkKind: String, Codable, Sendable, Equatable {
     case magnet
     case thunder
     case panShare
+    case telegram
+    case torrentFile
     case genericWeb
 }
 
@@ -29,6 +31,32 @@ public struct DetectedLink: Equatable, Codable, Sendable {
         self.passcode = passcode
         self.isSupportedByDefault = isSupportedByDefault
     }
+
+    public var symbolName: String {
+        switch kind {
+        case .socialMedia: return "play.circle"
+        case .weixinChannels: return "play.rectangle.on.rectangle"
+        case .magnet, .torrentFile: return "bolt.ring.closed"
+        case .thunder: return "bolt.fill"
+        case .panShare: return "cloud"
+        case .telegram: return "paperplane"
+        case .genericWeb: return "globe"
+        }
+    }
+
+    public func localizedKindLabel(lang: ResolvedLanguage) -> String {
+        let zh = lang.isChinese
+        switch kind {
+        case .socialMedia: return zh ? "音视频平台" : "Media"
+        case .weixinChannels: return zh ? "微信视频号" : "WeChat Channels"
+        case .magnet: return zh ? "磁力链接" : "Magnet"
+        case .thunder: return zh ? "迅雷链接" : "Thunder"
+        case .panShare: return zh ? "网盘分享" : "Cloud Share"
+        case .telegram: return zh ? "TG 频道" : "Telegram"
+        case .torrentFile: return zh ? "BT 种子" : "Torrent"
+        case .genericWeb: return zh ? "网页链接" : "Web Page"
+        }
+    }
 }
 
 public enum LinkDetector {
@@ -51,6 +79,10 @@ public enum LinkDetector {
         ("pin.it", "Pinterest"),
         ("twitch.tv", "Twitch"),
         ("mp.weixin.qq.com", "WeChat"),
+        ("zhihu.com", "Zhihu"),
+        ("toutiao.com", "Toutiao"),
+        ("kuaishou.com", "Kuaishou"),
+        ("pixiv.net", "Pixiv"),
     ]
 
     private static let panHosts: [(suffix: String, label: String)] = [
@@ -62,15 +94,19 @@ public enum LinkDetector {
         ("mega.nz", "Mega"),
         ("mypikpak.com", "PikPak"),
         ("drive.google.com", "Google Drive"),
-        ("t.me", "Telegram"),
     ]
 
     private static let trailingPunctuation = CharacterSet(charactersIn: ".,;:!?)]}>\"'，。；：！？）】》」』")
 
-    /// Detect the first actionable media/share/magnet/pan/channels link from raw clipboard or pasted text.
+    /// Detect the first actionable media/share/magnet/pan/channels/telegram link from raw clipboard or pasted text.
     public static func detect(in rawText: String) -> DetectedLink? {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+
+        // 0. Local .torrent file path (explicit non-symlink absolute path)
+        if trimmed.lowercased().hasSuffix(".torrent") && !trimmed.hasPrefix("-") && !trimmed.contains("://") {
+            return DetectedLink(url: trimmed, kind: .torrentFile, site: "BitTorrent", passcode: nil, isSupportedByDefault: true)
+        }
 
         // 1. Magnet URI
         if let magnet = firstMatch(
@@ -109,6 +145,11 @@ public enum LinkDetector {
             }
             if host == "channels.weixin.qq.com" {
                 return DetectedLink(url: cleanURL, kind: .weixinChannels, site: "WeChat Channels")
+            }
+
+            // Telegram
+            if hostMatches(host, suffix: "t.me") || hostMatches(host, suffix: "telegram.me") {
+                return DetectedLink(url: cleanURL, kind: .telegram, site: "Telegram")
             }
 
             // Cloud / Pan share links (+ optional passcode)
@@ -153,12 +194,14 @@ public enum LinkDetector {
         return String(text[range])
     }
 
-    /// Redact credentials, cookies, and sensitive query parameters before showing logs/errors in UI.
+    /// Redact credentials, cookies, tokens, and sensitive query parameters before showing logs/errors in UI.
     public static func redactSensitive(_ text: String) -> String {
         var out = text
         let patterns: [(String, String)] = [
-            (#"((?:[?&]|\b)(?:SESSDATA|bili_jct|DedeUserID__ckMd5|access_token|refresh_token|hy_token|token|auth|sig|signature|key|api_key|pwd|password|cookie)=)[^;&#\s"']+"#, "$1<redacted>"),
+            (#"((?:[?&]|\b)(?:SESSDATA|bili_jct|DedeUserID__ckMd5|BDUSS|STOKEN|api_hash|client_secret|access_token|refresh_token|hy_token|token|auth|sig|signature|key|api_key|pwd|password|cookie)=)[^;&#\s"']+"#, "$1<redacted>"),
+            (#"("(?:hy_token|api_hash|access_token|refresh_token|client_secret|SESSDATA|BDUSS|STOKEN|password|cookie|authorization)"\s*:\s*")[^"]*""#, "$1<redacted>\""),
             (#"(https?://)([^:@/\s]+):([^@/\s]+)@"#, "$1<redacted>:<redacted>@"),
+            (#"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}"#, "$1 <redacted>"),
         ]
         for (pattern, replacement) in patterns {
             if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {

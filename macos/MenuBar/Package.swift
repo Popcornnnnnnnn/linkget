@@ -28,7 +28,10 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("Carbon"),
+                .linkedFramework("CoreImage"),
+                .linkedFramework("ServiceManagement"),
                 .linkedFramework("SwiftUI"),
+                .linkedFramework("UniformTypeIdentifiers"),
                 .linkedFramework("UserNotifications"),
             ]
         ),

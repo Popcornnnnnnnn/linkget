@@ -36,8 +36,17 @@ public struct MenuBarState: Equatable, Sendable {
         unreadDetectionCount += 1
     }
 
+    public mutating func clearPendingClipboard() {
+        pendingClipboardLink = nil
+        unreadDetectionCount = 0
+    }
+
     public mutating func markClipboardSeen() {
         unreadDetectionCount = 0
+    }
+
+    public mutating func replaceTasks(_ items: [DownloadTaskItem]) {
+        tasks = Array(items.prefix(maxRetainedTasks))
     }
 
     @discardableResult
@@ -97,6 +106,7 @@ public struct MenuBarState: Equatable, Sendable {
         tasks[idx].progress = 1.0
         tasks[idx].etaText = ""
         tasks[idx].errorMessage = nil
+        tasks[idx].diagnosisCode = nil
         if let outputPath, !outputPath.isEmpty {
             tasks[idx].outputPath = outputPath
         }
@@ -106,11 +116,13 @@ public struct MenuBarState: Equatable, Sendable {
         tasks[idx].updatedAt = now
     }
 
-    public mutating func failTask(taskID: String, error: String, now: Date = Date()) {
+    public mutating func failTask(taskID: String, error: String, diagnosisCode: String? = nil, now: Date = Date()) {
         guard let idx = tasks.firstIndex(where: { $0.id == taskID }) else { return }
         if tasks[idx].status == .cancelled { return }
         tasks[idx].status = .failed
-        tasks[idx].errorMessage = LinkDetector.redactSensitive(error)
+        let cleanError = LinkDetector.redactSensitive(error)
+        tasks[idx].errorMessage = cleanError
+        tasks[idx].diagnosisCode = diagnosisCode ?? ErrorDiagnoser.diagnose(rawError: cleanError, url: tasks[idx].url, lang: .en).code
         tasks[idx].etaText = ""
         tasks[idx].updatedAt = now
     }
@@ -135,7 +147,7 @@ public struct MenuBarState: Equatable, Sendable {
             if !s.isEmpty && item.site.lowercased() != s { return false }
             if !f.isEmpty && item.folder.lowercased() != f { return false }
             if !q.isEmpty {
-                let hay = "\(item.title) \(item.site) \(item.url) \(item.folder)".lowercased()
+                let hay = "\(item.title) \(item.author) \(item.site) \(item.url) \(item.folder) \(item.previewMarkdown ?? "") \(item.transcriptSummary ?? "")".lowercased()
                 if !hay.contains(q) { return false }
             }
             return true
