@@ -33,7 +33,7 @@ struct ScreenCaptureConfig {
     }
 }
 
-/// Renders 14 realistic LinkGet screens at 2x Retina into deterministic PNGs and exits with code 0.
+/// Renders the full 18-screen Round 3 flagship capture matrix at 2x Retina into deterministic PNGs and exits 0.
 @MainActor
 enum ScreenCaptureRunner {
     static func run(config: ScreenCaptureConfig) -> Never {
@@ -49,7 +49,6 @@ enum ScreenCaptureRunner {
 
         let workspaceSize = CGSize(width: 940, height: 640)
         let primaryPalette: LinkGetPalette = config.defaultTheme == .light ? .swissLight : .obsidianDark
-
         var capturedFiles: [String] = []
 
         func save<V: View>(_ filename: String, size: CGSize? = nil, width: CGFloat? = nil, palette: LinkGetPalette = primaryPalette, view: V) {
@@ -63,137 +62,35 @@ enum ScreenCaptureRunner {
             }
         }
 
-        // 01. Popover (content-adaptive height, zero vertical void)
+        func saveWorkspace(_ filename: String, model: AppModel) {
+            save(
+                filename,
+                size: workspaceSize,
+                view: WorkspaceView(model: model, forcedPalette: primaryPalette)
+                    .frame(width: workspaceSize.width, height: workspaceSize.height)
+            )
+        }
+
+        // 01. Popover (active queue + URL token + clipboard banner)
         let popModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
         popModel.showAdvancedOptions = false
         save("01-popover.png", width: 400, view: PopoverView(model: popModel, forcedPalette: primaryPalette))
 
-        // 02. Workspace Inbox & Queue (tabbed inspector + queue clearly visible above the fold)
-        let inboxModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        inboxModel.workspaceSection = .inbox
-        save("02-workspace-inbox.png", size: workspaceSize,
-             view: WorkspaceView(model: inboxModel, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
+        // 02. Popover Empty
+        let popEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
+        save("02-popover-empty.png", width: 400, view: PopoverView(model: popEmpty, forcedPalette: primaryPalette))
 
-        // 03. Workspace Library & Reader (rich rendered Markdown)
-        let libraryModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        libraryModel.workspaceSection = .library
-        save("03-workspace-library.png", size: workspaceSize,
-             view: WorkspaceView(model: libraryModel, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 04. Workspace Cloud & Magnet
-        let cloudModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        cloudModel.workspaceSection = .cloud
-        cloudModel.cloudSubTab = .pan
-        save("04-workspace-cloud.png", size: workspaceSize,
-             view: WorkspaceView(model: cloudModel, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 05. Workspace Accounts
-        let accountsModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        accountsModel.workspaceSection = .accounts
-        save("05-workspace-accounts.png", size: workspaceSize,
-             view: WorkspaceView(model: accountsModel, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 06. Workspace AI & MCP
-        let mcpModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        mcpModel.workspaceSection = .mcp
-        save("06-workspace-mcp.png", size: workspaceSize,
-             view: WorkspaceView(model: mcpModel, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 07. Workspace Settings & Doctor
-        let settingsModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        settingsModel.workspaceSection = .settings
-        save("07-workspace-settings.png", size: workspaceSize,
-             view: WorkspaceView(model: settingsModel, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 08. Command Palette Overlay (full uncapped list, next group peeking)
-        let paletteModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        paletteModel.workspaceSection = .inbox
-        paletteModel.isCommandPaletteOpen = true
-        save("08-command-palette.png", size: workspaceSize,
-             view: WorkspaceView(model: paletteModel, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 09. Onboarding Step 1 (Consumer-first + collapsed ready pill)
-        let ob1 = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        ob1.workspaceSection = .inbox
-        ob1.isOnboardingVisible = true
-        ob1.onboardingStep = 0
-        save("09-onboarding-step1.png", size: workspaceSize,
-             view: WorkspaceView(model: ob1, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 10. Onboarding Step 2 (Destination & permissions)
-        let ob2 = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        ob2.workspaceSection = .inbox
-        ob2.isOnboardingVisible = true
-        ob2.onboardingStep = 1
-        save("10-onboarding-step2.png", size: workspaceSize,
-             view: WorkspaceView(model: ob2, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 11. Onboarding Step 3 (Optional Accounts & Shortcuts)
-        let ob3 = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        ob3.workspaceSection = .inbox
-        ob3.isOnboardingVisible = true
-        ob3.onboardingStep = 2
-        save("11-onboarding-step3.png", size: workspaceSize,
-             view: WorkspaceView(model: ob3, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 12. Native CoreImage QR Sheet + 24-Code Human Error Diagnosis Card Composite
-        let diagCard = ErrorDiagnoser.card(for: "weixin_hy_token_missing", lang: config.lang)
-        let qrSession = QRLoginSessionState(
-            platformKey: "bilibili",
-            platformTitle: config.lang.isChinese ? "B站" : "Bilibili",
-            qrPayloadURL: "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=linkget_linear_2026_preview",
-            phase: .waiting,
-            remainingSeconds: 164
-        )
-        let compositeView = ZStack {
-            primaryPalette.canvas
-            HStack(alignment: .center, spacing: 24) {
-                QRLoginSheetView(
-                    session: qrSession,
-                    lang: config.lang,
-                    onRefresh: {},
-                    onClose: {}
-                )
-                VStack(alignment: .leading, spacing: 14) {
-                    ErrorDiagnosisCardView(
-                        card: diagCard,
-                        lang: config.lang,
-                        compact: false,
-                        onFix: {},
-                        onCopyCommand: {}
-                    )
-                    ErrorDiagnosisCardView(
-                        card: ErrorDiagnoser.card(for: "proxy_overseas_timeout", lang: config.lang),
-                        lang: config.lang,
-                        compact: true,
-                        onFix: {},
-                        onCopyCommand: {}
-                    )
-                }
-                .frame(width: 490)
-            }
-            .padding(28)
-        }
-        .frame(width: workspaceSize.width, height: workspaceSize.height)
-        .environment(\.lgPalette, primaryPalette)
-        .preferredColorScheme(primaryPalette.isDark ? .dark : .light)
-        save("12-qr-and-diagnosis.png", size: workspaceSize, view: compositeView)
-
-        // 13. Honest Empty & Unchecked States (No false-positive green tools or fake CLI path)
-        let emptyModel = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme)
-        emptyModel.workspaceSection = .settings
-        save("13-empty-states.png", size: workspaceSize,
-             view: WorkspaceView(model: emptyModel, forcedPalette: primaryPalette).frame(width: workspaceSize.width, height: workspaceSize.height))
-
-        // 14. Popover with Inline Diagnosis & Failed Queue Item
+        // 03. Popover Error + Failed Queue Item
         let popErrModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
         popErrModel.showAdvancedOptions = false
         popErrModel.activeDiagnosis = ErrorDiagnoser.card(for: "weixin_hy_token_missing", lang: config.lang)
+        let failedTitle = config.lang.isChinese ? "微信视频号：独立开发者访谈实录" : "WeChat Channels: Indie Builder Interview"
+        popErrModel.activeDiagnosisTaskTitle = failedTitle
         popErrModel.state.replaceTasks([
             DownloadTaskItem(
                 id: "t-fail-pop",
                 url: "https://weixin.qq.com/sph/AbCdEf987654",
-                title: config.lang.isChinese ? "微信视频号：独立开发者访谈实录" : "WeChat Channels: Indie Builder Interview",
+                title: failedTitle,
                 site: "WeChat Channels",
                 mode: .video,
                 status: .failed,
@@ -202,7 +99,138 @@ enum ScreenCaptureRunner {
                 diagnosisCode: "weixin_hy_token_missing"
             )
         ])
-        save("14-popover-error-queue.png", width: 400, view: PopoverView(model: popErrModel, forcedPalette: primaryPalette))
+        save("03-popover-error-queue.png", width: 400, view: PopoverView(model: popErrModel, forcedPalette: primaryPalette))
+
+        // 04. Workspace Inbox (driven by real inspect + list CLI JSON fixtures)
+        let inboxModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        inboxModel.workspaceSection = .inbox
+        saveWorkspace("04-workspace-inbox.png", model: inboxModel)
+
+        // 05. Workspace Inbox Empty
+        let inboxEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
+        inboxEmpty.workspaceSection = .inbox
+        saveWorkspace("05-workspace-inbox-empty.png", model: inboxEmpty)
+
+        // 06. Workspace Library (driven by real history --json fixture)
+        let libraryModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        libraryModel.workspaceSection = .library
+        saveWorkspace("06-workspace-library.png", model: libraryModel)
+
+        // 07. Workspace Library Empty
+        let libraryEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
+        libraryEmpty.workspaceSection = .library
+        saveWorkspace("07-workspace-library-empty.png", model: libraryEmpty)
+
+        // 08. Workspace Cloud (driven by real pan ls --json fixture)
+        let cloudModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        cloudModel.workspaceSection = .cloud
+        cloudModel.cloudSubTab = .pan
+        saveWorkspace("08-workspace-cloud.png", model: cloudModel)
+
+        // 09. Workspace Accounts (3 compact sections + connected mix)
+        let accountsModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        accountsModel.workspaceSection = .accounts
+        saveWorkspace("09-workspace-accounts.png", model: accountsModel)
+
+        // 10. Workspace Accounts Empty (all fresh unconnected/setup states)
+        let accountsEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
+        accountsEmpty.workspaceSection = .accounts
+        saveWorkspace("10-workspace-accounts-empty.png", model: accountsEmpty)
+
+        // 11. Workspace AI & MCP
+        let mcpModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        mcpModel.workspaceSection = .mcp
+        saveWorkspace("11-workspace-mcp.png", model: mcpModel)
+
+        // 12. Workspace Settings & Doctor (healthy)
+        let settingsModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        settingsModel.workspaceSection = .settings
+        saveWorkspace("12-workspace-settings.png", model: settingsModel)
+
+        // 13. Command Palette Overlay
+        let paletteModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        paletteModel.workspaceSection = .inbox
+        paletteModel.isCommandPaletteOpen = true
+        saveWorkspace("13-command-palette.png", model: paletteModel)
+
+        // 14. Onboarding Step 1 (over clean Empty Inbox!)
+        saveWorkspace("14-onboarding-step1.png", model: AppModel.makeOnboardingBackdropSample(lang: config.lang, theme: config.defaultTheme, step: 0))
+
+        // 15. Onboarding Step 2 (over clean Empty Inbox!)
+        saveWorkspace("15-onboarding-step2.png", model: AppModel.makeOnboardingBackdropSample(lang: config.lang, theme: config.defaultTheme, step: 1))
+
+        // 16. Onboarding Step 3 (over clean Empty Inbox, compact cards!)
+        saveWorkspace("16-onboarding-step3.png", model: AppModel.makeOnboardingBackdropSample(lang: config.lang, theme: config.defaultTheme, step: 2))
+
+        // 17. QR States (Waiting + Expired + Confirmed) & Clean Consumer Diagnosis Cards
+        let qrWaiting = QRLoginSessionState(
+            platformKey: "bilibili",
+            platformTitle: config.lang.isChinese ? "B站" : "Bilibili",
+            qrPayloadURL: "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=linkget_r3_preview",
+            sessionID: "qr_sess_01",
+            phase: .waiting,
+            remainingSeconds: 164
+        )
+        let qrExpired = QRLoginSessionState(
+            platformKey: "baidu",
+            platformTitle: config.lang.isChinese ? "百度网盘" : "Baidu Pan",
+            qrPayloadURL: "",
+            phase: .expired,
+            remainingSeconds: 0
+        )
+        let qrConfirmed = QRLoginSessionState(
+            platformKey: "quark",
+            platformTitle: config.lang.isChinese ? "夸克网盘" : "Quark Pan",
+            qrPayloadURL: "",
+            phase: .confirmed,
+            remainingSeconds: 0,
+            accountLabel: config.lang.isChinese ? "夸克账号 · 已连接" : "Quark · Connected"
+        )
+        let diagWeixin = ErrorDiagnoser.card(for: "weixin_hy_token_missing", lang: config.lang)
+        let diagProxy = ErrorDiagnoser.card(for: "proxy_overseas_timeout", lang: config.lang)
+
+        let qrAndDiagComposite = ZStack {
+            primaryPalette.canvas
+            VStack(spacing: 16) {
+                HStack(alignment: .top, spacing: 14) {
+                    QRLoginSheetView(session: qrWaiting, lang: config.lang, cardWidth: 286, onRefresh: {}, onClose: {})
+                    QRLoginSheetView(session: qrExpired, lang: config.lang, cardWidth: 286, onRefresh: {}, onClose: {})
+                    QRLoginSheetView(session: qrConfirmed, lang: config.lang, cardWidth: 286, onRefresh: {}, onClose: {})
+                }
+                HStack(alignment: .top, spacing: 14) {
+                    ErrorDiagnosisCardView(
+                        card: diagWeixin,
+                        lang: config.lang,
+                        compact: false,
+                        linkedTaskTitle: failedTitle,
+                        onFix: {},
+                        onCopyCommand: {},
+                        onDismiss: {}
+                    )
+                    .frame(maxWidth: .infinity)
+
+                    ErrorDiagnosisCardView(
+                        card: diagProxy,
+                        lang: config.lang,
+                        compact: false,
+                        onFix: {},
+                        onCopyCommand: {},
+                        onDismiss: {}
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(22)
+        }
+        .frame(width: workspaceSize.width, height: workspaceSize.height)
+        .environment(\.lgPalette, primaryPalette)
+        .preferredColorScheme(primaryPalette.isDark ? .dark : .light)
+        save("17-qr-states-and-diagnosis.png", size: workspaceSize, view: qrAndDiagComposite)
+
+        // 18. Settings Missing Engine (Honest unchecked/missing downloader state)
+        let missingEngineModel = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: false)
+        missingEngineModel.workspaceSection = .settings
+        saveWorkspace("18-settings-missing-engine.png", model: missingEngineModel)
 
         for path in capturedFiles {
             print(path)
@@ -231,7 +259,7 @@ enum ScreenCaptureRunner {
             hostingView.frame = NSRect(origin: .zero, size: CGSize(width: w, height: 1000))
             hostingView.layoutSubtreeIfNeeded()
             let fit = hostingView.fittingSize
-            targetSize = CGSize(width: w, height: max(220, ceil(fit.height)))
+            targetSize = CGSize(width: w, height: min(610, max(220, ceil(fit.height))))
         }
         hostingView.frame = NSRect(origin: .zero, size: targetSize)
 

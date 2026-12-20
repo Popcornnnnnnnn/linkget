@@ -7,6 +7,7 @@ struct InboxQueueView: View {
     @Environment(\.displayScale) private var displayScale
     @ObservedObject var model: AppModel
     @FocusState private var isURLFocused: Bool
+    @State private var showAllFormats: Bool = false
 
     private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
@@ -36,9 +37,13 @@ struct InboxQueueView: View {
                         card: diag,
                         lang: model.lang,
                         compact: false,
+                        linkedTaskTitle: model.activeDiagnosisTaskTitle,
                         onFix: { model.executeDiagnosisFix(diag) },
                         onCopyCommand: { model.copyToClipboard(diag.suggestedCommand) },
-                        onDismiss: { model.activeDiagnosis = nil }
+                        onDismiss: {
+                            model.activeDiagnosis = nil
+                            model.activeDiagnosisTaskTitle = nil
+                        }
                     )
                 }
 
@@ -63,16 +68,13 @@ struct InboxQueueView: View {
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(model.detectedInputLink != nil ? palette.accentText : palette.textTertiary)
 
-                    TextField(
-                        "",
+                    LinearTextField(
+                        placeholder: model.t(.inputPlaceholder),
                         text: $model.urlInput,
-                        prompt: Text(model.t(.inputPlaceholder)).foregroundColor(palette.textTertiary)
+                        font: .system(size: 13),
+                        onSubmit: { model.startQuickSave() }
                     )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.textPrimary)
                     .focused($isURLFocused)
-                    .onSubmit { model.startQuickSave() }
 
                     if let detected = model.detectedInputLink {
                         LinearPillBadge(
@@ -177,6 +179,15 @@ struct InboxQueueView: View {
                         .foregroundStyle(palette.textSecondary)
                         .lineLimit(1)
 
+                    if let col = summary.collection, let cur = col.currentIndex, col.episodes.count > 1 {
+                        LinearPillBadge(
+                            text: model.lang.isChinese ? "第 \(cur)/\(col.episodes.count) 集" : "Ep \(cur)/\(col.episodes.count)",
+                            tint: palette.textSecondary,
+                            background: palette.elevated,
+                            borderColor: palette.border
+                        )
+                    }
+
                     Spacer(minLength: 4)
 
                     if !summary.durationText.isEmpty {
@@ -214,75 +225,97 @@ struct InboxQueueView: View {
         }
     }
 
-    // MARK: - U11: Interactive Quality / Format Cards (Pixel-Aligned Row Heights)
+    // MARK: - U11: Interactive Quality / Format Cards (Capped to 4 + Expand Toggle)
 
     private func formatCardsGrid(_ formats: [FormatEntry]) -> some View {
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: min(4, max(1, formats.count)))
-        return LazyVGrid(columns: cols, spacing: 10) {
-            ForEach(formats) { fmt in
-                let isSelected = model.selectedFormatID == fmt.id
-                Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        model.selectedFormatID = fmt.id
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 4) {
-                            Text(fmt.label)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(palette.textPrimary)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 4)
-                            if let hdr = fmt.hdrTag {
-                                LinearPillBadge(text: hdr, tint: palette.amberText, background: palette.amberSoft)
-                            } else if fmt.isRecommended {
-                                LinearPillBadge(
-                                    text: model.lang.isChinese ? "推荐" : "Best",
-                                    tint: palette.accentText,
-                                    background: palette.accentSoft
-                                )
-                            }
+        let visibleFormats = (showAllFormats || formats.count <= 4) ? formats : Array(formats.prefix(4))
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: min(4, max(1, visibleFormats.count)))
+        return VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: cols, spacing: 10) {
+                ForEach(visibleFormats) { fmt in
+                    let isSelected = model.selectedFormatID == fmt.id
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            model.selectedFormatID = fmt.id
                         }
-                        .frame(minHeight: 20, alignment: .center)
-
-                        HStack(spacing: 5) {
-                            if let codec = fmt.vcodec {
-                                Text(codec)
-                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(palette.textSecondary)
-                                    .lineLimit(1)
-                            }
-                            if let fps = fmt.fps {
-                                Text("\(fps)fps")
-                                    .font(.system(size: 10.5))
-                                    .monospacedDigit()
-                                    .foregroundStyle(palette.textTertiary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 4)
-                            if let bytes = fmt.filesizeBytes {
-                                Text(ByteFormatting.formatBytes(bytes))
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(isSelected ? palette.accentText : palette.textSecondary)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 4) {
+                                Text(fmt.label)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(palette.textPrimary)
                                     .lineLimit(1)
                                     .fixedSize(horizontal: true, vertical: false)
+                                Spacer(minLength: 4)
+                                if let hdr = fmt.hdrTag {
+                                    LinearPillBadge(text: hdr, tint: palette.amberText, background: palette.amberSoft)
+                                } else if fmt.isRecommended {
+                                    LinearPillBadge(
+                                        text: model.lang.isChinese ? "推荐" : "Best",
+                                        tint: palette.accentText,
+                                        background: palette.accentSoft
+                                    )
+                                }
                             }
+                            .frame(minHeight: 20, alignment: .center)
+
+                            HStack(spacing: 5) {
+                                if let codec = fmt.vcodec {
+                                    Text(codec)
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(palette.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                if let fps = fmt.fps {
+                                    Text("\(fps)fps")
+                                        .font(.system(size: 10.5))
+                                        .monospacedDigit()
+                                        .foregroundStyle(palette.textTertiary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                if let bytes = fmt.filesizeBytes {
+                                    Text(ByteFormatting.formatBytes(bytes))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(isSelected ? palette.accentText : palette.textSecondary)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                            }
+                            .frame(minHeight: 15, alignment: .center)
                         }
-                        .frame(minHeight: 15, alignment: .center)
+                        .padding(11)
+                        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                        .background(isSelected ? palette.selectedCardFill : palette.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? palette.accentRing : palette.border,
+                                    lineWidth: isSelected ? 1.5 : hairline
+                                )
+                        )
                     }
-                    .padding(11)
-                    .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-                    .background(isSelected ? palette.selectedCardFill : palette.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? palette.accentRing : palette.border,
-                                lineWidth: isSelected ? 1.5 : hairline
-                            )
-                    )
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if formats.count > 4 {
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showAllFormats.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: showAllFormats ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(showAllFormats
+                             ? (model.lang.isChinese ? "收起其他格式" : "Show fewer formats")
+                             : (model.lang.isChinese ? "展开全部 \(formats.count) 种格式" : "Show all \(formats.count) formats"))
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(palette.accentText)
                 }
                 .buttonStyle(.plain)
             }
@@ -402,15 +435,12 @@ struct InboxQueueView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(palette.textTertiary)
-                    TextField(
-                        "",
+                        .foregroundStyle(palette.textSecondary)
+                    LinearTextField(
+                        placeholder: model.t(.collectionFilterPlaceholder),
                         text: $model.collectionFilter,
-                        prompt: Text(model.t(.collectionFilterPlaceholder)).foregroundColor(palette.textTertiary)
+                        font: .system(size: 11.5)
                     )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(palette.textPrimary)
                     .frame(minWidth: 196, maxWidth: 230)
                 }
                 .padding(.horizontal, 8)
@@ -534,6 +564,14 @@ struct InboxQueueView: View {
                                 .foregroundStyle(palette.textTertiary)
                             Text(L10n.taskStatusLabel(task.status, lang: model.lang))
                                 .foregroundStyle(statusTextColor(task.status))
+                            if task.status == .failed,
+                               let shortReason = ErrorDiagnoser.shortFailureReason(for: task.diagnosisCode, lang: model.lang) {
+                                Text("·")
+                                    .foregroundStyle(palette.textTertiary)
+                                Text(shortReason)
+                                    .foregroundStyle(palette.redText)
+                                    .lineLimit(1)
+                            }
                             if !task.sizeText.isEmpty {
                                 Text("·")
                                     .foregroundStyle(palette.textTertiary)
@@ -576,19 +614,21 @@ struct InboxQueueView: View {
                             Button(model.t(.diagnosisBadge)) {
                                 let code = task.diagnosisCode ?? ErrorDiagnoser.diagnose(rawError: task.errorMessage ?? "", url: task.url, lang: model.lang).code
                                 model.activeDiagnosis = ErrorDiagnoser.card(for: code, lang: model.lang)
+                                model.activeDiagnosisTaskTitle = task.title
                             }
-                            .buttonStyle(LinearGhostButtonStyle(compact: true))
+                            .buttonStyle(LinearSoftAccentButtonStyle(compact: true))
 
                             Button(model.t(.retryAction)) {
                                 model.retryTask(task)
                             }
-                            .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+                            .buttonStyle(LinearGhostButtonStyle(compact: true))
                         }
                     }
                 }
 
                 if task.status == .running {
                     LinearProgressBar(progress: task.progress)
+                        .padding(.leading, 17)
                 }
             }
         }

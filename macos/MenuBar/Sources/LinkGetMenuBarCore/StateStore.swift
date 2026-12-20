@@ -56,6 +56,10 @@ public struct MenuBarState: Equatable, Sendable {
         title: String? = nil,
         site: String = "",
         mode: QuickSaveMode = .auto,
+        replayArguments: [String] = [],
+        destinationLabel: String = "",
+        scopeSummary: String = "",
+        proxyOverride: String = "",
         now: Date = Date()
     ) -> DownloadTaskItem {
         let detected = LinkDetector.detect(in: url)
@@ -69,6 +73,10 @@ public struct MenuBarState: Equatable, Sendable {
             mode: mode,
             status: .running,
             progress: 0,
+            replayArguments: replayArguments,
+            destinationLabel: destinationLabel,
+            scopeSummary: scopeSummary,
+            proxyOverride: proxyOverride,
             createdAt: now,
             updatedAt: now
         )
@@ -102,6 +110,7 @@ public struct MenuBarState: Equatable, Sendable {
 
     public mutating func completeTask(taskID: String, outputPath: String? = nil, title: String? = nil, now: Date = Date()) {
         guard let idx = tasks.firstIndex(where: { $0.id == taskID }) else { return }
+        if tasks[idx].status == .cancelled { return }
         tasks[idx].status = .completed
         tasks[idx].progress = 1.0
         tasks[idx].etaText = ""
@@ -179,5 +188,151 @@ public enum SettingsStorage {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(settings)
         try data.write(to: url, options: .atomic)
+    }
+}
+
+/// Pure, URL-bound inspection & collection selection state machine with monotonic stale-response guarding.
+public struct InspectSessionState: Equatable, Sendable {
+    public private(set) var currentURL: String = ""
+    public private(set) var inspectedURL: String? = nil
+    public private(set) var requestID: UInt64 = 0
+    public private(set) var summary: InspectSummary? = nil
+    public var inspectorTab: InboxInspectorTab = .formats
+    public var selectedFormatID: String = ""
+    public var selectedGalleryIndices: Set<Int> = []
+    public var collectionFilter: String = ""
+    public var collectionAfterCurrent: Bool = false
+    public var selectedEpisodeIndices: Set<Int> = []
+
+    public init() {}
+
+    public mutating func setURL(_ rawURL: String) {
+        let normalized = LinkDetector.detect(in: rawURL)?.url ?? rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        currentURL = normalized
+        if let bound = inspectedURL, bound != normalized {
+            clearInspection()
+        }
+    }
+
+    public mutating func clearInspection() {
+        requestID &+= 1
+        inspectedURL = nil
+        summary = nil
+        inspectorTab = .formats
+        selectedFormatID = ""
+        selectedGalleryIndices = []
+        selectedEpisodeIndices = []
+        collectionFilter = ""
+        collectionAfterCurrent = false
+    }
+
+    public mutating func beginInspect() -> UInt64 {
+        requestID &+= 1
+        return requestID
+    }
+
+    @discardableResult
+    public mutating func applyInspectResult(
+        _ newSummary: InspectSummary,
+        forURL targetURL: String,
+        requestID incomingID: UInt64,
+        manualQualityPreset: VideoQuality = .best
+    ) -> Bool {
+        guard incomingID == requestID, currentURL == targetURL else { return false }
+        summary = newSummary
+        inspectedURL = targetURL
+        if manualQualityPreset == .best {
+            selectedFormatID = newSummary.formats.first(where: \.isRecommended)?.id ?? newSummary.formats.first?.id ?? ""
+        } else {
+            selectedFormatID = ""
+        }
+        selectedGalleryIndices = Set(newSummary.galleryItems.map(\.index))
+        selectedEpisodeIndices = Set(newSummary.collection?.episodes.map(\.index) ?? [])
+        if !newSummary.formats.isEmpty {
+            inspectorTab = .formats
+        } else if !newSummary.galleryItems.isEmpty {
+            inspectorTab = .gallery
+        } else if !(newSummary.collection?.episodes.isEmpty ?? true) {
+            inspectorTab = .collection
+        }
+        return true
+    }
+
+    @discardableResult
+    public mutating func mergeCollection(
+        _ collection: CollectionSummary,
+        forURL targetURL: String,
+        requestID incomingID: UInt64
+    ) -> Bool {
+        guard incomingID == requestID, currentURL == targetURL else { return false }
+        let base = summary ?? InspectSummary(
+            url: targetURL,
+            site: collection.site,
+            title: collection.title,
+            kind: "collection"
+        )
+        let merged = base.mergingCollection(collection)
+        summary = merged
+        inspectedURL = targetURL
+        selectedEpisodeIndices = Set(collection.episodes.map(\.index))
+        if merged.formats.isEmpty && merged.galleryItems.isEmpty {
+            inspectorTab = .collection
+        }
+        return true
+    }
+
+    public var isBound: Bool {
+        guard let summary, let inspectedURL, !inspectedURL.isEmpty, inspectedURL == currentURL else { return false }
+        return !summary.formats.isEmpty || !summary.galleryItems.isEmpty || !(summary.collection?.episodes.isEmpty ?? true)
+    }
+
+    public var filteredEpisodes: [CollectionEpisode] {
+        guard let collection = summary?.collection else { return [] }
+        let q = collectionFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return collection.episodes.filter { ep in
+            if collectionAfterCurrent, let cur = collection.currentIndex, ep.index < cur {
+                return false
+            }
+            if !q.isEmpty && !ep.title.lowercased().contains(q) {
+                return false
+            }
+            return true
+        }
+    }
+
+    public var effectiveSelectedEpisodeIndices: Set<Int> {
+        selectedEpisodeIndices.intersection(Set(filteredEpisodes.map(\.index)))
+    }
+
+    public func buildSaveArguments(options: QuickSaveOptions, defaultFolderPath: String = "") throws -> [String] {
+        if isBound,
+           inspectorTab == .collection,
+           let collection = summary?.collection,
+           !collection.episodes.isEmpty {
+            let selected = effectiveSelectedEpisodeIndices
+            let selectSpec = ByteFormatting.compactIndexRange(selected)
+            let effectiveFolder = options.destination == .folder
+                ? (options.folderPath.isEmpty ? defaultFolderPath : options.folderPath)
+                : ""
+            return try CommandBuilder.buildCollectionDownloadArguments(
+                url: currentURL,
+                filter: collectionFilter,
+                afterCurrent: collectionAfterCurrent,
+                select: selectSpec,
+                folderPath: effectiveFolder
+            )
+        }
+        var effective = options
+        if isBound && inspectorTab == .gallery && !selectedGalleryIndices.isEmpty {
+            effective.selectedItems = ByteFormatting.compactIndexRange(selectedGalleryIndices)
+            effective.selectedFormatID = ""
+        } else if isBound && !selectedFormatID.isEmpty {
+            effective.selectedFormatID = selectedFormatID
+            effective.selectedItems = ""
+        } else {
+            effective.selectedFormatID = ""
+            effective.selectedItems = ""
+        }
+        return try CommandBuilder.buildQuickSaveArguments(url: currentURL, options: effective)
     }
 }

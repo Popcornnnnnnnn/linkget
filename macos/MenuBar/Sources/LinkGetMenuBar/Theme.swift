@@ -28,7 +28,12 @@ struct LinkGetPalette: Equatable {
     let sidebar: Color
     let sidebarActiveFill: Color
     let segmentedThumb: Color
+    let segmentedThumbBorder: Color
     let selectedCardFill: Color
+    let secondaryControlFill: Color
+    let secondaryControlBorder: Color
+    let switchOffTrack: Color
+    let switchOffBorder: Color
 
     let border: Color
     let borderHover: Color
@@ -67,8 +72,13 @@ struct LinkGetPalette: Equatable {
         hover: Color(hex: 0x1F2229),
         sidebar: Color(hex: 0x0C0D10),
         sidebarActiveFill: Color.white.opacity(0.08),
-        segmentedThumb: Color(hex: 0x252832),
+        segmentedThumb: Color(hex: 0x2A2D38),
+        segmentedThumbBorder: Color.white.opacity(0.14),
         selectedCardFill: Color(hex: 0x5E6AD2).opacity(0.16),
+        secondaryControlFill: Color(hex: 0x17191E),
+        secondaryControlBorder: Color.white.opacity(0.10),
+        switchOffTrack: Color.white.opacity(0.18),
+        switchOffBorder: Color.white.opacity(0.24),
         border: Color.white.opacity(0.08),
         borderHover: Color.white.opacity(0.16),
         accentRing: Color(hex: 0x5E6AD2),
@@ -99,7 +109,12 @@ struct LinkGetPalette: Equatable {
         sidebar: Color(hex: 0xEFF1F5),
         sidebarActiveFill: Color.black.opacity(0.06),
         segmentedThumb: Color(hex: 0xFFFFFF),
+        segmentedThumbBorder: Color(hex: 0xCBD2DC),
         selectedCardFill: Color(hex: 0x5E6AD2).opacity(0.05),
+        secondaryControlFill: Color(hex: 0xFFFFFF),
+        secondaryControlBorder: Color(hex: 0xD5DAE2),
+        switchOffTrack: Color(hex: 0xCBD2DC),
+        switchOffBorder: Color(hex: 0x94A3B8),
         border: Color.black.opacity(0.08),
         borderHover: Color.black.opacity(0.15),
         accentRing: Color(hex: 0x5E6AD2),
@@ -360,7 +375,59 @@ struct LinearSegmentedOption<Value: Hashable>: Identifiable {
     }
 }
 
-/// Unified Segmented Control (`cornerRadius: 7` outer well, `5` active thumb with crisp Light elevation)
+/// High-contrast TextField replacing dimmed macOS SwiftUI `prompt:` (guaranteed >= 5.0:1 AA in Dark & Light)
+struct LinearTextField: View {
+    @Environment(\.lgPalette) private var palette
+    let placeholder: String
+    @Binding var text: String
+    var font: Font = .system(size: 12.5)
+    var onSubmit: (() -> Void)? = nil
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if text.isEmpty {
+                Text(placeholder)
+                    .font(font)
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .allowsHitTesting(false)
+            }
+            TextField("", text: $text)
+                .textFieldStyle(.plain)
+                .font(font)
+                .foregroundStyle(palette.textPrimary)
+                .onSubmit {
+                    onSubmit?()
+                }
+        }
+    }
+}
+
+struct LinearSecureField: View {
+    @Environment(\.lgPalette) private var palette
+    let placeholder: String
+    @Binding var text: String
+    var font: Font = .system(size: 12.5, design: .monospaced)
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if text.isEmpty {
+                Text(placeholder)
+                    .font(font)
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+            }
+            SecureField("", text: $text)
+                .textFieldStyle(.plain)
+                .font(font)
+                .foregroundStyle(palette.textPrimary)
+        }
+    }
+}
+
+/// Unified Segmented Control (`cornerRadius: 7` outer well, `5` active thumb with crisp Dark/Light elevation)
 struct LinearSegmentedControl<Value: Hashable>: View {
     @Environment(\.lgPalette) private var palette
     @Environment(\.displayScale) private var displayScale
@@ -402,19 +469,18 @@ struct LinearSegmentedControl<Value: Hashable>: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: LGRadius.segThumb, style: .continuous)
                             .strokeBorder(
-                                active
-                                    ? (palette.isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08))
-                                    : Color.clear,
-                                lineWidth: hairline
+                                active ? palette.segmentedThumbBorder : Color.clear,
+                                lineWidth: active ? 1.0 : 0
                             )
                     )
                     .shadow(
-                        color: (active && !palette.isDark) ? Color.black.opacity(0.06) : Color.clear,
-                        radius: 1.5,
-                        y: 0.5
+                        color: (active && !palette.isDark) ? Color.black.opacity(0.08) : Color.clear,
+                        radius: 3,
+                        y: 1
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? [.isButton, .isSelected] : [.isButton])
             }
         }
         .padding(2)
@@ -487,20 +553,55 @@ struct LinearGhostButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: compact ? 11 : 12, weight: .medium))
             .foregroundStyle(isEnabled ? palette.textPrimary : palette.textTertiary)
-            .padding(.horizontal, compact ? 8 : 11)
+            .padding(.horizontal, compact ? 8.5 : 11)
             .padding(.vertical, compact ? 4.5 : 6)
             .background(
                 configuration.isPressed
                     ? palette.hover
-                    : (palette.isDark ? palette.elevated : palette.surface)
+                    : palette.secondaryControlFill
             )
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
                     .strokeBorder(
-                        configuration.isPressed ? palette.borderHover : palette.border,
-                        lineWidth: hairline
+                        configuration.isPressed ? palette.borderHover : palette.secondaryControlBorder,
+                        lineWidth: palette.isDark ? hairline : 1.0
                     )
+            )
+            .shadow(
+                color: (!palette.isDark && isEnabled && !configuration.isPressed) ? Color.black.opacity(0.04) : Color.clear,
+                radius: 2,
+                y: 1
+            )
+            .opacity(isEnabled ? 1.0 : 0.5)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+/// Refined Indigo-tinted bordered CTA for secondary-tier actions (e.g. unconnected platform cards)
+struct LinearSoftAccentButtonStyle: ButtonStyle {
+    @Environment(\.lgPalette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.displayScale) private var displayScale
+    var compact: Bool = false
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
+            .foregroundStyle(isEnabled ? palette.accentText : palette.textTertiary)
+            .padding(.horizontal, compact ? 9 : 12)
+            .padding(.vertical, compact ? 5 : 6.5)
+            .background(
+                configuration.isPressed
+                    ? palette.accent.opacity(palette.isDark ? 0.24 : 0.16)
+                    : palette.accentSoft
+            )
+            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                    .strokeBorder(palette.accent.opacity(palette.isDark ? 0.34 : 0.32), lineWidth: palette.isDark ? hairline : 1.0)
             )
             .opacity(isEnabled ? 1.0 : 0.5)
             .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
@@ -540,28 +641,25 @@ struct LinearIconButton: View {
 
 struct LinearSwitchToggleStyle: ToggleStyle {
     @Environment(\.lgPalette) private var palette
-    @Environment(\.displayScale) private var displayScale
-
-    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
+    var lang: ResolvedLanguage = .zh
 
     func makeBody(configuration: Configuration) -> some View {
-        Button {
+        let stateLabel = configuration.isOn
+            ? (lang.isChinese ? "已开启" : "On")
+            : (lang.isChinese ? "已关闭" : "Off")
+        return Button {
             withAnimation(.easeOut(duration: 0.14)) {
                 configuration.isOn.toggle()
             }
         } label: {
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                 Capsule()
-                    .fill(
-                        configuration.isOn
-                            ? palette.accent
-                            : (palette.isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.14))
-                    )
+                    .fill(configuration.isOn ? palette.accent : palette.switchOffTrack)
                     .overlay(
                         Capsule()
                             .strokeBorder(
-                                configuration.isOn ? Color.clear : palette.border,
-                                lineWidth: hairline
+                                configuration.isOn ? Color.clear : palette.switchOffBorder,
+                                lineWidth: 1.0
                             )
                     )
                     .frame(width: 30, height: 17)
@@ -569,13 +667,13 @@ struct LinearSwitchToggleStyle: ToggleStyle {
                 Circle()
                     .fill(Color.white)
                     .frame(width: 13, height: 13)
-                    .shadow(color: Color.black.opacity(0.18), radius: 1, y: 0.5)
+                    .shadow(color: Color.black.opacity(0.22), radius: 1.5, y: 0.5)
                     .padding(2)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityValue(configuration.isOn ? "On" : "Off")
+        .accessibilityAddTraits(configuration.isOn ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityValue(stateLabel)
     }
 }
 

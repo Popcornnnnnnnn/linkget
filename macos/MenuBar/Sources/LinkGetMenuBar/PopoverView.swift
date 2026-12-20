@@ -2,7 +2,7 @@ import LinkGetMenuBarCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Form 1 — Linear-Grade Menu Bar Popover (400pt wide, content-adaptive height with zero dead void)
+/// Form 1 — Linear-Grade Menu Bar Popover (400pt wide, content-adaptive height capped safely at 560pt)
 struct PopoverView: View {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.displayScale) private var displayScale
@@ -30,54 +30,19 @@ struct PopoverView: View {
                 headerBar
                 LinearHairlineDivider()
 
-                VStack(alignment: .leading, spacing: 11) {
-                    commandInputBox
-                    smartDetectionRow
-                    modeStrip
-                    destinationAndQualityRow
-                    advancedOptionsDisclosure
-                    primaryActionRow
-
-                    // Subtle drop affordance bar (12pt breathing room above Live Queue)
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.down.doc")
-                            .font(.system(size: 11))
-                            .foregroundStyle(palette.textTertiary)
-                        Text(model.t(.dropHintSubtitle))
-                            .font(.system(size: 11))
-                            .foregroundStyle(palette.textTertiary)
-                            .lineLimit(1)
-                        Spacer()
-                        LinearKeyCap(label: model.state.settings.hotkey.displayLabel)
+                ViewThatFits(in: .vertical) {
+                    popoverMainBody
+                    ScrollView(.vertical, showsIndicators: false) {
+                        popoverMainBody
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(palette.surface.opacity(palette.isDark ? 0.72 : 0.85))
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .strokeBorder(palette.border, style: StrokeStyle(lineWidth: hairline, dash: [4, 3]))
-                    )
-
-                    if let diag = model.activeDiagnosis {
-                        ErrorDiagnosisCardView(
-                            card: diag,
-                            lang: model.lang,
-                            compact: true,
-                            onFix: { model.executeDiagnosisFix(diag) },
-                            onCopyCommand: { model.copyToClipboard(diag.suggestedCommand) },
-                            onDismiss: { model.activeDiagnosis = nil }
-                        )
-                    }
+                    .frame(maxHeight: 470)
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 13)
 
                 LinearHairlineDivider()
                 liveQueueFooter
             }
             .frame(width: 400)
+            .frame(maxHeight: 610)
             .fixedSize(horizontal: false, vertical: true)
             .background(palette.canvas)
             .overlay {
@@ -94,6 +59,51 @@ struct PopoverView: View {
         }
         .environment(\.lgPalette, palette)
         .preferredColorScheme(palette.isDark ? .dark : .light)
+    }
+
+    private var popoverMainBody: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            commandInputBox
+            smartDetectionRow
+            modeStrip
+            destinationAndQualityRow
+            advancedOptionsDisclosure
+            primaryActionRow
+
+            // Calm 1-line drop hint (hidden when inline diagnosis card is active so action buttons stay above fold)
+            if model.activeDiagnosis == nil {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down.doc")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.textTertiary)
+                    Text(model.t(.dropHintOneLine))
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textTertiary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 2)
+                .padding(.top, 1)
+            }
+
+            if let diag = model.activeDiagnosis {
+                ErrorDiagnosisCardView(
+                    card: diag,
+                    lang: model.lang,
+                    compact: true,
+                    linkedTaskTitle: model.activeDiagnosisTaskTitle,
+                    onFix: { model.executeDiagnosisFix(diag) },
+                    onCopyCommand: { model.copyToClipboard(diag.suggestedCommand) },
+                    onDismiss: {
+                        model.activeDiagnosis = nil
+                        model.activeDiagnosisTaskTitle = nil
+                    }
+                )
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 12)
     }
 
     // MARK: - Compact Header
@@ -128,14 +138,15 @@ struct PopoverView: View {
                         .monospacedDigit()
                 }
                 .foregroundStyle(palette.textSecondary)
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 7.5)
                 .padding(.vertical, 4)
-                .background(palette.elevated)
+                .background(palette.secondaryControlFill)
                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.border, lineWidth: hairline)
+                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
                 )
+                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
             }
             .buttonStyle(.plain)
             .keyboardShortcut("k", modifiers: .command)
@@ -151,19 +162,20 @@ struct PopoverView: View {
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
                     Text("⌘⇧W")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(palette.textTertiary)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(palette.textSecondary)
                         .monospacedDigit()
                 }
                 .foregroundStyle(palette.textPrimary)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 8.5)
                 .padding(.vertical, 4)
-                .background(palette.elevated)
+                .background(palette.secondaryControlFill)
                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.border, lineWidth: hairline)
+                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
                 )
+                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
             }
             .buttonStyle(.plain)
             .keyboardShortcut("w", modifiers: [.command, .shift])
@@ -222,36 +234,22 @@ struct PopoverView: View {
             HStack(spacing: 6) {
                 Image(systemName: model.detectedInputLink?.symbolName ?? "link")
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(model.detectedInputLink != nil ? palette.accentText : palette.textTertiary)
+                    .foregroundStyle(model.detectedInputLink != nil ? palette.accentText : palette.textSecondary)
                     .frame(width: 16)
 
                 Group {
                     if isURLFocused || model.urlInput.isEmpty {
-                        TextField(
-                            "",
+                        LinearTextField(
+                            placeholder: model.t(.inputPlaceholder),
                             text: $model.urlInput,
-                            prompt: Text(model.t(.inputPlaceholder)).foregroundColor(palette.textTertiary)
+                            font: .system(size: 12.5),
+                            onSubmit: { model.startQuickSave() }
                         )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(palette.textPrimary)
                         .focused($isURLFocused)
-                        .onSubmit { model.startQuickSave() }
                         .padding(.trailing, 4)
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .black, location: 0.0),
-                                    .init(color: .black, location: 0.90),
-                                    .init(color: .clear, location: 1.0),
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
                     } else {
-                        Text(model.urlInput)
-                            .font(.system(size: 12.5))
+                        Text(LinkDetector.compactDisplayToken(for: model.urlInput))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(palette.textPrimary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -290,14 +288,14 @@ struct PopoverView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
                     .strokeBorder(
-                        (isURLFocused || model.isDropTargeted) ? palette.accentRing : palette.borderHover,
-                        lineWidth: (isURLFocused || model.isDropTargeted) ? 1.5 : hairline
+                        (isURLFocused || model.isDropTargeted) ? palette.accentRing : palette.secondaryControlBorder,
+                        lineWidth: (isURLFocused || model.isDropTargeted) ? 1.5 : (palette.isDark ? hairline : 1.0)
                     )
             )
         }
     }
 
-    // MARK: - Smart Detection Pill + Bordered Inspect Action
+    // MARK: - Smart Detection Pill (No Redundant Kind Chip, Inspect Merged into Quality Menu)
 
     @ViewBuilder
     private var smartDetectionRow: some View {
@@ -310,15 +308,18 @@ struct PopoverView: View {
                     background: palette.accentSoft
                 )
 
-                LinearPillBadge(
-                    text: detected.localizedKindLabel(lang: model.lang),
-                    tint: palette.textSecondary,
-                    background: palette.elevated
-                )
+                if detected.kind == .panShare || detected.kind == .telegram || detected.kind == .torrentFile {
+                    LinearPillBadge(
+                        text: detected.localizedKindLabel(lang: model.lang),
+                        tint: palette.textSecondary,
+                        background: palette.elevated
+                    )
+                }
 
                 if let code = detected.passcode, !code.isEmpty {
+                    let sep = model.lang.isChinese ? "：" : ": "
                     LinearPillBadge(
-                        text: "\(model.t(.passcodeBadge)): \(code)",
+                        text: "\(model.t(.passcodeBadge))\(sep)\(code)",
                         symbol: "key",
                         tint: palette.textSecondary,
                         background: palette.elevated,
@@ -327,70 +328,21 @@ struct PopoverView: View {
                 }
 
                 Spacer(minLength: 4)
-
-                Button {
-                    Task { await model.runInspect() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 10))
-                        Text(model.t(.inspectFormats))
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                }
-                .buttonStyle(LinearGhostButtonStyle(compact: true))
             }
         }
     }
 
-    // MARK: - Slim 5-Mode Strip + Compact More Menu (Zero Crowding in EN/ZH)
+    // MARK: - Unified LinearSegmentedControl Mode Strip + Compact More Menu
 
     private var modeStrip: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 2) {
-                ForEach(Self.primaryModes) { mode in
-                    let selected = model.options.mode == mode
-                    Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            model.options.mode = mode
-                        }
-                    } label: {
-                        Text(L10n.modeLabel(mode, lang: model.lang))
-                            .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? palette.textPrimary : palette.textSecondary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: LGRadius.segThumb, style: .continuous)
-                                    .fill(selected ? palette.segmentedThumb : Color.clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: LGRadius.segThumb, style: .continuous)
-                                    .strokeBorder(
-                                        selected
-                                            ? (palette.isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08))
-                                            : Color.clear,
-                                        lineWidth: hairline
-                                    )
-                            )
-                            .shadow(
-                                color: (selected && !palette.isDark) ? Color.black.opacity(0.06) : Color.clear,
-                                radius: 1.5,
-                                y: 0.5
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .background(
-                RoundedRectangle(cornerRadius: LGRadius.segOuter, style: .continuous)
-                    .fill(palette.elevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.segOuter, style: .continuous)
-                    .strokeBorder(palette.border, lineWidth: hairline)
+            LinearSegmentedControl(
+                options: Self.primaryModes.map { mode in
+                    LinearSegmentedOption(value: mode, title: L10n.modeLabel(mode, lang: model.lang))
+                },
+                selection: $model.options.mode,
+                expand: true,
+                compact: true
             )
 
             Menu {
@@ -404,25 +356,29 @@ struct PopoverView: View {
             } label: {
                 Text(isSecondaryModeActive ? L10n.modeLabel(model.options.mode, lang: model.lang) : model.t(.moreModes))
                     .font(.system(size: 11, weight: isSecondaryModeActive ? .semibold : .medium))
-                    .foregroundStyle(isSecondaryModeActive ? palette.accentText : palette.textSecondary)
+                    .foregroundStyle(isSecondaryModeActive ? palette.accentText : palette.textPrimary)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.visible)
             .fixedSize()
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: LGRadius.segOuter, style: .continuous)
-                    .fill(isSecondaryModeActive ? palette.accentSoft : palette.elevated)
+                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                    .fill(isSecondaryModeActive ? palette.accentSoft : palette.secondaryControlFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.segOuter, style: .continuous)
-                    .strokeBorder(isSecondaryModeActive ? palette.accent.opacity(0.4) : palette.border, lineWidth: hairline)
+                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                    .strokeBorder(
+                        isSecondaryModeActive ? palette.accent.opacity(0.4) : palette.secondaryControlBorder,
+                        lineWidth: palette.isDark ? hairline : 1.0
+                    )
             )
+            .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
         }
     }
 
-    // MARK: - Destination Segmented Control & Quality Menu (with crisp chevron)
+    // MARK: - Destination Segmented Control & Quality Menu (with Inspect Formats Merged)
 
     private var destinationAndQualityRow: some View {
         HStack(spacing: 8) {
@@ -439,8 +395,22 @@ struct PopoverView: View {
 
             Menu {
                 ForEach(VideoQuality.allCases) { q in
-                    Button(L10n.qualityLabel(q, lang: model.lang)) {
-                        model.options.quality = q
+                    Button {
+                        model.setPopoverQuality(q)
+                    } label: {
+                        if model.options.quality == q && model.selectedFormatID.isEmpty {
+                            Label(L10n.qualityLabel(q, lang: model.lang), systemImage: "checkmark")
+                        } else {
+                            Text(L10n.qualityLabel(q, lang: model.lang))
+                        }
+                    }
+                }
+                if !model.currentNormalizedURL.isEmpty {
+                    Divider()
+                    Button {
+                        Task { await model.runInspect(openWorkspaceOnComplete: true) }
+                    } label: {
+                        Label(model.t(.chooseAllFormatsInWorkspace), systemImage: "slider.horizontal.3")
                     }
                 }
             } label: {
@@ -449,7 +419,7 @@ struct PopoverView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.textPrimary)
                 } icon: {
-                    Image(systemName: "sparkles.tv")
+                    Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 10.5))
                         .foregroundStyle(palette.textSecondary)
                 }
@@ -459,12 +429,13 @@ struct PopoverView: View {
             .fixedSize()
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(palette.surface)
+            .background(palette.secondaryControlFill)
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .strokeBorder(palette.border, lineWidth: hairline)
+                    .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
             )
+            .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
         }
     }
 
@@ -569,7 +540,7 @@ struct PopoverView: View {
                 Text("⌘↵")
                     .font(.system(size: 10.5, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(Color.white.opacity(0.8))
+                    .foregroundStyle(Color.white.opacity(0.82))
             }
             .frame(maxWidth: .infinity)
         }
@@ -578,7 +549,7 @@ struct PopoverView: View {
         .disabled(!model.canStartQuickSave)
     }
 
-    // MARK: - Compact Live Queue Footer
+    // MARK: - Compact Live Queue Footer (Consistent Canvas + Elevated Surface Card in Light & Dark)
 
     private var liveQueueFooter: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -604,7 +575,7 @@ struct PopoverView: View {
             }
 
             if let active = model.state.tasks.first {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Circle()
                             .fill(taskDotColor(active.status))
@@ -624,6 +595,7 @@ struct PopoverView: View {
 
                     if active.status == .running {
                         LinearProgressBar(progress: active.progress)
+                            .padding(.leading, 12)
                         HStack(spacing: 8) {
                             Text(active.speedText.isEmpty ? "--" : active.speedText)
                                 .monospacedDigit()
@@ -641,37 +613,42 @@ struct PopoverView: View {
                         }
                         .font(.system(size: 10.5))
                         .foregroundStyle(palette.textSecondary)
+                        .padding(.leading, 12)
                     } else {
                         HStack(spacing: 8) {
-                            Text("\(LinkDetector.localizedSiteName(active.site, lang: model.lang)) · \(L10n.taskStatusLabel(active.status, lang: model.lang))")
+                            let siteText = LinkDetector.localizedSiteName(active.site, lang: model.lang)
+                            let statusLabel = L10n.taskStatusLabel(active.status, lang: model.lang)
+                            let failDetail = active.status == .failed
+                                ? ErrorDiagnoser.shortFailureReason(for: active.diagnosisCode, lang: model.lang)
+                                : nil
+                            Text(failDetail != nil ? "\(siteText) · \(statusLabel) · \(failDetail!)" : "\(siteText) · \(statusLabel)")
                                 .font(.system(size: 10.5))
-                                .foregroundStyle(palette.textSecondary)
+                                .foregroundStyle(active.status == .failed ? palette.redText : palette.textSecondary)
+                                .lineLimit(1)
                             Spacer()
                             if active.status == .completed, active.outputPath != nil {
                                 Button(model.t(.revealInFinder)) {
                                     model.revealInFinder(path: active.outputPath)
                                 }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(palette.accentText)
+                                .buttonStyle(LinearGhostButtonStyle(compact: true))
                             } else if active.status == .failed {
                                 Button(model.t(.retryAction)) {
                                     model.retryTask(active)
                                 }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(palette.amberText)
+                                .buttonStyle(LinearGhostButtonStyle(compact: true))
                             }
                         }
+                        .padding(.leading, 12)
                     }
                 }
-                .padding(9)
-                .background(palette.elevated)
+                .padding(10)
+                .background(palette.surface)
                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.border, lineWidth: hairline)
+                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
                 )
+                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.05), radius: 3, y: 1)
             } else {
                 Text(model.t(.noActiveTasks))
                     .font(.system(size: 11))
@@ -681,7 +658,7 @@ struct PopoverView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(palette.surface)
+        .background(palette.canvas)
     }
 
     private var dropHighlightOverlay: some View {

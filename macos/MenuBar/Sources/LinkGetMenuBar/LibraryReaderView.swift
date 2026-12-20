@@ -28,23 +28,18 @@ struct LibraryReaderView: View {
                 }
 
                 HStack(spacing: 8) {
-                    // Instant search input
+                    // Instant search input (high-contrast LinearTextField)
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 12))
-                            .foregroundStyle(palette.textTertiary)
-                        TextField(
-                            "",
+                            .foregroundStyle(palette.textSecondary)
+                        LinearTextField(
+                            placeholder: model.t(.librarySearchPlaceholder),
                             text: $model.libraryQuery,
-                            prompt: Text(model.t(.librarySearchPlaceholder)).foregroundColor(palette.textTertiary)
+                            font: .system(size: 12.5),
+                            onSubmit: { Task { await model.refreshHistory() } }
                         )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(palette.textPrimary)
                         .focused($isSearchFocused)
-                        .onSubmit {
-                            Task { await model.refreshHistory() }
-                        }
                         if !model.libraryQuery.isEmpty {
                             Button {
                                 model.libraryQuery = ""
@@ -63,7 +58,10 @@ struct LibraryReaderView: View {
                     .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .strokeBorder(isSearchFocused ? palette.accentRing : palette.border, lineWidth: isSearchFocused ? 1.5 : hairline)
+                            .strokeBorder(
+                                isSearchFocused ? palette.accentRing : palette.secondaryControlBorder,
+                                lineWidth: isSearchFocused ? 1.5 : (palette.isDark ? hairline : 1.0)
+                            )
                     )
 
                     // Folder filter chips
@@ -105,12 +103,13 @@ struct LibraryReaderView: View {
                     .fixedSize()
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(palette.surface)
+                    .background(palette.secondaryControlFill)
                     .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .strokeBorder(palette.border, lineWidth: hairline)
+                            .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
                     )
+                    .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
                 }
             }
             .padding(.horizontal, 22)
@@ -179,17 +178,18 @@ struct LibraryReaderView: View {
 
     private func listRow(_ entry: HistoryEntry) -> some View {
         let selected = model.selectedHistoryEntry?.id == entry.id
+        let tileColors = mediaTileStyle(entry.mediaType)
         return Button {
             model.selectedHistoryID = entry.id
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .fill(selected ? palette.accentSoft : palette.elevated)
+                    .fill(tileColors.bg)
                     .frame(width: 34, height: 34)
                     .overlay(
                         Image(systemName: mediaSymbol(entry.mediaType))
                             .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(selected ? palette.accentText : palette.textSecondary)
+                            .foregroundStyle(tileColors.fg)
                     )
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -199,20 +199,11 @@ struct LibraryReaderView: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
 
-                    HStack(spacing: 6) {
-                        Text(LinkDetector.localizedSiteName(entry.site, lang: model.lang))
-                            .foregroundStyle(palette.accentText)
-                        if !entry.author.isEmpty {
-                            Text("· \(entry.author)")
-                                .foregroundStyle(palette.textSecondary)
-                        }
-                        if !entry.qualitySummary.isEmpty {
-                            Text("· \(entry.qualitySummary)")
-                                .foregroundStyle(palette.textTertiary)
-                        }
-                    }
-                    .font(.system(size: 11))
-                    .lineLimit(1)
+                    // Single composed line prevents double `...` truncation
+                    composedRowSubtitle(entry)
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
                 Spacer(minLength: 6)
@@ -242,6 +233,28 @@ struct LibraryReaderView: View {
             .shadow(color: (!palette.isDark && !selected) ? Color.black.opacity(0.03) : Color.clear, radius: 2, y: 1)
         }
         .buttonStyle(.plain)
+    }
+
+    private func composedRowSubtitle(_ entry: HistoryEntry) -> Text {
+        let siteText = Text(LinkDetector.localizedSiteName(entry.site, lang: model.lang))
+            .foregroundColor(palette.accentText)
+        var extras: [String] = []
+        if !entry.author.isEmpty { extras.append(entry.author) }
+        if !entry.qualitySummary.isEmpty { extras.append(entry.qualitySummary) }
+        if extras.isEmpty {
+            return siteText
+        }
+        return siteText + Text(" · " + extras.joined(separator: " · ")).foregroundColor(palette.textSecondary)
+    }
+
+    private func mediaTileStyle(_ type: String) -> (bg: Color, fg: Color) {
+        switch type.lowercased() {
+        case "article": return (palette.accentSoft, palette.accentText)
+        case "read": return (palette.greenSoft, palette.greenText)
+        case "video": return (palette.amberSoft, palette.amberText)
+        case "audio": return (palette.greenSoft, palette.greenText)
+        default: return (palette.elevated, palette.textSecondary)
+        }
     }
 
     private func coverCard(_ entry: HistoryEntry) -> some View {
@@ -298,7 +311,7 @@ struct LibraryReaderView: View {
     private var inspectorPane: some View {
         ScrollView(.vertical, showsIndicators: false) {
             if let entry = model.selectedHistoryEntry {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 11) {
                     HStack(spacing: 6) {
                         LinearPillBadge(
                             text: LinkDetector.localizedSiteName(entry.site, lang: model.lang),
@@ -321,17 +334,18 @@ struct LibraryReaderView: View {
                         .foregroundStyle(palette.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    // Metadata table
-                    VStack(spacing: 6) {
-                        metaRow(model.lang.isChinese ? "作者" : "Author", entry.author.isEmpty ? "—" : entry.author)
-                        metaRow(model.lang.isChinese ? "规格" : "Format", entry.qualitySummary.isEmpty ? entry.mediaType : entry.qualitySummary)
-                        if let bytes = entry.filesizeBytes {
-                            metaRow(model.lang.isChinese ? "体积" : "Size", ByteFormatting.formatBytes(bytes))
-                        }
-                        if let dur = entry.durationSeconds {
-                            metaRow(model.lang.isChinese ? "时长" : "Duration", ByteFormatting.formatDuration(dur))
-                        }
-                        metaRow(model.lang.isChinese ? "保存时间" : "Saved", entry.createdAt)
+                    // Compact 2×2 metadata strip so Markdown + AI Summary fit cleanly without bottom clipping
+                    let sizeAndDuration: String = {
+                        var parts: [String] = []
+                        if let bytes = entry.filesizeBytes { parts.append(ByteFormatting.formatBytes(bytes)) }
+                        if let dur = entry.durationSeconds { parts.append(ByteFormatting.formatDuration(dur)) }
+                        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+                    }()
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], alignment: .leading, spacing: 8) {
+                        compactMetaCell(model.lang.isChinese ? "作者" : "Author", entry.author.isEmpty ? "—" : entry.author)
+                        compactMetaCell(model.lang.isChinese ? "规格" : "Format", entry.qualitySummary.isEmpty ? entry.mediaType : entry.qualitySummary)
+                        compactMetaCell(model.lang.isChinese ? "体积" : "Size", sizeAndDuration)
+                        compactMetaCell(model.lang.isChinese ? "保存时间" : "Saved", entry.createdAt.isEmpty ? "—" : entry.createdAt)
                     }
                     .padding(10)
                     .background(palette.elevated)
@@ -400,18 +414,18 @@ struct LibraryReaderView: View {
         }
     }
 
-    private func metaRow(_ key: String, _ value: String) -> some View {
-        HStack {
+    private func compactMetaCell(_ key: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
             Text(key)
-                .font(.system(size: 11))
+                .font(.system(size: 10))
                 .foregroundStyle(palette.textTertiary)
-            Spacer()
             Text(value)
                 .font(.system(size: 11, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(palette.textPrimary)
                 .lineLimit(1)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func mediaSymbol(_ type: String) -> String {
@@ -504,17 +518,17 @@ struct RichMarkdownArticleView: View {
                             .foregroundStyle(palette.accentText)
                             .padding(.top, 0.5)
                         inlineText(text)
-                            .font(.system(size: 13))
+                            .font(.system(size: 12.5))
                             .foregroundStyle(palette.textSecondary)
-                            .lineSpacing(5)
+                            .lineSpacing(3.5)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, 4)
                 case .paragraph(_, let text):
                     inlineText(text)
-                        .font(.system(size: 13))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(palette.textSecondary)
-                        .lineSpacing(5)
+                        .lineSpacing(3.5)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

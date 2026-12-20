@@ -9,17 +9,11 @@ struct MCPHubView: View {
 
     private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
-    private var effectiveBinaryForSnippet: String {
-        if let path = model.resolvedCLIPath, !path.isEmpty {
-            return path
-        }
-        return "linkget"
-    }
-
+    /// Always uses the exact same resolved path helper as `model.copyMCPConfig()`.
     private var configSnippet: String {
         MCPToolCatalog.generateConfig(
             for: model.selectedMCPClient,
-            binaryPath: effectiveBinaryForSnippet
+            binaryPath: model.effectiveMCPBinaryPath
         )
     }
 
@@ -62,8 +56,8 @@ struct MCPHubView: View {
                             .buttonStyle(LinearPrimaryButtonStyle(compact: true))
                         }
 
-                        // Single-line middle-truncated config path + inline copy icon
-                        HStack(spacing: 6) {
+                        // Single-line middle-truncated config path + subtle button container on copy-path icon
+                        HStack(spacing: 7) {
                             Image(systemName: "doc.plaintext")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(palette.textTertiary)
@@ -81,8 +75,15 @@ struct MCPHubView: View {
                                 }
                             } label: {
                                 Image(systemName: pathCopiedFlash ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(pathCopiedFlash ? palette.greenText : palette.textTertiary)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(pathCopiedFlash ? palette.greenText : palette.textSecondary)
+                                    .frame(width: 22, height: 22)
+                                    .background(palette.secondaryControlFill)
+                                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
+                                            .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
+                                    )
                             }
                             .buttonStyle(.plain)
                             .help(model.t(.copyAction))
@@ -90,7 +91,7 @@ struct MCPHubView: View {
                             Spacer(minLength: 8)
 
                             if model.resolvedCLIPath == nil {
-                                Button(model.lang.isChinese ? "前往设置定位引擎" : "Locate in Settings") {
+                                Button(model.lang.isChinese ? "前往设置定位组件" : "Locate in Settings") {
                                     model.workspaceSection = .settings
                                 }
                                 .buttonStyle(LinearGhostButtonStyle(compact: true))
@@ -176,7 +177,7 @@ struct MCPHubView: View {
     private var engineStatusBadge: some View {
         if model.cliLoadState == .ready, model.resolvedCLIPath != nil {
             LinearPillBadge(
-                text: model.t(.engineReady),
+                text: model.t(.mcpStdioReady),
                 symbol: "circle.fill",
                 tint: palette.greenText,
                 background: palette.greenSoft
@@ -198,10 +199,13 @@ struct MCPHubView: View {
         }
     }
 
-    /// Subtle 2-tone JSON / TOML syntax highlighting (keys in accentText, values in textPrimary, punctuation muted)
+    /// Crisp 3-color JSON / TOML syntax highlighting:
+    /// - Keys in `accentText`
+    /// - String values in `greenText`
+    /// - Brackets & structural punctuation in `textTertiary`
     private func highlightedConfigCodeBlock(_ source: String) -> some View {
         let lines = source.components(separatedBy: .newlines)
-        return VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: 2.5) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 highlightedLine(line)
                     .font(.system(size: 11.5, design: .monospaced))
@@ -211,27 +215,64 @@ struct MCPHubView: View {
     }
 
     private func highlightedLine(_ line: String) -> Text {
-        // JSON key: value line
-        if let colonIdx = line.firstIndex(of: ":"), line.contains("\"") {
-            let keyPart = String(line[..<colonIdx])
-            let restPart = String(line[colonIdx...])
-            return Text(keyPart).foregroundColor(palette.accentText)
-                + Text(restPart).foregroundColor(palette.textPrimary)
-        }
-        // TOML key = value line
-        if let eqIdx = line.firstIndex(of: "=") {
-            let keyPart = String(line[..<eqIdx])
-            let restPart = String(line[eqIdx...])
-            return Text(keyPart).foregroundColor(palette.accentText)
-                + Text(restPart).foregroundColor(palette.textPrimary)
-        }
         let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed == "{" || trimmed == "}" || trimmed == "}," || trimmed == "[" || trimmed == "]" {
+            return Text(line).foregroundColor(palette.textTertiary)
+        }
         if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
             return Text(line).foregroundColor(palette.accentText)
         }
-        if trimmed == "{" || trimmed == "}" || trimmed == "}," {
-            return Text(line).foregroundColor(palette.textTertiary)
+
+        // JSON key: value line
+        if let colonIdx = line.firstIndex(of: ":"), line[..<colonIdx].contains("\"") {
+            let keyPart = String(line[..<colonIdx])
+            let afterColon = String(line[line.index(after: colonIdx)...])
+            return Text(keyPart).foregroundColor(palette.accentText)
+                + Text(":").foregroundColor(palette.textTertiary)
+                + colorizeValueTokens(afterColon)
         }
-        return Text(line).foregroundColor(palette.textPrimary)
+
+        // TOML key = value line
+        if let eqIdx = line.firstIndex(of: "=") {
+            let keyPart = String(line[..<eqIdx])
+            let afterEq = String(line[line.index(after: eqIdx)...])
+            return Text(keyPart).foregroundColor(palette.accentText)
+                + Text("=").foregroundColor(palette.textTertiary)
+                + colorizeValueTokens(afterEq)
+        }
+
+        return colorizeValueTokens(line)
+    }
+
+    private func colorizeValueTokens(_ segment: String) -> Text {
+        var result = Text("")
+        var current = ""
+        var inString = false
+
+        func flush(_ text: String, color: Color) {
+            guard !text.isEmpty else { return }
+            result = result + Text(text).foregroundColor(color)
+        }
+
+        for ch in segment {
+            if ch == "\"" {
+                if inString {
+                    current.append(ch)
+                    flush(current, color: palette.greenText)
+                    current = ""
+                    inString = false
+                } else {
+                    flush(current, color: palette.textTertiary)
+                    current = "\""
+                    inString = true
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty {
+            flush(current, color: inString ? palette.greenText : palette.textTertiary)
+        }
+        return result
     }
 }

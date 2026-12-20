@@ -298,6 +298,19 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case proxyOptionalLabel
     case componentDetails
     case envReadySummary
+
+    // Round 3 Flagship Polish Keys
+    case dismissLater
+    case chooseAllFormatsInWorkspace
+    case accountSectionContent
+    case accountSectionCloud
+    case accountSectionBackup
+    case accountSignInAction
+    case accountNoSignInNeeded
+    case accountNoSignInBadge
+    case mcpStdioReady
+    case dropHintOneLine
+    case networkProxySettings
 }
 
 public enum L10n {
@@ -374,20 +387,20 @@ public enum L10n {
         .openWorkspace: "打开工作区",
         .commandPalette: "命令面板",
         .quitApp: "退出 LinkGet",
-        .navInbox: "收件箱与队列",
-        .navLibrary: "媒体库与阅读",
+        .navInbox: "收件箱",
+        .navLibrary: "媒体库",
         .navCloud: "网盘与磁力",
-        .navAccounts: "账号与引导",
+        .navAccounts: "账号",
         .navMCP: "AI & MCP",
-        .navSettings: "设置与体检",
+        .navSettings: "设置",
 
         .modeAuto: "自动",
         .modeVideo: "视频",
         .modePhoto: "图片",
         .modeAudio: "音频",
         .modeArticle: "文章",
-        .modeRead: "AI阅读",
-        .modeSniff: "嗅探",
+        .modeRead: "AI 阅读",
+        .modeSniff: "网页资源",
 
         .destPhotos: "Apple 照片",
         .destFolder: "本地文件夹",
@@ -440,7 +453,7 @@ public enum L10n {
         .nextAction: "下一步",
         .finishAction: "完成设置",
 
-        .inboxSubtitle: "捕获链接与实时下载队列",
+        .inboxSubtitle: "实时捕获与下载队列",
         .formatCardsTitle: "可选画质与编码",
         .galleryGridTitle: "图集多选",
         .gallerySelectAll: "全选",
@@ -457,13 +470,13 @@ public enum L10n {
         .taskStatusFailed: "失败",
         .taskStatusCancelled: "已取消",
 
-        .diagnosisBadge: "智能诊断",
+        .diagnosisBadge: "需要处理",
         .diagnosisOneClickFix: "立即修复",
         .diagnosisCopyCommand: "复制终端命令",
         .diagnosisStepsTitle: "排查步骤",
         .diagnosisRetryable: "可重试",
 
-        .librarySubtitle: "秒级全文检索已保存的视频、文章与 AI 摘要",
+        .librarySubtitle: "已保存媒体与离线阅读",
         .librarySearchPlaceholder: "搜索标题、作者、正文或摘要…",
         .libraryAllSites: "全部平台",
         .libraryAllFolders: "全部收藏夹",
@@ -475,7 +488,7 @@ public enum L10n {
         .libraryTranscriptSummary: "AI 阅读摘要",
         .libraryOpenOriginal: "打开原链接",
 
-        .cloudSubtitle: "浏览网盘分享、种子与频道媒体",
+        .cloudSubtitle: "网盘、种子与频道媒体",
         .cloudTabPan: "网盘分享",
         .cloudTabTorrent: "磁力与种子",
         .cloudTabTelegram: "Telegram 频道",
@@ -495,7 +508,7 @@ public enum L10n {
         .tgScanPlaceholder: "输入 t.me/频道名 或 saved…",
         .tgScanButton: "扫描媒体",
 
-        .accountsSubtitle: "扫码连接常用平台与云端备份",
+        .accountsSubtitle: "平台登录与云端备份",
         .accountConnected: "已连接",
         .accountDisconnected: "未连接",
         .accountNeedsSetup: "待配置",
@@ -527,7 +540,7 @@ public enum L10n {
         .gdriveWizardInvalidBadge: "JSON 格式不合法（缺少客户端凭据）",
         .gdriveWizardScopeNote: "仅限 LinkGet 专属目录，最小权限授权",
 
-        .mcpSubtitle: "将 20 项媒体与阅读工具接入 AI 助手",
+        .mcpSubtitle: "AI 助手工具接入",
         .mcpToolsCountBadge: "20 项工具",
         .mcpCopyConfig: "复制配置",
         .mcpConfigCopied: "已复制配置",
@@ -538,7 +551,7 @@ public enum L10n {
         .mcpGroupCloud: "网盘与磁力",
         .mcpGroupDiagnostics: "体检与排障",
 
-        .settingsSubtitle: "外观、快捷键、代理与环境状态",
+        .settingsSubtitle: "偏好设置与环境状态",
         .settingsLanguage: "界面语言",
         .langSystem: "跟随系统",
         .langZh: "简体中文",
@@ -547,8 +560,8 @@ public enum L10n {
         .themeSystem: "跟随系统",
         .themeDark: "深色",
         .themeLight: "浅色",
-        .settingsLaunchAtLogin: "登录 macOS 时自动启动",
-        .settingsLaunchAtLoginHint: "登录 macOS 时自动常驻菜单栏，不占用 Dock",
+        .settingsLaunchAtLogin: "开机自动启动",
+        .settingsLaunchAtLoginHint: "常驻菜单栏，不占用 Dock",
         .settingsGlobalHotkey: "全局捕获快捷键",
         .settingsClipboardWatch: "自动监测剪贴板链接",
         .settingsProxy: "网络代理",
@@ -595,7 +608,7 @@ public enum L10n {
         .paletteActionOpenWelcome: "打开首次欢迎引导",
 
         .engineReady: "引擎就绪",
-        .engineMissing: "未检测到 LinkGet",
+        .engineMissing: "下载组件未就绪 · 修复",
         .engineChecking: "正在检测引擎…",
         .readOnlyBadge: "只读",
         .dirLabel: "文件夹",
@@ -617,7 +630,19 @@ public enum L10n {
         .sortTitle: "按标题",
         .proxyOptionalLabel: "网络代理（可选 · 默认跟随系统）",
         .componentDetails: "查看组件详情",
-        .envReadySummary: "运行环境已就绪",
+        .envReadySummary: "运行环境正常",
+
+        .dismissLater: "稍后处理",
+        .chooseAllFormatsInWorkspace: "在工作区选择全部格式…",
+        .accountSectionContent: "内容平台",
+        .accountSectionCloud: "网盘服务",
+        .accountSectionBackup: "云端备份",
+        .accountSignInAction: "账号登录",
+        .accountNoSignInNeeded: "无需登录",
+        .accountNoSignInBadge: "免登录",
+        .mcpStdioReady: "stdio 就绪",
+        .dropHintOneLine: "支持拖入 .torrent 种子或二维码截图",
+        .networkProxySettings: "网络代理设置",
     ]
 
     private static let enTable: [L10nKey: String] = [
@@ -625,8 +650,8 @@ public enum L10n {
         .openWorkspace: "Open Workspace",
         .commandPalette: "Command Palette",
         .quitApp: "Quit LinkGet",
-        .navInbox: "Inbox & Queue",
-        .navLibrary: "Library & Reader",
+        .navInbox: "Inbox",
+        .navLibrary: "Library",
         .navCloud: "Cloud & Magnet",
         .navAccounts: "Accounts",
         .navMCP: "AI & MCP",
@@ -638,7 +663,7 @@ public enum L10n {
         .modeAudio: "Audio",
         .modeArticle: "Article",
         .modeRead: "AI Read",
-        .modeSniff: "Sniff",
+        .modeSniff: "Web Media",
 
         .destPhotos: "Apple Photos",
         .destFolder: "Local Folder",
@@ -708,13 +733,13 @@ public enum L10n {
         .taskStatusFailed: "Failed",
         .taskStatusCancelled: "Cancelled",
 
-        .diagnosisBadge: "Diagnosis",
+        .diagnosisBadge: "Action Needed",
         .diagnosisOneClickFix: "Fix Now",
         .diagnosisCopyCommand: "Copy Command",
         .diagnosisStepsTitle: "Fix Steps",
-        .diagnosisRetryable: "Retryable",
+        .diagnosisRetryable: "Can retry",
 
-        .librarySubtitle: "Instant full-text search across saved videos, articles & AI summaries",
+        .librarySubtitle: "Saved media, articles & AI notes",
         .librarySearchPlaceholder: "Search titles, authors, text, or summaries…",
         .libraryAllSites: "All Sites",
         .libraryAllFolders: "All Folders",
@@ -726,7 +751,7 @@ public enum L10n {
         .libraryTranscriptSummary: "AI Summary",
         .libraryOpenOriginal: "Open Original",
 
-        .cloudSubtitle: "Browse cloud shares, torrents & channels",
+        .cloudSubtitle: "Cloud shares, torrents & channels",
         .cloudTabPan: "Cloud Shares",
         .cloudTabTorrent: "Torrent & Magnet",
         .cloudTabTelegram: "Telegram Channels",
@@ -746,7 +771,7 @@ public enum L10n {
         .tgScanPlaceholder: "Enter t.me/channel or saved…",
         .tgScanButton: "Scan Media",
 
-        .accountsSubtitle: "Connect platforms via QR or guided setup",
+        .accountsSubtitle: "Platform sign-ins & cloud backup",
         .accountConnected: "Connected",
         .accountDisconnected: "Not Connected",
         .accountNeedsSetup: "Setup Needed",
@@ -778,7 +803,7 @@ public enum L10n {
         .gdriveWizardInvalidBadge: "Invalid JSON (missing client credentials)",
         .gdriveWizardScopeNote: "Minimal permission: dedicated LinkGet folder only",
 
-        .mcpSubtitle: "Connect 20 media & reading tools to AI assistants",
+        .mcpSubtitle: "AI assistant tool bridge",
         .mcpToolsCountBadge: "20 Tools",
         .mcpCopyConfig: "Copy Configuration",
         .mcpConfigCopied: "Copied",
@@ -799,7 +824,7 @@ public enum L10n {
         .themeDark: "Dark",
         .themeLight: "Light",
         .settingsLaunchAtLogin: "Launch at Login",
-        .settingsLaunchAtLoginHint: "Starts quietly in the menu bar at macOS login without a Dock icon.",
+        .settingsLaunchAtLoginHint: "Stay quietly in the menu bar without a Dock icon",
         .settingsGlobalHotkey: "Global Capture Hotkey",
         .settingsClipboardWatch: "Watch Clipboard for Links",
         .settingsProxy: "Network Proxy",
@@ -846,12 +871,12 @@ public enum L10n {
         .paletteActionOpenWelcome: "Open First-Run Welcome",
 
         .engineReady: "Engine Ready",
-        .engineMissing: "LinkGet Not Detected",
+        .engineMissing: "Downloader not ready · Fix",
         .engineChecking: "Checking Engine…",
         .readOnlyBadge: "Read-only",
         .dirLabel: "Folder",
         .moreModes: "More",
-        .useClipboardAction: "Use",
+        .useClipboardAction: "Replace",
         .manageAction: "Manage",
         .reloginAction: "Sign In Again",
         .disconnectAction: "Sign Out",
@@ -869,5 +894,17 @@ public enum L10n {
         .proxyOptionalLabel: "Network Proxy (Optional · System Default)",
         .componentDetails: "View Component Details",
         .envReadySummary: "Environment Ready",
+
+        .dismissLater: "Dismiss",
+        .chooseAllFormatsInWorkspace: "Choose All Formats in Workspace…",
+        .accountSectionContent: "Content Platforms",
+        .accountSectionCloud: "Cloud Drives",
+        .accountSectionBackup: "Cloud Backup",
+        .accountSignInAction: "Account Sign-In",
+        .accountNoSignInNeeded: "No Sign-In Needed",
+        .accountNoSignInBadge: "No Sign-In",
+        .mcpStdioReady: "stdio Ready",
+        .dropHintOneLine: "Drop .torrent files or QR screenshots here",
+        .networkProxySettings: "Network Proxy Settings",
     ]
 }

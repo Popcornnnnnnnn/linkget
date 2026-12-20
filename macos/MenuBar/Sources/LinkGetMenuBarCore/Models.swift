@@ -251,6 +251,10 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
     public var outputPath: String?
     public var errorMessage: String?
     public var diagnosisCode: String?
+    public var replayArguments: [String]
+    public var destinationLabel: String
+    public var scopeSummary: String
+    public var proxyOverride: String
     public let createdAt: Date
     public var updatedAt: Date
 
@@ -268,6 +272,10 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         outputPath: String? = nil,
         errorMessage: String? = nil,
         diagnosisCode: String? = nil,
+        replayArguments: [String] = [],
+        destinationLabel: String = "",
+        scopeSummary: String = "",
+        proxyOverride: String = "",
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -284,8 +292,42 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         self.outputPath = outputPath
         self.errorMessage = errorMessage
         self.diagnosisCode = diagnosisCode
+        self.replayArguments = replayArguments
+        self.destinationLabel = destinationLabel
+        self.scopeSummary = scopeSummary
+        self.proxyOverride = proxyOverride
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, url, title, site, mode, status, progress, speedText, etaText, sizeText
+        case outputPath, errorMessage, diagnosisCode
+        case replayArguments, destinationLabel, scopeSummary, proxyOverride
+        case createdAt, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.url = try c.decode(String.self, forKey: .url)
+        self.title = try c.decode(String.self, forKey: .title)
+        self.site = try c.decode(String.self, forKey: .site)
+        self.mode = try c.decodeIfPresent(QuickSaveMode.self, forKey: .mode) ?? .auto
+        self.status = try c.decodeIfPresent(TaskStatus.self, forKey: .status) ?? .queued
+        self.progress = min(max(try c.decodeIfPresent(Double.self, forKey: .progress) ?? 0, 0), 1)
+        self.speedText = try c.decodeIfPresent(String.self, forKey: .speedText) ?? ""
+        self.etaText = try c.decodeIfPresent(String.self, forKey: .etaText) ?? ""
+        self.sizeText = try c.decodeIfPresent(String.self, forKey: .sizeText) ?? ""
+        self.outputPath = try c.decodeIfPresent(String.self, forKey: .outputPath)
+        self.errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage)
+        self.diagnosisCode = try c.decodeIfPresent(String.self, forKey: .diagnosisCode)
+        self.replayArguments = try c.decodeIfPresent([String].self, forKey: .replayArguments) ?? []
+        self.destinationLabel = try c.decodeIfPresent(String.self, forKey: .destinationLabel) ?? ""
+        self.scopeSummary = try c.decodeIfPresent(String.self, forKey: .scopeSummary) ?? ""
+        self.proxyOverride = try c.decodeIfPresent(String.self, forKey: .proxyOverride) ?? ""
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 }
 
@@ -450,6 +492,8 @@ public struct InspectSummary: Equatable, Codable, Sendable {
     public let title: String
     public let author: String
     public let durationText: String
+    public let kind: String
+    public let probeStatus: String
     public let formats: [FormatEntry]
     public let galleryItems: [GalleryMediaItem]
     public let collection: CollectionSummary?
@@ -460,6 +504,8 @@ public struct InspectSummary: Equatable, Codable, Sendable {
         title: String,
         author: String = "",
         durationText: String = "",
+        kind: String = "",
+        probeStatus: String = "",
         formats: [FormatEntry] = [],
         galleryItems: [GalleryMediaItem] = [],
         collection: CollectionSummary? = nil
@@ -469,9 +515,62 @@ public struct InspectSummary: Equatable, Codable, Sendable {
         self.title = title
         self.author = author
         self.durationText = durationText
+        self.kind = kind
+        self.probeStatus = probeStatus
         self.formats = formats
         self.galleryItems = galleryItems
         self.collection = collection
+    }
+
+    public var isCollectionHint: Bool {
+        let lowerKind = kind.lowercased()
+        let lowerStatus = probeStatus.lowercased()
+        return lowerKind == "collection"
+            || lowerKind == "playlist"
+            || lowerStatus == "rejected_collection"
+    }
+
+    public func shouldFetchCollection(forURL rawURL: String) -> Bool {
+        if collection != nil { return false }
+        if isCollectionHint { return true }
+        return Self.urlSuggestsCollection(rawURL)
+    }
+
+    public static func urlSuggestsCollection(_ rawURL: String) -> Bool {
+        let lower = rawURL.lowercased()
+        guard let components = URLComponents(string: rawURL) else {
+            return lower.contains("list=") || lower.contains("?p=") || lower.contains("&p=")
+        }
+        let host = (components.host ?? "").lowercased()
+        let path = components.path.lowercased()
+        let queryNames = Set((components.queryItems ?? []).map { $0.name.lowercased() })
+        if host.contains("bilibili.com") && (queryNames.contains("p") || path.contains("/lists/") || host.hasPrefix("space.")) {
+            return true
+        }
+        if (host.contains("youtube.com") || host.contains("youtu.be")) && (queryNames.contains("list") || path.contains("/playlist")) {
+            return true
+        }
+        if path.contains("/playlist") || path.contains("/collection") {
+            return true
+        }
+        return false
+    }
+
+    public func mergingCollection(_ newCollection: CollectionSummary) -> InspectSummary {
+        let mergedTitle = (title.isEmpty || title == url) ? newCollection.title : title
+        let mergedSite = site.isEmpty ? newCollection.site : site
+        return InspectSummary(
+            url: url.isEmpty ? newCollection.url : url,
+            site: mergedSite,
+            title: mergedTitle,
+            author: author,
+            durationText: durationText,
+            kind: kind.isEmpty ? "collection" : kind,
+            probeStatus: probeStatus,
+            formats: formats,
+            galleryItems: galleryItems,
+            collection: newCollection
+        )
     }
 }
 
@@ -617,8 +716,18 @@ public struct TelegramScanResult: Equatable, Codable, Sendable {
 public enum PlatformAuthKind: String, Codable, Sendable, Equatable {
     case weixinZeroF12
     case qrLogin
+    case accountSignIn
+    case noLoginNeeded
     case telegramDual
     case gdriveWizard
+}
+
+public enum PlatformCategory: String, CaseIterable, Codable, Sendable, Identifiable {
+    case content
+    case cloudDrive
+    case cloudBackup
+
+    public var id: String { rawValue }
 }
 
 public enum AccountConnectionState: String, Codable, Sendable, Equatable {
@@ -633,6 +742,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
     public let nameZH: String
     public let nameEN: String
     public let symbolName: String
+    public let category: PlatformCategory
     public let authKind: PlatformAuthKind
     public var state: AccountConnectionState
     public var accountLabel: String
@@ -645,6 +755,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
         nameZH: String,
         nameEN: String,
         symbolName: String,
+        category: PlatformCategory = .content,
         authKind: PlatformAuthKind,
         state: AccountConnectionState = .disconnected,
         accountLabel: String = "",
@@ -657,6 +768,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
         self.nameZH = nameZH
         self.nameEN = nameEN
         self.symbolName = symbolName
+        self.category = category
         self.authKind = authKind
         self.state = state
         self.accountLabel = accountLabel
@@ -680,91 +792,101 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 nameZH: "微信视频号",
                 nameEN: "WeChat Channels",
                 symbolName: "play.rectangle.on.rectangle",
+                category: .content,
                 authKind: .weixinZeroF12,
                 state: .disconnected,
-                detailZH: "微信扫码一次即可解析视频号，免抓包",
-                detailEN: "One-time WeChat QR scan to save Channels videos"
+                detailZH: "微信扫码一次即可保存视频号",
+                detailEN: "One-time WeChat QR scan for Channels"
             ),
             PlatformAccountStatus(
                 key: "bilibili",
                 nameZH: "B站",
                 nameEN: "Bilibili",
                 symbolName: "tv",
+                category: .content,
                 authKind: .qrLogin,
                 state: .disconnected,
-                detailZH: "解锁 4K HDR、杜比音频与大会员清晰度",
-                detailEN: "Unlocks 4K HDR, Dolby Audio & VIP streams"
-            ),
-            PlatformAccountStatus(
-                key: "baidu",
-                nameZH: "百度网盘",
-                nameEN: "Baidu Pan",
-                symbolName: "cloud",
-                authKind: .qrLogin,
-                state: .disconnected,
-                detailZH: "浏览网盘分享目录并一键高速下载",
-                detailEN: "Browse shared folders and download quickly"
-            ),
-            PlatformAccountStatus(
-                key: "quark",
-                nameZH: "夸克网盘",
-                nameEN: "Quark Pan",
-                symbolName: "sparkles.rectangle.stack",
-                authKind: .qrLogin,
-                state: .disconnected,
-                detailZH: "扫码连接夸克网盘，浏览并下载分享文件",
-                detailEN: "QR sign-in to browse and save Quark shares"
-            ),
-            PlatformAccountStatus(
-                key: "pan123",
-                nameZH: "123云盘",
-                nameEN: "123Pan",
-                symbolName: "folder.badge.gearshape",
-                authKind: .qrLogin,
-                state: .disconnected,
-                detailZH: "支持 123云盘分享链接高速直连下载",
-                detailEN: "High-speed direct downloads for 123Pan shares"
-            ),
-            PlatformAccountStatus(
-                key: "pikpak",
-                nameZH: "PikPak",
-                nameEN: "PikPak",
-                symbolName: "bolt.horizontal.circle",
-                authKind: .qrLogin,
-                state: .disconnected,
-                detailZH: "解析海外云盘分享文件并支持离线直连",
-                detailEN: "Browse cloud shares with direct downloads"
-            ),
-            PlatformAccountStatus(
-                key: "mega",
-                nameZH: "Mega",
-                nameEN: "Mega",
-                symbolName: "lock.icloud",
-                authKind: .qrLogin,
-                state: .connected,
-                accountLabel: "",
-                detailZH: "公开加密分享链接免登录即可直接保存",
-                detailEN: "Encrypted public links work out of the box"
+                detailZH: "解锁 4K HDR、杜比音频与大会员",
+                detailEN: "Unlock 4K HDR, Dolby Audio & VIP"
             ),
             PlatformAccountStatus(
                 key: "telegram",
                 nameZH: "Telegram",
                 nameEN: "Telegram",
                 symbolName: "paperplane",
+                category: .content,
                 authKind: .telegramDual,
                 state: .needsSetup,
-                detailZH: "只读扫描频道、群组与收藏夹，不访问私聊",
-                detailEN: "Read-only channels, groups & Saved (no DMs)"
+                detailZH: "只读频道、群组与收藏夹，不读私聊",
+                detailEN: "Read-only channels, groups & Saved"
+            ),
+            PlatformAccountStatus(
+                key: "baidu",
+                nameZH: "百度网盘",
+                nameEN: "Baidu Pan",
+                symbolName: "cloud",
+                category: .cloudDrive,
+                authKind: .qrLogin,
+                state: .disconnected,
+                detailZH: "浏览分享目录并高速下载文件",
+                detailEN: "Browse shared folders & download"
+            ),
+            PlatformAccountStatus(
+                key: "quark",
+                nameZH: "夸克网盘",
+                nameEN: "Quark Pan",
+                symbolName: "sparkles.rectangle.stack",
+                category: .cloudDrive,
+                authKind: .qrLogin,
+                state: .disconnected,
+                detailZH: "扫码连接夸克，浏览下载分享",
+                detailEN: "QR sign-in to browse Quark shares"
+            ),
+            PlatformAccountStatus(
+                key: "pan123",
+                nameZH: "123云盘",
+                nameEN: "123Pan",
+                symbolName: "folder.badge.gearshape",
+                category: .cloudDrive,
+                authKind: .qrLogin,
+                state: .disconnected,
+                detailZH: "123云盘分享链接直连下载",
+                detailEN: "Direct downloads for 123Pan shares"
+            ),
+            PlatformAccountStatus(
+                key: "pikpak",
+                nameZH: "PikPak",
+                nameEN: "PikPak",
+                symbolName: "bolt.horizontal.circle",
+                category: .cloudDrive,
+                authKind: .accountSignIn,
+                state: .disconnected,
+                detailZH: "账号登录浏览海外云盘分享",
+                detailEN: "Account sign-in for cloud shares"
+            ),
+            PlatformAccountStatus(
+                key: "mega",
+                nameZH: "Mega",
+                nameEN: "Mega",
+                symbolName: "lock.icloud",
+                category: .cloudDrive,
+                authKind: .noLoginNeeded,
+                state: .connected,
+                accountLabel: "",
+                detailZH: "公开加密分享免登录即可保存",
+                detailEN: "Public links work without sign-in",
+                encryptedAtRest: false
             ),
             PlatformAccountStatus(
                 key: "gdrive",
                 nameZH: "Google Drive",
                 nameEN: "Google Drive",
                 symbolName: "externaldrive.badge.icloud",
+                category: .cloudBackup,
                 authKind: .gdriveWizard,
                 state: .needsSetup,
-                detailZH: "仅授权专属备份目录，自动同步下载记录",
-                detailEN: "Dedicated backup folder with automatic sync"
+                detailZH: "仅授权专属备份目录，自动同步",
+                detailEN: "Dedicated backup folder with sync"
             ),
         ]
     }
@@ -783,6 +905,8 @@ public struct QRLoginSessionState: Equatable, Codable, Sendable {
     public let platformKey: String
     public let platformTitle: String
     public let qrPayloadURL: String
+    public let sessionID: String
+    public let userCode: String
     public var phase: QRPollingPhase
     public var remainingSeconds: Int
     public var accountLabel: String
@@ -792,6 +916,8 @@ public struct QRLoginSessionState: Equatable, Codable, Sendable {
         platformKey: String,
         platformTitle: String,
         qrPayloadURL: String,
+        sessionID: String = "",
+        userCode: String = "",
         phase: QRPollingPhase = .loading,
         remainingSeconds: Int = 180,
         accountLabel: String = "",
@@ -800,6 +926,8 @@ public struct QRLoginSessionState: Equatable, Codable, Sendable {
         self.platformKey = platformKey
         self.platformTitle = platformTitle
         self.qrPayloadURL = qrPayloadURL
+        self.sessionID = sessionID
+        self.userCode = userCode
         self.phase = phase
         self.remainingSeconds = max(0, remainingSeconds)
         self.accountLabel = accountLabel
