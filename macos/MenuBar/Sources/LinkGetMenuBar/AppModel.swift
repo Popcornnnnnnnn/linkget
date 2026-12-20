@@ -40,11 +40,17 @@ final class AppModel: ObservableObject {
 
     // Core state & quick save
     @Published var state: MenuBarState
-    @Published var urlInput: String = ""
+    @Published var urlInput: String = "" {
+        didSet {
+            handleURLInputDidChange()
+        }
+    }
     @Published var options: QuickSaveOptions = QuickSaveOptions()
     @Published var showAdvancedOptions: Bool = false
     @Published var isDropTargeted: Bool = false
+    @Published var inspectedURL: String? = nil
     @Published var inspectSummary: InspectSummary?
+    @Published var inspectorTab: InboxInspectorTab = .formats
     @Published var activeDiagnosis: DiagnosisCard?
     @Published var statusBanner: String?
     @Published var isBusy: Bool = false
@@ -60,6 +66,7 @@ final class AppModel: ObservableObject {
     @Published var libraryQuery: String = ""
     @Published var librarySiteFilter: String = ""
     @Published var libraryFolderFilter: String = ""
+    @Published var librarySortOrder: LibrarySortOrder = .newest
     @Published var libraryGridMode: Bool = false
     @Published var selectedHistoryID: String?
 
@@ -93,7 +100,9 @@ final class AppModel: ObservableObject {
 
     // U09, U10, U17 Settings, Doctor, Help
     @Published var doctorStatus: DoctorStatus?
+    @Published var doctorLoadState: DoctorLoadState = .unknown
     @Published var resolvedCLIPath: String?
+    @Published var cliLoadState: DoctorLoadState = .unknown
     @Published var helpSearchQuery: String = ""
 
     var onOpenWorkspaceWindow: (() -> Void)?
@@ -103,6 +112,9 @@ final class AppModel: ObservableObject {
     private var clipboardTracker = ClipboardTracker(initialChangeCount: NSPasteboard.general.changeCount)
     private var clipboardTimer: Timer?
     private var qrCountdownTimer: Timer?
+    private var qrTask: Task<Void, Never>?
+    private var qrRequestID: UInt64 = 0
+    private var inspectRequestID: UInt64 = 0
     private let isHeadlessCapture: Bool
 
     init(isHeadlessCapture: Bool = false) {
@@ -113,7 +125,9 @@ final class AppModel: ObservableObject {
         self.options.folderPath = loadedSettings.defaultFolderPath
         self.options.subfolder = loadedSettings.defaultSubfolder
         self.options.proxy = loadedSettings.proxyOverride
-        self.resolvedCLIPath = CLIRunner.resolveBinary(overridePath: loadedSettings.cliPathOverride)?.path
+        let detectedPath = isHeadlessCapture ? nil : CLIRunner.resolveBinary(overridePath: loadedSettings.cliPathOverride)?.path
+        self.resolvedCLIPath = detectedPath
+        self.cliLoadState = isHeadlessCapture ? .unknown : (detectedPath != nil ? .ready : .failed)
 
         if !isHeadlessCapture {
             self.isOnboardingVisible = !loadedSettings.hasCompletedOnboarding
@@ -133,6 +147,103 @@ final class AppModel: ObservableObject {
 
     var detectedInputLink: DetectedLink? {
         LinkDetector.detect(in: urlInput)
+    }
+
+    var currentNormalizedURL: String {
+        detectedInputLink?.url ?? urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var isInspectBoundToCurrentURL: Bool {
+        guard let summary = inspectSummary, let bound = inspectedURL, !bound.isEmpty else {
+            return false
+        }
+        return currentNormalizedURL == bound && (
+            !summary.formats.isEmpty
+            || !summary.galleryItems.isEmpty
+            || !(summary.collection?.episodes.isEmpty ?? true)
+        )
+    }
+
+    var availableInspectorTabs: [InboxInspectorTab] {
+        guard isInspectBoundToCurrentURL, let summary = inspectSummary else { return [] }
+        var tabs: [InboxInspectorTab] = []
+        if !summary.formats.isEmpty { tabs.append(.formats) }
+        if !summary.galleryItems.isEmpty { tabs.append(.gallery) }
+        if let col = summary.collection, !col.episodes.isEmpty { tabs.append(.collection) }
+        return tabs
+    }
+
+    var filteredCollectionEpisodes: [CollectionEpisode] {
+        guard let collection = inspectSummary?.collection else { return [] }
+        let q = collectionFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return collection.episodes.filter { ep in
+            if collectionAfterCurrent, let cur = collection.currentIndex, ep.index < cur {
+                return false
+            }
+            if !q.isEmpty && !ep.title.lowercased().contains(q) {
+                return false
+            }
+            return true
+        }
+    }
+
+    var effectiveSelectedEpisodeIndices: Set<Int> {
+        let visible = Set(filteredCollectionEpisodes.map(\.index))
+        return selectedEpisodeIndices.intersection(visible)
+    }
+
+    var canStartQuickSave: Bool {
+        guard !currentNormalizedURL.isEmpty else { return false }
+        guard isInspectBoundToCurrentURL, let summary = inspectSummary else { return true }
+        switch inspectorTab {
+        case .gallery where !summary.galleryItems.isEmpty:
+            return !selectedGalleryIndices.isEmpty
+        case .collection where !(summary.collection?.episodes.isEmpty ?? true):
+            return !effectiveSelectedEpisodeIndices.isEmpty
+        default:
+            return true
+        }
+    }
+
+    var primarySaveButtonTitle: String {
+        guard isInspectBoundToCurrentURL, let summary = inspectSummary else {
+            return t(.startSave)
+        }
+        switch inspectorTab {
+        case .collection where !(summary.collection?.episodes.isEmpty ?? true):
+            let count = effectiveSelectedEpisodeIndices.count
+            if count == 0 {
+                return lang.isChinese ? "请选择分集" : "Select Episodes"
+            }
+            return lang.isChinese ? "保存所选 \(count) 集" : "Save \(count) Episodes"
+        case .gallery where !summary.galleryItems.isEmpty:
+            let count = selectedGalleryIndices.count
+            if count == 0 {
+                return lang.isChinese ? "请选择图片" : "Select Items"
+            }
+            return lang.isChinese ? "保存所选 \(count) 张" : "Save \(count) Items"
+        default:
+            return t(.startSave)
+        }
+    }
+
+    private func handleURLInputDidChange() {
+        let current = currentNormalizedURL
+        if let bound = inspectedURL, bound != current {
+            clearBoundInspection()
+        }
+    }
+
+    func clearBoundInspection() {
+        inspectRequestID &+= 1
+        inspectedURL = nil
+        inspectSummary = nil
+        inspectorTab = .formats
+        selectedFormatID = ""
+        selectedGalleryIndices = []
+        selectedEpisodeIndices = []
+        collectionFilter = ""
+        collectionAfterCurrent = false
     }
 
     var badgeCount: Int {
@@ -158,7 +269,15 @@ final class AppModel: ObservableObject {
     }
 
     var filteredLibraryEntries: [HistoryEntry] {
-        state.filteredHistory(query: libraryQuery, site: librarySiteFilter, folder: libraryFolderFilter)
+        let base = state.filteredHistory(query: libraryQuery, site: librarySiteFilter, folder: libraryFolderFilter)
+        switch librarySortOrder {
+        case .newest:
+            return base
+        case .largest:
+            return base.sorted { ($0.filesizeBytes ?? 0) > ($1.filesizeBytes ?? 0) }
+        case .title:
+            return base.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        }
     }
 
     var availableLibrarySites: [String] {
@@ -184,7 +303,10 @@ final class AppModel: ObservableObject {
     }
 
     func refreshCLIResolution() {
-        resolvedCLIPath = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride)?.path
+        guard !isHeadlessCapture else { return }
+        let path = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride)?.path
+        resolvedCLIPath = path
+        cliLoadState = path != nil ? .ready : .failed
     }
 
     func saveSettings() {
@@ -363,8 +485,8 @@ final class AppModel: ObservableObject {
     // MARK: - Quick Save, Inspect, QR, Diagnosis
 
     func startQuickSave(overrideMode: QuickSaveMode? = nil) {
-        let targetRaw = detectedInputLink?.url ?? urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !targetRaw.isEmpty else { return }
+        let targetRaw = currentNormalizedURL
+        guard !targetRaw.isEmpty, canStartQuickSave else { return }
 
         if let detected = detectedInputLink {
             if detected.kind == .torrentFile {
@@ -383,11 +505,47 @@ final class AppModel: ObservableObject {
         if effectiveOptions.proxy.isEmpty {
             effectiveOptions.proxy = state.settings.proxyOverride
         }
-        if !selectedFormatID.isEmpty {
-            effectiveOptions.selectedFormatID = selectedFormatID
+
+        let bound = isInspectBoundToCurrentURL
+        if bound,
+           inspectorTab == .collection,
+           let collection = inspectSummary?.collection,
+           !collection.episodes.isEmpty {
+            let selected = effectiveSelectedEpisodeIndices
+            guard !selected.isEmpty else { return }
+            let selectSpec = ByteFormatting.compactIndexRange(selected)
+            let effectiveFolder = effectiveOptions.destination == .folder
+                ? (effectiveOptions.folderPath.isEmpty ? state.settings.defaultFolderPath : effectiveOptions.folderPath)
+                : ""
+            do {
+                let args = try CommandBuilder.buildCollectionDownloadArguments(
+                    url: targetRaw,
+                    filter: collectionFilter,
+                    afterCurrent: collectionAfterCurrent,
+                    select: selectSpec,
+                    folderPath: effectiveFolder
+                )
+                runDedicatedTransfer(
+                    url: targetRaw,
+                    title: "\(collection.title) (\(selected.count))",
+                    site: detectedInputLink?.site ?? collection.site,
+                    arguments: args
+                )
+            } catch {
+                statusBanner = error.localizedDescription
+            }
+            return
         }
-        if !selectedGalleryIndices.isEmpty {
+
+        if bound && inspectorTab == .gallery && !selectedGalleryIndices.isEmpty {
             effectiveOptions.selectedItems = ByteFormatting.compactIndexRange(selectedGalleryIndices)
+            effectiveOptions.selectedFormatID = ""
+        } else if bound && !selectedFormatID.isEmpty {
+            effectiveOptions.selectedFormatID = selectedFormatID
+            effectiveOptions.selectedItems = ""
+        } else {
+            effectiveOptions.selectedFormatID = ""
+            effectiveOptions.selectedItems = ""
         }
 
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
@@ -406,8 +564,8 @@ final class AppModel: ObservableObject {
 
         let taskItem = state.enqueueTask(
             url: targetRaw,
-            title: inspectSummary?.title ?? targetRaw,
-            site: detectedInputLink?.site ?? inspectSummary?.site ?? "Web",
+            title: bound ? (inspectSummary?.title ?? targetRaw) : targetRaw,
+            site: detectedInputLink?.site ?? (bound ? inspectSummary?.site : nil) ?? "Web",
             mode: effectiveOptions.mode
         )
         activeDiagnosis = nil
@@ -488,12 +646,14 @@ final class AppModel: ObservableObject {
     }
 
     func runInspect() async {
-        let targetRaw = detectedInputLink?.url ?? urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetRaw = currentNormalizedURL
         guard !targetRaw.isEmpty else { return }
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             return
         }
+        inspectRequestID &+= 1
+        let reqID = inspectRequestID
         do {
             let args = try CommandBuilder.buildInspectArguments(url: targetRaw)
             isBusy = true
@@ -503,16 +663,28 @@ final class AppModel: ObservableObject {
                 arguments: args,
                 proxyOverride: state.settings.proxyOverride
             )
+            guard reqID == inspectRequestID, currentNormalizedURL == targetRaw else { return }
             guard result.exitCode == 0 else {
                 activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: targetRaw, lang: lang)
                 return
             }
             let summary = try JSONParsers.parseInspectJSON(result.stdout)
+            guard reqID == inspectRequestID, currentNormalizedURL == targetRaw else { return }
             inspectSummary = summary
+            inspectedURL = targetRaw
             selectedFormatID = summary.formats.first?.id ?? ""
             selectedGalleryIndices = Set(summary.galleryItems.map(\.index))
+            selectedEpisodeIndices = Set(summary.collection?.episodes.map(\.index) ?? [])
+            if !summary.formats.isEmpty {
+                inspectorTab = .formats
+            } else if !summary.galleryItems.isEmpty {
+                inspectorTab = .gallery
+            } else if !(summary.collection?.episodes.isEmpty ?? true) {
+                inspectorTab = .collection
+            }
             activeDiagnosis = nil
         } catch {
+            guard reqID == inspectRequestID else { return }
             activeDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetRaw, lang: lang)
         }
     }
@@ -801,25 +973,40 @@ final class AppModel: ObservableObject {
     }
 
     func startQRLogin(for platformKey: String) {
+        qrTask?.cancel()
+        qrTask = nil
+        qrCountdownTimer?.invalidate()
+        qrCountdownTimer = nil
+        qrRequestID &+= 1
+        let requestID = qrRequestID
+
         let account = accounts.first(where: { $0.key == platformKey })
         let title = account?.displayName(lang: lang) ?? platformKey
-        let fallbackPayload = "https://linkget.local/qr-login/\(platformKey)?ts=\(Int(Date().timeIntervalSince1970))"
+
         qrSession = QRLoginSessionState(
             platformKey: platformKey,
             platformTitle: title,
-            qrPayloadURL: fallbackPayload,
-            phase: .waiting,
-            remainingSeconds: 180
+            qrPayloadURL: "",
+            phase: .loading,
+            remainingSeconds: 0
         )
         activeSheet = .qrLogin(platformKey: platformKey)
-        startQRCountdown()
 
-        guard !isHeadlessCapture,
-              let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
+        guard !isHeadlessCapture else { return }
+
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
+            qrSession = QRLoginSessionState(
+                platformKey: platformKey,
+                platformTitle: title,
+                qrPayloadURL: "",
+                phase: .failed,
+                remainingSeconds: 0,
+                errorMessage: lang.isChinese ? "未检测到 LinkGet 引擎，请先前往「设置与体检」检查环境。" : "LinkGet engine not detected. Open Settings to check your environment."
+            )
             return
         }
 
-        Task { [weak self] in
+        qrTask = Task { [weak self] in
             guard let self else { return }
             let args: [String]
             if platformKey == "bilibili" {
@@ -829,19 +1016,63 @@ final class AppModel: ObservableObject {
             } else if let panArgs = try? CommandBuilder.buildPanLoginQRArguments(provider: platformKey, noPoll: true) {
                 args = panArgs
             } else {
-                return
-            }
-            if let res = try? await self.runner.run(executable: executable, arguments: args),
-               res.exitCode == 0,
-               let dict = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
-               let qrURL = (dict["qr_url"] ?? dict["url"]) as? String,
-               !qrURL.isEmpty {
+                guard requestID == self.qrRequestID, !Task.isCancelled else { return }
                 self.qrSession = QRLoginSessionState(
                     platformKey: platformKey,
                     platformTitle: title,
-                    qrPayloadURL: qrURL,
-                    phase: .waiting,
-                    remainingSeconds: 180
+                    qrPayloadURL: "",
+                    phase: .failed,
+                    remainingSeconds: 0,
+                    errorMessage: self.lang.isChinese ? "暂不支持该平台的扫码登录" : "QR sign-in is not available for this platform."
+                )
+                return
+            }
+
+            do {
+                let res = try await self.runner.run(
+                    executable: executable,
+                    arguments: args,
+                    proxyOverride: self.state.settings.proxyOverride
+                )
+                guard requestID == self.qrRequestID, !Task.isCancelled else { return }
+                if res.exitCode == 0,
+                   let dict = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
+                   let qrURL = (dict["qr_url"] ?? dict["url"]) as? String {
+                    let trimmed = qrURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let session = QRLoginSessionState(
+                        platformKey: platformKey,
+                        platformTitle: title,
+                        qrPayloadURL: trimmed,
+                        phase: .waiting,
+                        remainingSeconds: (dict["expires_in"] as? Int) ?? 180
+                    )
+                    if session.hasValidPayload {
+                        self.qrSession = session
+                        self.startQRCountdown()
+                        return
+                    }
+                }
+                let rawErr = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanErr = rawErr.isEmpty
+                    ? (self.lang.isChinese ? "未能获取到有效的登录二维码，请稍后重试。" : "Could not fetch a valid QR code. Please retry.")
+                    : LinkDetector.redactSensitive(rawErr)
+                self.qrSession = QRLoginSessionState(
+                    platformKey: platformKey,
+                    platformTitle: title,
+                    qrPayloadURL: "",
+                    phase: .failed,
+                    remainingSeconds: 0,
+                    errorMessage: cleanErr
+                )
+            } catch {
+                guard requestID == self.qrRequestID, !Task.isCancelled else { return }
+                self.qrSession = QRLoginSessionState(
+                    platformKey: platformKey,
+                    platformTitle: title,
+                    qrPayloadURL: "",
+                    phase: .failed,
+                    remainingSeconds: 0,
+                    errorMessage: LinkDetector.redactSensitive(error.localizedDescription)
                 )
             }
         }
@@ -853,11 +1084,13 @@ final class AppModel: ObservableObject {
         qrCountdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, var session = self.qrSession else { return }
-                if session.phase == .confirmed || session.phase == .expired { return }
+                if session.phase != .waiting && session.phase != .scanned { return }
                 if session.remainingSeconds > 0 {
                     session.remainingSeconds -= 1
                 } else {
                     session.phase = .expired
+                    self.qrCountdownTimer?.invalidate()
+                    self.qrCountdownTimer = nil
                 }
                 self.qrSession = session
             }
@@ -865,9 +1098,20 @@ final class AppModel: ObservableObject {
     }
 
     func dismissActiveSheet() {
+        qrTask?.cancel()
+        qrTask = nil
+        qrRequestID &+= 1
         qrCountdownTimer?.invalidate()
         qrCountdownTimer = nil
         activeSheet = nil
+    }
+
+    func disconnectAccount(key: String) {
+        if let idx = accounts.firstIndex(where: { $0.key == key }) {
+            let nextState: AccountConnectionState = (accounts[idx].authKind == .telegramDual || accounts[idx].authKind == .gdriveWizard) ? .needsSetup : .disconnected
+            accounts[idx].state = nextState
+            accounts[idx].accountLabel = ""
+        }
     }
 
     func saveTelegramWizardCredentials() async {
@@ -1043,12 +1287,14 @@ final class AppModel: ObservableObject {
 
     func runDoctor() async {
         refreshCLIResolution()
+        doctorLoadState = .checking
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             doctorStatus = DoctorStatus(
                 healthy: false,
                 version: "",
-                checks: [DoctorCheck(name: "linkget", ok: false, detail: "Not found")]
+                checks: [DoctorCheck(name: "linkget", ok: false, detail: lang.isChinese ? "未检测到可执行文件" : "Binary not found")]
             )
+            doctorLoadState = .failed
             return
         }
         isBusy = true
@@ -1056,20 +1302,24 @@ final class AppModel: ObservableObject {
         do {
             let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildDoctorArguments())
             if result.exitCode == 0 {
-                doctorStatus = try JSONParsers.parseDoctorJSON(result.stdout)
+                let parsed = try JSONParsers.parseDoctorJSON(result.stdout)
+                doctorStatus = parsed
+                doctorLoadState = parsed.healthy ? .ready : .failed
             } else {
                 doctorStatus = DoctorStatus(
                     healthy: false,
                     version: "",
-                    checks: [DoctorCheck(name: "doctor", ok: false, detail: result.stderr)]
+                    checks: [DoctorCheck(name: "doctor", ok: false, detail: LinkDetector.redactSensitive(result.stderr))]
                 )
+                doctorLoadState = .failed
             }
         } catch {
             doctorStatus = DoctorStatus(
                 healthy: false,
                 version: "",
-                checks: [DoctorCheck(name: "doctor", ok: false, detail: error.localizedDescription)]
+                checks: [DoctorCheck(name: "doctor", ok: false, detail: LinkDetector.redactSensitive(error.localizedDescription))]
             )
+            doctorLoadState = .failed
         }
     }
 
@@ -1091,15 +1341,15 @@ final class AppModel: ObservableObject {
     func commandPaletteItems(matching query: String) -> [PaletteItem] {
         var items: [PaletteItem] = []
 
-        // Navigation
-        for section in WorkspaceSection.allCases {
+        // Navigation (compact single-line rows with ⌘1-⌘6 shortcuts)
+        for (idx, section) in WorkspaceSection.allCases.enumerated() {
             items.append(PaletteItem(
                 id: "nav-\(section.rawValue)",
                 group: .paletteGroupNavigation,
                 title: section.title(lang: lang),
-                subtitle: lang.isChinese ? "LinkGet 工作区" : "LinkGet Workspace",
+                subtitle: "",
                 symbol: section.symbolName,
-                shortcut: nil,
+                shortcut: "⌘\(idx + 1)",
                 action: { [weak self] in
                     self?.openWorkspace(section: section)
                     self?.isCommandPaletteOpen = false
@@ -1112,7 +1362,7 @@ final class AppModel: ObservableObject {
             id: "act-qr",
             group: .paletteGroupActions,
             title: t(.paletteActionScanQR),
-            subtitle: "linkget qr --clipboard --json",
+            subtitle: lang.isChinese ? "识别剪贴板图片中的链接" : "Decode link from clipboard image",
             symbol: "qrcode.viewfinder",
             shortcut: nil,
             action: { [weak self] in
@@ -1124,7 +1374,7 @@ final class AppModel: ObservableObject {
             id: "act-doctor",
             group: .paletteGroupActions,
             title: t(.paletteActionDoctor),
-            subtitle: "linkget doctor --json",
+            subtitle: lang.isChinese ? "检测核心组件与网络状态" : "Verify tools & network health",
             symbol: "stethoscope",
             shortcut: nil,
             action: { [weak self] in
@@ -1137,7 +1387,7 @@ final class AppModel: ObservableObject {
             id: "act-pan-build",
             group: .paletteGroupActions,
             title: t(.paletteActionBuildPan),
-            subtitle: "linkget pan build --json",
+            subtitle: lang.isChinese ? "自动安装或修复网盘下载组件" : "Install or repair cloud engine",
             symbol: "hammer",
             shortcut: nil,
             action: { [weak self] in
@@ -1247,6 +1497,7 @@ final class AppModel: ObservableObject {
     func shutdownAndQuit() {
         clipboardTimer?.invalidate()
         qrCountdownTimer?.invalidate()
+        qrTask?.cancel()
         hotkeyManager.unregister()
         runner.cancelAll()
         NSApplication.shared.terminate(nil)
@@ -1263,6 +1514,8 @@ final class AppModel: ObservableObject {
         model.state.settings.launchAtLogin = true
         model.state.settings.proxyOverride = "http://127.0.0.1:7890"
         model.resolvedCLIPath = "/opt/homebrew/bin/linkget"
+        model.cliLoadState = .ready
+        model.doctorLoadState = .ready
 
         model.urlInput = "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"
         model.state.recordClipboardDetection(DetectedLink(
@@ -1272,15 +1525,15 @@ final class AppModel: ObservableObject {
             passcode: "lg26"
         ))
 
-        // Formats + Gallery + Collection
+        // Formats + Gallery + Collection (bound to active URL)
         model.inspectSummary = InspectSummary(
             url: model.urlInput,
             site: "Bilibili",
-            title: zh ? "【4K HDR 杜比视界】极简设计系统与 SwiftUI 架构精讲 · 全 5 集" : "[4K HDR Dolby] Minimal Design Systems & SwiftUI Architecture · Ep 2/5",
+            title: zh ? "【4K HDR 杜比视界】极简设计系统与 SwiftUI 架构精讲 · 全 4 集" : "[4K HDR Dolby] Minimal Design Systems & SwiftUI Architecture · Ep 2/4",
             author: zh ? "设计工程实验室" : "Design Engineering Lab",
             durationText: "18:42",
             formats: [
-                FormatEntry(id: "4k-hdr", label: "4K UHD", height: 2160, fps: 60, vcodec: "HEVC", hdrTag: "Dolby Vision", filesizeBytes: 412_800_000, isRecommended: true),
+                FormatEntry(id: "4k-hdr", label: "4K UHD", height: 2160, fps: 60, vcodec: "HEVC", hdrTag: "Dolby", filesizeBytes: 412_800_000, isRecommended: true),
                 FormatEntry(id: "1080p60", label: "1080p High", height: 1080, fps: 60, vcodec: "H.264", hdrTag: nil, filesizeBytes: 168_400_000),
                 FormatEntry(id: "1080p-av1", label: "1080p AV1", height: 1080, fps: 60, vcodec: "AV1", hdrTag: "HDR10", filesizeBytes: 112_900_000),
                 FormatEntry(id: "audio-flac", label: "Hi-Res FLAC", height: nil, fps: nil, vcodec: "FLAC", hdrTag: nil, filesizeBytes: 48_200_000),
@@ -1288,7 +1541,7 @@ final class AppModel: ObservableObject {
             galleryItems: [
                 GalleryMediaItem(index: 1, label: zh ? "封面原图" : "Cover Art", mediaType: "photo", dimensions: "3840×2160", accentHex: "#5E6AD2"),
                 GalleryMediaItem(index: 2, label: zh ? "色彩令牌表" : "Color Tokens", mediaType: "photo", dimensions: "2880×1800", accentHex: "#46A758"),
-                GalleryMediaItem(index: 3, label: zh ? "动效曲线" : "Motion Spec", mediaType: "gif", dimensions: "1280×720", accentHex: "#E5A00D"),
+                GalleryMediaItem(index: 3, label: zh ? "动效演示" : "Motion Demo", mediaType: "gif", dimensions: "1280×720", accentHex: "#E5A00D"),
                 GalleryMediaItem(index: 4, label: zh ? "深浅对比" : "Dark / Light", mediaType: "photo", dimensions: "3200×1800", accentHex: "#5E6AD2"),
                 GalleryMediaItem(index: 5, label: zh ? "架构图" : "Architecture", mediaType: "photo", dimensions: "2560×1440", accentHex: "#6D78E0"),
                 GalleryMediaItem(index: 6, label: zh ? "快捷键卡片" : "Shortcut Card", mediaType: "photo", dimensions: "2400×1500", accentHex: "#46A758"),
@@ -1300,12 +1553,14 @@ final class AppModel: ObservableObject {
                 currentIndex: 2,
                 episodes: [
                     CollectionEpisode(index: 1, title: zh ? "01. 为什么桌面工具需要克制的视觉层级" : "01. Why Desktop Tools Need Restrained Hierarchy", durationText: "14:20"),
-                    CollectionEpisode(index: 2, title: zh ? "02. 黑曜石暗色与 1px 发丝边框实战" : "02. Obsidian Dark & 1px Whisper Hairlines", durationText: "18:42", isCurrent: true),
+                    CollectionEpisode(index: 2, title: zh ? "02. 深色层级与 1px 发丝边框实战" : "02. Dark Luminance & 1px Whisper Hairlines", durationText: "18:42", isCurrent: true),
                     CollectionEpisode(index: 3, title: zh ? "03. 菜单栏双形态窗口架构与快捷键" : "03. Dual-Form Menu Bar Architecture & Hotkeys", durationText: "21:15"),
-                    CollectionEpisode(index: 4, title: zh ? "04. Apple Vision 二维码与 Keychain 加密" : "04. Apple Vision QR & Keychain Encryption", durationText: "16:08"),
+                    CollectionEpisode(index: 4, title: zh ? "04. 二维码识别与本机钥匙串安全" : "04. QR Detection & Keychain Security", durationText: "16:08"),
                 ]
             )
         )
+        model.inspectedURL = model.urlInput
+        model.inspectorTab = .formats
         model.selectedFormatID = "4k-hdr"
         model.selectedGalleryIndices = [1, 2, 4, 5]
         model.selectedEpisodeIndices = [2, 3, 4]
@@ -1316,7 +1571,7 @@ final class AppModel: ObservableObject {
             DownloadTaskItem(
                 id: "t-run-1",
                 url: "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
-                title: zh ? "02. 黑曜石暗色与 1px 发丝边框实战 (4K HDR)" : "02. Obsidian Dark & 1px Hairlines (4K HDR)",
+                title: zh ? "02. 深色层级与 1px 发丝边框实战 (4K HDR)" : "02. Dark Luminance & 1px Hairlines (4K HDR)",
                 site: "Bilibili",
                 mode: .video,
                 status: .running,
@@ -1355,43 +1610,43 @@ final class AppModel: ObservableObject {
         model.state.replaceHistory([
             HistoryEntry(
                 id: "h-1",
-                title: zh ? "为什么顶级 macOS 工具选择黑曜石暗色与发丝边框" : "Why Top macOS Tools Choose Obsidian Dark & Hairlines",
+                title: zh ? "为什么顶级 macOS 工具选择克制的深色层级与发丝边框" : "Why Top macOS Tools Choose Restrained Dark Surfaces & Hairlines",
                 site: "X",
                 url: "https://x.com/linear_craft/status/19001234",
                 author: "@linear_craft",
                 mediaType: "article",
                 folder: zh ? "设计参考" : "Design Craft",
                 status: "completed",
-                qualitySummary: "Markdown + 6 Images",
+                qualitySummary: zh ? "离线图文 · 6 图" : "Offline Article · 6 Images",
                 durationSeconds: nil,
                 filesizeBytes: 4_390_000,
                 outputPath: "~/Downloads/LinkGet/articles/obsidian-dark.md",
                 createdAt: "2026-12-20 22:14",
                 previewMarkdown: zh
-                    ? "# 黑曜石暗色的克制哲学\n\n优秀的桌面应用应该退居内容之后。通过 `#08090A` 画布、`#121316` 主表面与 `8%` 透明发丝边框建立清晰层级，同时将高亮主色 `#5E6AD2` 严格保留给焦点与主操作。\n\n- 所有进度、速率、时长强制使用等宽数字\n- 严格遵循 4 / 6 / 8 / 12 圆角阶梯"
-                    : "# The Restraint of Obsidian Dark\n\nGreat desktop tools step back behind the user's content. Combine `#08090A` canvas, `#121316` primary surfaces, and `8%` hairline borders while reserving `#5E6AD2` strictly for focus and primary actions.\n\n- Enforce monospaced digits on every metric\n- Follow a strict 4 / 6 / 8 / 12 radius ladder",
+                    ? "# 克制的桌面设计哲学\n\n优秀的桌面应用应该退居内容之后。通过深色画布、微浮卡片与 `1px` 发丝边框建立清晰层级，同时将**靛蓝主色**严格保留给焦点与主操作。\n\n- 所有进度、速率、时长强制使用等宽数字\n- 严格遵循 `4 / 6 / 8 / 12` 圆角阶梯\n- 离线文章与图片完整保存在本地，随时可查"
+                    : "# The Restraint of Desktop Craft\n\nGreat desktop tools step back behind the user's content. Combine layered surfaces with `1px` hairline borders while reserving **Indigo** strictly for focus and primary actions.\n\n- Enforce monospaced digits on every live metric\n- Follow a strict `4 / 6 / 8 / 12` radius ladder\n- Archive articles and images locally for instant offline reading",
                 transcriptSummary: zh
-                    ? "核心提炼：1) 色彩层级优于装饰渐变；2) 信息密度高但保持 8pt 呼吸留白；3) 快捷键与命令面板显著降低操作摩擦。"
-                    : "Key takeaways: 1) Luminance hierarchy beats decorative gradients; 2) High density with crisp 8pt breathing room; 3) Global hotkeys & ⌘K minimize friction."
+                    ? "核心提炼：1) 亮度层级优于装饰渐变；2) 信息密度高但保持清晰留白；3) 快捷键与命令面板显著降低操作摩擦。"
+                    : "Key takeaways: 1) Luminance hierarchy beats decorative gradients; 2) High density with crisp breathing room; 3) Global hotkeys & ⌘K minimize friction."
             ),
             HistoryEntry(
                 id: "h-2",
-                title: zh ? "【AI阅读】WWDC 演讲：SwiftUI 高性能渲染与并发模型" : "[AI Read] High-Performance SwiftUI Rendering & Concurrency",
+                title: zh ? "【AI 阅读】WWDC 演讲：SwiftUI 高性能渲染与并发模型" : "[AI Read] High-Performance SwiftUI Rendering & Concurrency",
                 site: "YouTube",
                 url: "https://www.youtube.com/watch?v=swiftui_perf",
                 author: "Apple Developer",
                 mediaType: "read",
                 folder: zh ? "工程研究" : "Engineering",
                 status: "completed",
-                qualitySummary: "Whisper ASR + 12 Keyframes",
+                qualitySummary: zh ? "语音转写 · 12 张关键帧" : "Transcript · 12 Keyframes",
                 durationSeconds: 1845,
                 filesizeBytes: 18_400_000,
                 outputPath: "~/Downloads/LinkGet/reads/swiftui-perf.md",
                 createdAt: "2026-12-20 19:40",
                 previewMarkdown: nil,
                 transcriptSummary: zh
-                    ? "[00:02:14] 避免在主线程同步阻塞 Subprocess 输出。\n[00:11:30] 使用结构化值类型承载纯状态机，配合单向数据流让 XCTest 离线覆盖率达到 100%。\n[00:24:05] 等宽数字消除进度条更新时的水平抖动。"
-                    : "[00:02:14] Never block the main thread reading subprocess pipes.\n[00:11:30] Model pure state transitions in value types for 100% offline XCTest coverage.\n[00:24:05] Monospaced digits eliminate horizontal jitter during live progress updates."
+                    ? "[00:02:14] 避免在主线程同步阻塞子进程输出。\n[00:11:30] 使用结构化值类型承载状态流转，保持界面响应流畅。\n[00:24:05] 等宽数字消除进度条更新时的水平抖动。"
+                    : "[00:02:14] Never block the main thread reading subprocess pipes.\n[00:11:30] Model pure state transitions in value types for smooth rendering.\n[00:24:05] Monospaced digits eliminate horizontal jitter during live progress updates."
             ),
             HistoryEntry(
                 id: "h-3",
@@ -1417,7 +1672,7 @@ final class AppModel: ObservableObject {
                 mediaType: "article",
                 folder: zh ? "工程研究" : "Engineering",
                 status: "completed",
-                qualitySummary: "Offline Bundle",
+                qualitySummary: zh ? "离线包" : "Offline Bundle",
                 durationSeconds: nil,
                 filesizeBytes: 2_890_000,
                 outputPath: "~/Downloads/LinkGet/wechat/local-first.md",
@@ -1471,15 +1726,15 @@ final class AppModel: ObservableObject {
         )
         model.selectedTgIndices = [1, 3]
 
-        // Accounts live state
+        // Accounts live state (clean localized labels)
         model.accounts = PlatformAccountStatus.defaultCatalog()
-        model.updateAccount(key: "weixin", state: .connected, label: zh ? "腾讯元宝 · 已加密" : "Yuanbao · Encrypted")
-        model.updateAccount(key: "bilibili", state: .connected, label: "UID 104829 · 4K VIP")
-        model.updateAccount(key: "baidu", state: .connected, label: "SVIP · Keychain")
-        model.updateAccount(key: "quark", state: .connected, label: "Quark · Active")
+        model.updateAccount(key: "weixin", state: .connected, label: zh ? "腾讯元宝 · 已授权" : "Yuanbao · Active")
+        model.updateAccount(key: "bilibili", state: .connected, label: zh ? "大会员 · 4K HDR" : "VIP · 4K HDR")
+        model.updateAccount(key: "baidu", state: .connected, label: zh ? "超级会员 · 已连接" : "SVIP · Active")
+        model.updateAccount(key: "quark", state: .connected, label: zh ? "夸克 · 已连接" : "Quark · Active")
         model.updateAccount(key: "mega", state: .connected, label: zh ? "公开链接就绪" : "Public Share Ready")
         model.updateAccount(key: "telegram", state: .needsSetup, label: "")
-        model.updateAccount(key: "gdrive", state: .connected, label: "drive.file PKCE")
+        model.updateAccount(key: "gdrive", state: .connected, label: zh ? "专属目录 · 已同步" : "Backup Folder · Active")
 
         // Doctor status
         model.doctorStatus = DoctorStatus(
@@ -1492,10 +1747,22 @@ final class AppModel: ObservableObject {
                 DoctorCheck(name: "yt-dlp", ok: true, detail: "2026.12.18 · Latest"),
                 DoctorCheck(name: "gallery-dl", ok: true, detail: "1.29.4 · Ready"),
                 DoctorCheck(name: "deno", ok: true, detail: "2.2.1 · JS Runtime"),
-                DoctorCheck(name: "linkget-pan", ok: true, detail: "Go pan-engine · Cloud/BT/TG"),
+                DoctorCheck(name: "linkget-pan", ok: true, detail: zh ? "网盘与磁力引擎就绪" : "Cloud & Magnet engine ready"),
             ]
         )
 
+        return model
+    }
+
+    static func makeEmptySample(lang: ResolvedLanguage, theme: AppThemeMode) -> AppModel {
+        let model = AppModel(isHeadlessCapture: true)
+        model.state.settings.language = lang.isChinese ? .zh : .en
+        model.state.settings.theme = theme
+        model.state.settings.hasCompletedOnboarding = true
+        model.resolvedCLIPath = nil
+        model.cliLoadState = .failed
+        model.doctorLoadState = .unknown
+        model.doctorStatus = nil
         return model
     }
 }

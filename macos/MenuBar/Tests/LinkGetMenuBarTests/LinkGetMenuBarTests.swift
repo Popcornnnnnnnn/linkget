@@ -149,6 +149,18 @@ final class LinkGetMenuBarTests: XCTestCase {
             "https://www.bilibili.com/video/BV1xx411c7mD",
         ])
 
+        let listDownloadArgs = try CommandBuilder.buildCollectionDownloadArguments(
+            url: "https://www.bilibili.com/video/BV1xx411c7mD",
+            filter: "SwiftUI",
+            afterCurrent: true,
+            select: "2-4",
+            folderPath: "/tmp/episodes"
+        )
+        XCTAssertEqual(listDownloadArgs, [
+            "list", "--json", "--download", "--filter", "SwiftUI", "--after-current", "--select", "2-4",
+            "--folder", "/tmp/episodes", "--", "https://www.bilibili.com/video/BV1xx411c7mD",
+        ])
+
         let panArgs = try CommandBuilder.buildPanListArguments(
             url: "https://pan.baidu.com/s/1abc",
             passcode: "ab12",
@@ -253,9 +265,54 @@ final class LinkGetMenuBarTests: XCTestCase {
         let weixinDiag = ErrorDiagnoser.diagnose(rawError: "weixin hy_token missing", lang: .zh)
         XCTAssertEqual(weixinDiag.code, "weixin_hy_token_missing")
         XCTAssertEqual(weixinDiag.fixAction, .loginWeixin)
+        XCTAssertEqual(weixinDiag.primaryActionLabel(lang: .zh), "登录腾讯元宝")
+
+        let proxyDiag = ErrorDiagnoser.diagnose(rawError: "connection timed out", url: "https://www.youtube.com/watch?v=1", lang: .zh)
+        XCTAssertEqual(proxyDiag.code, "proxy_overseas_timeout")
+        XCTAssertEqual(proxyDiag.primaryActionLabel(lang: .zh), "打开代理设置")
+        XCTAssertTrue(ErrorDiagnoser.all24Codes.contains("proxy_overseas_timeout"))
+        XCTAssertFalse(ErrorDiagnoser.all24Codes.contains("proxy_gfw_timeout"))
 
         let ytdlpDiag = ErrorDiagnoser.card(for: "ytdlp_outdated_extractor", lang: .en)
         XCTAssertEqual(ytdlpDiag.suggestedCommand, "linkget upgrade --engines")
+    }
+
+    func testHonestQRStateLocalizedSitesAndZeroConsumerJargon() {
+        // Fake linkget.local payload is strictly rejected
+        let fakeSession = QRLoginSessionState(
+            platformKey: "bilibili",
+            platformTitle: "B站",
+            qrPayloadURL: "https://linkget.local/qr-login/bilibili",
+            phase: .waiting,
+            remainingSeconds: 164
+        )
+        XCTAssertFalse(fakeSession.hasValidPayload)
+        XCTAssertEqual(fakeSession.formattedCountdown, "2:44")
+
+        let validSession = QRLoginSessionState(
+            platformKey: "bilibili",
+            platformTitle: "B站",
+            qrPayloadURL: "https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=abc",
+            phase: .waiting,
+            remainingSeconds: 65
+        )
+        XCTAssertTrue(validSession.hasValidPayload)
+        XCTAssertEqual(validSession.formattedCountdown, "1:05")
+
+        // Localized platform names in Chinese
+        XCTAssertEqual(LinkDetector.localizedSiteName("Baidu Pan", lang: .zh), "百度网盘")
+        XCTAssertEqual(LinkDetector.localizedSiteName("Quark Pan", lang: .zh), "夸克网盘")
+        XCTAssertEqual(LinkDetector.localizedSiteName("WeChat Channels", lang: .zh), "微信视频号")
+        XCTAssertEqual(LinkDetector.localizedSiteName("Baidu Pan", lang: .en), "Baidu Pan")
+
+        // Zero developer jargon in consumer localization
+        XCTAssertFalse(L10n.text(.librarySubtitle, lang: .zh).contains("SQLite"))
+        XCTAssertFalse(L10n.text(.settingsLaunchAtLoginHint, lang: .zh).contains("SMAppService"))
+        XCTAssertFalse(L10n.text(.accountsSubtitle, lang: .zh).contains("AES-GCM"))
+        XCTAssertFalse(L10n.text(.themeDark, lang: .zh).contains("黑曜石"))
+        XCTAssertFalse(L10n.text(.themeLight, lang: .zh).contains("瑞士"))
+        XCTAssertEqual(L10n.text(.engineReady, lang: .zh), "引擎就绪")
+        XCTAssertEqual(L10n.text(.readOnlyBadge, lang: .zh), "只读")
     }
 
     func testMCPCatalogHasAll20ToolsAndValidClientConfigs() throws {

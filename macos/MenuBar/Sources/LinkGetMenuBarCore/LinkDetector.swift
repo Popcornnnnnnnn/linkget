@@ -44,6 +44,10 @@ public struct DetectedLink: Equatable, Codable, Sendable {
         }
     }
 
+    public func localizedSiteName(lang: ResolvedLanguage) -> String {
+        LinkDetector.localizedSiteName(site, lang: lang)
+    }
+
     public func localizedKindLabel(lang: ResolvedLanguage) -> String {
         let zh = lang.isChinese
         switch kind {
@@ -52,7 +56,7 @@ public struct DetectedLink: Equatable, Codable, Sendable {
         case .magnet: return zh ? "磁力链接" : "Magnet"
         case .thunder: return zh ? "迅雷链接" : "Thunder"
         case .panShare: return zh ? "网盘分享" : "Cloud Share"
-        case .telegram: return zh ? "TG 频道" : "Telegram"
+        case .telegram: return zh ? "Telegram 频道" : "Telegram"
         case .torrentFile: return zh ? "BT 种子" : "Torrent"
         case .genericWeb: return zh ? "网页链接" : "Web Page"
         }
@@ -60,6 +64,27 @@ public struct DetectedLink: Equatable, Codable, Sendable {
 }
 
 public enum LinkDetector {
+    public static func localizedSiteName(_ site: String, lang: ResolvedLanguage) -> String {
+        guard lang.isChinese else { return site }
+        switch site.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "baidu pan", "baidu": return "百度网盘"
+        case "quark pan", "quark": return "夸克网盘"
+        case "123pan", "pan123": return "123云盘"
+        case "bilibili": return "B站"
+        case "douyin": return "抖音"
+        case "xiaohongshu": return "小红书"
+        case "wechat channels", "weixin": return "微信视频号"
+        case "wechat": return "微信公众号"
+        case "zhihu": return "知乎"
+        case "toutiao": return "今日头条"
+        case "kuaishou": return "快手"
+        case "weibo": return "微博"
+        case "magnet": return "磁力链接"
+        case "thunder": return "迅雷链接"
+        case "bittorrent": return "BT 种子"
+        default: return site
+        }
+    }
     private static let socialHosts: [(suffix: String, label: String)] = [
         ("bilibili.com", "Bilibili"),
         ("b23.tv", "Bilibili"),

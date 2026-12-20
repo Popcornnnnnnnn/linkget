@@ -191,6 +191,34 @@ public enum CommandBuilder {
         return args
     }
 
+    public static func buildCollectionDownloadArguments(
+        url: String,
+        filter: String = "",
+        afterCurrent: Bool = false,
+        select: String = "",
+        folderPath: String = ""
+    ) throws -> [String] {
+        let safeURL = try validateTargetURL(url)
+        var args = ["list", "--json", "--download"]
+        let cleanFilter = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanFilter.isEmpty {
+            args.append(contentsOf: ["--filter", try validateFlagValue(cleanFilter, field: "filter")])
+        }
+        if afterCurrent {
+            args.append("--after-current")
+        }
+        let cleanSelect = select.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSelect.isEmpty {
+            args.append(contentsOf: ["--select", try validateFlagValue(cleanSelect, field: "select")])
+        }
+        let cleanFolder = folderPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanFolder.isEmpty {
+            args.append(contentsOf: ["--folder", try validateFlagValue(cleanFolder, field: "folder")])
+        }
+        args.append(contentsOf: ["--", safeURL])
+        return args
+    }
+
     public static func buildSniffArguments(url: String, allowDynamic: Bool = true) throws -> [String] {
         let safeURL = try validateTargetURL(url)
         var args = ["sniff", "--json"]

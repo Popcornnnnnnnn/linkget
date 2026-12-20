@@ -4,12 +4,15 @@ import SwiftUI
 /// Form 2 — On-Demand Floating Linear Workspace Window (`940 × 640`, ultra-thin `208px` sidebar)
 struct WorkspaceView: View {
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var model: AppModel
     var forcedPalette: LinkGetPalette? = nil
 
     private var palette: LinkGetPalette {
         forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemScheme: systemScheme)
     }
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         ZStack {
@@ -59,7 +62,7 @@ struct WorkspaceView: View {
             .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .background {
-            // Global Workspace Keyboard Shortcuts
+            // Global Workspace Keyboard Shortcuts (⌘K + ⌘1–⌘6)
             Group {
                 Button("") {
                     withAnimation(.easeOut(duration: 0.14)) {
@@ -68,6 +71,13 @@ struct WorkspaceView: View {
                     }
                 }
                 .keyboardShortcut("k", modifiers: .command)
+
+                Button("") { model.workspaceSection = .inbox }.keyboardShortcut("1", modifiers: .command)
+                Button("") { model.workspaceSection = .library }.keyboardShortcut("2", modifiers: .command)
+                Button("") { model.workspaceSection = .cloud }.keyboardShortcut("3", modifiers: .command)
+                Button("") { model.workspaceSection = .accounts }.keyboardShortcut("4", modifiers: .command)
+                Button("") { model.workspaceSection = .mcp }.keyboardShortcut("5", modifiers: .command)
+                Button("") { model.workspaceSection = .settings }.keyboardShortcut("6", modifiers: .command)
             }
             .opacity(0)
             .frame(width: 0, height: 0)
@@ -80,7 +90,7 @@ struct WorkspaceView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Window traffic-light top padding + brand lockup
+            // Reserve 32pt top safe area for macOS window traffic lights
             HStack(spacing: 8) {
                 LinkGetLogoGlyph(size: 20)
                 Text(model.t(.appName))
@@ -99,7 +109,7 @@ struct WorkspaceView: View {
                 .help(model.t(.commandPalette))
             }
             .padding(.horizontal, 14)
-            .padding(.top, 36)
+            .padding(.top, 32)
             .padding(.bottom, 14)
 
             VStack(spacing: 3) {
@@ -113,23 +123,51 @@ struct WorkspaceView: View {
 
             LinearHairlineDivider()
 
-            // Compact footer status
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+            // Honest engine status footer (no misleading orphan ⌥⌘L)
+            Button {
+                model.workspaceSection = .settings
+            } label: {
+                HStack(spacing: 7) {
                     Circle()
-                        .fill(model.resolvedCLIPath != nil ? palette.green : palette.amber)
-                        .frame(width: 6, height: 6)
-                    Text(model.resolvedCLIPath != nil
-                         ? (model.lang.isChinese ? "CLI 就绪" : "CLI Ready")
-                         : (model.lang.isChinese ? "未找到 CLI" : "CLI Missing"))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(palette.textMuted)
+                        .fill(engineDotColor)
+                        .frame(width: 6.5, height: 6.5)
+                    Text(engineStatusLabel)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
                     Spacer()
-                    LinearKeyCap(label: model.state.settings.hotkey.displayLabel)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var engineDotColor: Color {
+        switch model.cliLoadState {
+        case .ready:
+            return model.resolvedCLIPath != nil ? palette.green : palette.amber
+        case .checking:
+            return palette.accent
+        case .failed:
+            return palette.amber
+        case .unknown:
+            return palette.textTertiary
+        }
+    }
+
+    private var engineStatusLabel: String {
+        switch model.cliLoadState {
+        case .ready where model.resolvedCLIPath != nil:
+            return model.t(.engineReady)
+        case .checking:
+            return model.t(.engineChecking)
+        case .failed, .ready:
+            return model.t(.engineMissing)
+        case .unknown:
+            return model.t(.doctorUnchecked)
         }
     }
 
@@ -143,7 +181,7 @@ struct WorkspaceView: View {
             HStack(spacing: 9) {
                 Image(systemName: section.symbolName)
                     .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? palette.accent : palette.textMuted)
+                    .foregroundStyle(active ? palette.accentText : palette.textSecondary)
                     .frame(width: 18)
 
                 Text(section.title(lang: model.lang))
@@ -157,10 +195,10 @@ struct WorkspaceView: View {
                     Text("\(model.state.activeTaskCount)")
                         .font(.system(size: 10, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.accentText)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(palette.accentSoft)
+                        .background(Capsule().fill(palette.accentSoft))
                         .clipShape(Capsule())
                 }
             }
@@ -170,7 +208,7 @@ struct WorkspaceView: View {
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .stroke(active ? palette.border : Color.clear, lineWidth: 1)
+                    .strokeBorder(active ? palette.border : Color.clear, lineWidth: hairline)
             )
         }
         .buttonStyle(.plain)

@@ -43,12 +43,28 @@ public struct DiagnosisCard: Identifiable, Equatable, Codable, Sendable {
         self.retryable = retryable
         self.fixAction = fixAction
     }
+
+    public func primaryActionLabel(lang: ResolvedLanguage) -> String {
+        let zh = lang.isChinese
+        switch fixAction {
+        case .openProxySettings: return zh ? "打开代理设置" : "Open Proxy Settings"
+        case .loginWeixin: return zh ? "登录腾讯元宝" : "Sign in to Yuanbao"
+        case .loginBilibiliQR: return zh ? "扫码登录 B站" : "Sign in to Bilibili"
+        case .openTelegramWizard: return zh ? "配置 Telegram" : "Set Up Telegram"
+        case .openGDriveWizard: return zh ? "配置 Google Drive" : "Set Up Google Drive"
+        case .openAccounts: return zh ? "前往账号设置" : "Open Accounts"
+        case .runDoctor: return zh ? "运行环境体检" : "Run Diagnostics"
+        case .buildPanEngine: return zh ? "安装 / 修复网盘组件" : "Install Cloud Engine"
+        case .retryTask: return zh ? "重试任务" : "Retry Download"
+        case .copySuggestedCommand: return zh ? "复制终端命令" : "Copy Command"
+        }
+    }
 }
 
 /// Complete 24-code bilingual Human Error Diagnosis Engine mirroring `linkget.onboarding_guide.DIAGNOSIS_CODES`.
 public enum ErrorDiagnoser {
     public static let all24Codes: [String] = [
-        "proxy_gfw_timeout",
+        "proxy_overseas_timeout",
         "weixin_hy_token_missing",
         "weixin_hy_token_expired",
         "bilibili_vip_or_4k_login",
@@ -142,7 +158,7 @@ public enum ErrorDiagnoser {
         }
         if (lower.contains("timed out") || lower.contains("timeout") || lower.contains("connection reset") || lower.contains("eof"))
             && (lower.contains("youtube") || lower.contains("x.com") || lower.contains("twitter") || lower.contains("instagram") || lower.contains("t.me") || lower.contains("mega.nz")) {
-            return card(for: "proxy_gfw_timeout", lang: lang)
+            return card(for: "proxy_overseas_timeout", lang: lang)
         }
         if lower.contains("network") || lower.contains("dns") || lower.contains("timed out") || lower.contains("connection") {
             return card(for: "generic_network_error", lang: lang)
@@ -153,9 +169,9 @@ public enum ErrorDiagnoser {
     public static func card(for code: String, lang: ResolvedLanguage) -> DiagnosisCard {
         let zh = lang.isChinese
         switch code {
-        case "proxy_gfw_timeout":
+        case "proxy_overseas_timeout", "proxy_gfw_timeout":
             return DiagnosisCard(
-                code: code,
+                code: "proxy_overseas_timeout",
                 title: zh ? "海外平台连接超时，建议配置本地代理" : "Network Timeout — Proxy Recommended",
                 plainReason: zh ? "当前直连无法稳定访问 YouTube / X / Telegram 等海外平台。" : "Direct connection timed out reaching overseas platforms.",
                 steps: zh
@@ -168,11 +184,11 @@ public enum ErrorDiagnoser {
         case "weixin_hy_token_missing":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "微信视频号需要先完成腾讯元宝一键扫码" : "WeChat Channels Sign-In Required",
-                plainReason: zh ? "解析微信视频号需要腾讯元宝登录态，无需按 F12 找 Cookie，LinkGet 会自动捕获并加密保存。" : "WeChat Channels requires a Tencent Yuanbao session. No DevTools needed—LinkGet captures and encrypts it automatically.",
+                title: zh ? "微信视频号需要先完成腾讯元宝扫码" : "WeChat Channels Sign-In Required",
+                plainReason: zh ? "微信扫码一次即可解析视频号，免抓包，登录凭据会安全保存在本机钥匙串中。" : "Scan once with WeChat via Tencent Yuanbao to save Channels videos—no browser tools required.",
                 steps: zh
-                    ? ["点击下方「一键修复」唤起独立登录窗口。", "使用手机微信扫码登录腾讯元宝并进入主界面。", "关闭窗口后重新保存该视频号链接。"]
-                    : ["Click 1-Click Fix to open the isolated Yuanbao login window.", "Scan the QR code with WeChat on your phone.", "Close the window once signed in and retry."],
+                    ? ["点击下方「登录腾讯元宝」唤起独立登录窗口。", "使用手机微信扫码登录腾讯元宝并进入主界面。", "关闭窗口后重新保存该视频号链接。"]
+                    : ["Click Sign in to Yuanbao to open the isolated login window.", "Scan the QR code with WeChat on your phone.", "Close the window once signed in and retry."],
                 suggestedCommand: "linkget auth weixin --browser-login",
                 docsURL: "https://yuanbao.tencent.com",
                 retryable: false,
@@ -182,10 +198,10 @@ public enum ErrorDiagnoser {
             return DiagnosisCard(
                 code: code,
                 title: zh ? "微信视频号登录态已过期，请重新扫码" : "WeChat Channels Session Expired",
-                plainReason: zh ? "腾讯元宝 hy_token 已失效，需要重新扫码刷新本地 Keychain 凭据。" : "Your saved Yuanbao hy_token expired and needs a quick QR refresh.",
+                plainReason: zh ? "腾讯元宝登录凭据已失效，重新扫码即可自动刷新。" : "Your Tencent Yuanbao session expired and needs a quick QR refresh.",
                 steps: zh
-                    ? ["点击「一键修复」重新打开腾讯元宝扫码登录。", "完成后旧凭据会自动替换并加密保存。"]
-                    : ["Click 1-Click Fix to re-authenticate with Yuanbao QR.", "Your encrypted Keychain session will update automatically."],
+                    ? ["点击「登录腾讯元宝」重新扫码登录。", "完成后旧凭据会自动替换并安全保存。"]
+                    : ["Click Sign in to Yuanbao to re-authenticate via QR.", "Your local Keychain session updates automatically."],
                 suggestedCommand: "linkget auth weixin --browser-login",
                 docsURL: "https://yuanbao.tencent.com",
                 retryable: true,
@@ -197,8 +213,8 @@ public enum ErrorDiagnoser {
                 title: zh ? "B站高画质 / 大会员视频需要扫码登录" : "Bilibili 4K / VIP Requires QR Sign-In",
                 plainReason: zh ? "未登录状态仅能获取标清画质，扫码登录后可解锁 1080P+、4K HDR 与杜比全景声。" : "Guest sessions are capped at low quality. Scan Bilibili QR to unlock 1080p+, 4K HDR, and VIP streams.",
                 steps: zh
-                    ? ["点击「一键修复」弹出 B站高清二维码。", "使用手机哔哩哔哩 App 扫码并确认。", "返回队列点击重试即可获取最高画质。"]
-                    : ["Click 1-Click Fix to open the native Bilibili QR sheet.", "Scan and confirm inside the Bilibili mobile app.", "Retry your download for full resolution."],
+                    ? ["点击「扫码登录 B站」弹出 B站高清二维码。", "使用手机哔哩哔哩 App 扫码并确认。", "返回队列点击重试即可获取最高画质。"]
+                    : ["Click Sign in to Bilibili to open the native QR sheet.", "Scan and confirm inside the Bilibili mobile app.", "Retry your download for full resolution."],
                 suggestedCommand: "linkget auth bilibili --qr",
                 retryable: true,
                 fixAction: .loginBilibiliQR
@@ -267,10 +283,10 @@ public enum ErrorDiagnoser {
             return DiagnosisCard(
                 code: code,
                 title: zh ? "需要配置 Telegram API 凭据" : "Telegram API Credentials Missing",
-                plainReason: zh ? "当前 pan-engine 未内置凭据，需要填入您自己的 api_id 与 api_hash。" : "No built-in Telegram credentials were found; configure your own api_id and api_hash.",
+                plainReason: zh ? "当前网盘组件未内置 Telegram 凭据，需要填入您自己的 api_id 与 api_hash。" : "No built-in Telegram credentials were found; configure your own api_id and api_hash.",
                 steps: zh
-                    ? ["点击「一键修复」打开可视化 Telegram 向导。", "前往 my.telegram.org/apps 创建桌面应用。", "粘贴 api_id 与 32 位 api_hash 并加密保存。"]
-                    : ["Click 1-Click Fix to launch the interactive Telegram Wizard.", "Create a Desktop app at my.telegram.org/apps.", "Paste your api_id and 32-char api_hash to store encrypted."],
+                    ? ["点击「配置 Telegram」打开引导向导。", "前往 my.telegram.org/apps 创建桌面应用。", "粘贴 api_id 与 32 位 api_hash 并加密保存。"]
+                    : ["Click Set Up Telegram to launch the guided setup.", "Create a Desktop app at my.telegram.org/apps.", "Paste your api_id and 32-char api_hash to store encrypted."],
                 suggestedCommand: "linkget tg setup",
                 docsURL: "https://my.telegram.org/apps",
                 retryable: false,
@@ -341,10 +357,10 @@ public enum ErrorDiagnoser {
             return DiagnosisCard(
                 code: code,
                 title: zh ? "Google Drive 尚未完成 OAuth 授权" : "Google Drive Authorization Missing or Expired",
-                plainReason: zh ? "未配置 client_secret.json 或访问令牌已过期。" : "Missing client_secret.json or expired OAuth2 PKCE token.",
+                plainReason: zh ? "未配置 Google 备份凭据或访问授权已过期。" : "Missing Google backup configuration or expired authorization.",
                 steps: zh
-                    ? ["点击「一键修复」打开 Google Drive 向导。", "拖入从 Google Cloud 下载的桌面端 client_secret.json 并完成授权。"]
-                    : ["Click 1-Click Fix to open the Google Drive Wizard.", "Drop your Desktop OAuth client_secret.json and authorize."],
+                    ? ["点击「配置 Google Drive」打开备份向导。", "拖入下载的桌面端 client_secret.json 并完成授权。"]
+                    : ["Click Set Up Google Drive to open the backup wizard.", "Drop your Desktop OAuth client_secret.json and authorize."],
                 suggestedCommand: "linkget cloud status --json",
                 docsURL: "https://console.cloud.google.com/",
                 retryable: false,
@@ -353,11 +369,11 @@ public enum ErrorDiagnoser {
         case "missing_dependency_tool":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "缺少必需的底层工具或 pan-engine" : "Missing Dependency or pan-engine Binary",
-                plainReason: zh ? "未检测到 ffmpeg、yt-dlp 或 Go pan-engine 可执行文件。" : "A required runtime binary (ffmpeg, yt-dlp, or linkget-pan) was not found.",
+                title: zh ? "缺少必需的底层工具或网盘组件" : "Missing Dependency or Cloud Engine",
+                plainReason: zh ? "未检测到 ffmpeg、yt-dlp 或网盘下载组件。" : "A required runtime tool (ffmpeg, yt-dlp, or cloud engine) was not found.",
                 steps: zh
-                    ? ["点击「一键修复」运行环境体检或一键编译 pan-engine。", "确保 Homebrew 目录 `/opt/homebrew/bin` 可访问。"]
-                    : ["Click 1-Click Fix to run Environment Doctor or build pan-engine.", "Ensure `/opt/homebrew/bin` is installed and accessible."],
+                    ? ["点击「安装 / 修复网盘组件」自动修复并体检。", "确认 Homebrew 目录 `/opt/homebrew/bin` 可访问。"]
+                    : ["Click Install Cloud Engine to repair and run Diagnostics.", "Ensure `/opt/homebrew/bin` is installed and accessible."],
                 suggestedCommand: "linkget doctor --json",
                 retryable: true,
                 fixAction: .buildPanEngine
