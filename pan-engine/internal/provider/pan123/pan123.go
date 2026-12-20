@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"linkget-pan/internal/engine"
 	"linkget-pan/internal/staging"
 )
 
@@ -527,7 +528,7 @@ func (p *Provider) ResolveDirectDownload(ctx context.Context, sess ShareSession,
 			Headers:           map[string]string{"User-Agent": p.userAgent},
 			Filename:          item.Name,
 			Size:              size,
-			ChecksumType:      "md5",
+			ChecksumType:      engine.AlgoMD5,
 			Checksum:          md5Val,
 			UsedStaging:       false,
 			UsedSharerTraffic: true,
@@ -592,7 +593,7 @@ func (p *Provider) ResolveDownload(ctx context.Context, sess ShareSession, item 
 		Headers:           headers,
 		Filename:          item.Name,
 		Size:              item.Size,
-		ChecksumType:      "md5",
+		ChecksumType:      engine.AlgoMD5,
 		Checksum:          item.MD5,
 		UsedStaging:       true,
 		UsedSharerTraffic: false,

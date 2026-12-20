@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 
+	"linkget-pan/internal/engine"
 	"linkget-pan/internal/staging"
 )
 
@@ -184,8 +185,8 @@ func TestQuarkDirectFirstThenStagingFallbackAndOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatalf("direct ResolveDownload failed: %v", err)
 	}
-	if spec.UsedStaging || saveCalls.Load() != 0 || spec.ChecksumType != "crc64" || spec.Checksum != "123456789" {
-		t.Fatalf("expected direct CRC64 without staging, got %+v saveCalls=%d", spec, saveCalls.Load())
+	if spec.UsedStaging || saveCalls.Load() != 0 || spec.ChecksumType != engine.AlgoCRC64ECMA || spec.Checksum != "123456789" {
+		t.Fatalf("expected direct CRC64-ECMA without staging, got %+v saveCalls=%d", spec, saveCalls.Load())
 	}
 
 	// 2. When Quark explicitly refuses direct download, falls back to staging + receipt

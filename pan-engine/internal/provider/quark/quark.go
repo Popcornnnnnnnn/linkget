@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"linkget-pan/internal/engine"
 	"linkget-pan/internal/staging"
 )
 
@@ -598,7 +599,7 @@ func (p *Provider) ResolveDirectDownload(ctx context.Context, sess ShareSession,
 			Headers:      headers,
 			Filename:     item.Name,
 			Size:         size,
-			ChecksumType: "crc64",
+			ChecksumType: engine.AlgoCRC64ECMA,
 			Checksum:     crc,
 			UsedStaging:  false,
 		}, nil

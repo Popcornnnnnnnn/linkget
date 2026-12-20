@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"linkget-pan/internal/engine"
 	"linkget-pan/internal/staging"
 )
 
@@ -577,7 +578,7 @@ func (p *Provider) ResolveDirectDownload(ctx context.Context, sess ShareSession,
 			Headers:      headers,
 			Filename:     item.Name,
 			Size:         size,
-			ChecksumType: "md5",
+			ChecksumType: engine.AlgoMD5,
 			Checksum:     md5Val,
 			UsedStaging:  false,
 		}, nil
@@ -721,7 +722,7 @@ func (p *Provider) DownloadStaged(ctx context.Context, staged StageResult, item 
 		Headers:      headers,
 		Filename:     item.Name,
 		Size:         size,
-		ChecksumType: "md5",
+		ChecksumType: engine.AlgoMD5,
 		Checksum:     md5Val,
 		UsedStaging:  true,
 		Receipt:      &rcpt,
