@@ -29,6 +29,46 @@ struct CloudBtTgView: View {
                     expand: true
                 )
 
+                if let diag = model.cloudDiagnosis {
+                    ErrorDiagnosisCardView(
+                        card: diag,
+                        lang: model.lang,
+                        compact: true,
+                        onFix: { model.executeDiagnosisFix(diag) },
+                        onCopyCommand: { model.copyToClipboard(diag.suggestedCommand) },
+                        onDismiss: {
+                            model.cloudDiagnosis = nil
+                            model.cloudError = nil
+                        }
+                    )
+                } else if let err = model.cloudError, !err.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.amberText)
+                        Text(err)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(2)
+                        Spacer()
+                        Button {
+                            model.cloudError = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(10)
+                    .background(palette.amberSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                            .strokeBorder(palette.amber.opacity(0.35), lineWidth: hairline)
+                    )
+                }
+
                 switch model.cloudSubTab {
                 case .pan:
                     panShareBrowser
@@ -48,48 +88,46 @@ struct CloudBtTgView: View {
     private var panShareBrowser: some View {
         VStack(alignment: .leading, spacing: 14) {
             LinearSurfaceCard(elevated: false, padding: 12) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 8) {
-                        TextField(
-                            "",
+                        LinearTextField(
+                            placeholder: model.t(.cloudInputPlaceholder),
                             text: $model.cloudInputURL,
-                            prompt: Text(model.t(.cloudInputPlaceholder)).foregroundColor(palette.textTertiary)
+                            font: .system(size: 12.5),
+                            onSubmit: { Task { await model.parseCloudShare() } }
                         )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(palette.textPrimary)
                         .focused($isCloudURLFocused)
                         .padding(8)
-                        .background(palette.elevated)
+                        .background(palette.isDark ? palette.elevated : palette.surface)
                         .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                .strokeBorder(isCloudURLFocused ? palette.accentRing : palette.border, lineWidth: isCloudURLFocused ? 1.5 : hairline)
+                                .strokeBorder(
+                                    isCloudURLFocused ? palette.accentRing : palette.secondaryControlBorder,
+                                    lineWidth: isCloudURLFocused ? 1.5 : (palette.isDark ? hairline : 1.0)
+                                )
                         )
 
-                        // Persistent "提取码" / "Code" prefix label inside passcode box
+                        // Persistent "提取码" / "Passcode" prefix label inside passcode box
                         HStack(spacing: 6) {
                             Text(model.t(.passcodeBadge))
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(palette.textTertiary)
+                                .foregroundStyle(palette.textSecondary)
                                 .fixedSize()
-                            TextField(
-                                "",
+                            LinearTextField(
+                                placeholder: model.t(.cloudPasscodePlaceholder),
                                 text: $model.cloudPasscode,
-                                prompt: Text(model.t(.cloudPasscodePlaceholder)).foregroundColor(palette.textTertiary)
+                                font: .system(size: 12, design: .monospaced)
                             )
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(palette.textPrimary)
                         }
                         .frame(width: 146)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 8)
-                        .background(palette.elevated)
+                        .background(palette.isDark ? palette.elevated : palette.surface)
                         .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                .strokeBorder(palette.border, lineWidth: hairline)
+                                .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
                         )
 
                         Button(model.t(.cloudParseButton)) {
@@ -99,29 +137,12 @@ struct CloudBtTgView: View {
                         .disabled(model.cloudInputURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(palette.textTertiary)
-                        TextField(
-                            "",
-                            text: $model.cloudFileSearch,
-                            prompt: Text(model.t(.cloudSearchFilesPlaceholder)).foregroundColor(palette.textTertiary)
-                        )
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.textPrimary)
-
-                        Spacer(minLength: 8)
-
-                        // Calm muted inline provider support line (replaces ambiguous clickable-looking pills)
-                        Text(model.lang.isChinese
-                             ? "支持：百度网盘 · 夸克 · 123云盘 · Mega · PikPak"
-                             : "Supports: Baidu Pan · Quark · 123Pan · Mega · PikPak")
-                            .font(.system(size: 11))
-                            .foregroundStyle(palette.textTertiary)
-                            .lineLimit(1)
-                    }
+                    Text(model.lang.isChinese
+                         ? "支持：百度网盘 · 夸克 · 123云盘 · Mega · PikPak"
+                         : "Supports: Baidu Pan · Quark · 123Pan · Mega · PikPak")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textTertiary)
+                        .lineLimit(1)
                 }
             }
 
@@ -145,15 +166,37 @@ struct CloudBtTgView: View {
                                 .foregroundStyle(palette.textPrimary)
                                 .lineLimit(1)
                             if !tree.passcode.isEmpty {
-                                // Neutral gray passcode badge (not green)
+                                let sep = model.lang.isChinese ? "：" : ": "
                                 LinearPillBadge(
-                                    text: "\(model.t(.passcodeBadge)): \(tree.passcode)",
+                                    text: "\(model.t(.passcodeBadge))\(sep)\(tree.passcode)",
                                     tint: palette.textSecondary,
                                     background: palette.elevated,
                                     borderColor: palette.border
                                 )
                             }
-                            Spacer()
+                            Spacer(minLength: 6)
+
+                            // Crisp recessed search box inside file-tree header (>= 5.0:1 placeholder contrast)
+                            HStack(spacing: 6) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(palette.textSecondary)
+                                LinearTextField(
+                                    placeholder: model.t(.cloudSearchFilesPlaceholder),
+                                    text: $model.cloudFileSearch,
+                                    font: .system(size: 11.5)
+                                )
+                                .frame(width: 140)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(palette.isDark ? palette.canvas : palette.elevated)
+                            .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
+                                    .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
+                            )
+
                             Button("\(model.t(.downloadSelected)) (\(model.selectedCloudFileIndices.count))") {
                                 model.downloadSelectedCloudFiles()
                             }
@@ -166,57 +209,82 @@ struct CloudBtTgView: View {
                         VStack(spacing: 4) {
                             ForEach(filteredFiles) { file in
                                 let checked = model.selectedCloudFileIndices.contains(file.index)
-                                Button {
-                                    if checked {
-                                        model.selectedCloudFileIndices.remove(file.index)
-                                    } else {
-                                        model.selectedCloudFileIndices.insert(file.index)
-                                    }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(checked ? palette.accent : palette.textTertiary)
-                                        Image(systemName: file.isDir ? "folder.fill" : "doc")
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(file.isDir ? palette.accentText : palette.textSecondary)
-                                            .frame(width: 20, alignment: .center)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(file.name)
-                                                .font(.system(size: 12, weight: .medium))
-                                                .foregroundStyle(palette.textPrimary)
-                                                .lineLimit(1)
-                                            let dirPath = directoryOnlyPath(file.path)
-                                            if !dirPath.isEmpty {
-                                                Text(dirPath)
-                                                    .font(.system(size: 10.5, design: .monospaced))
-                                                    .foregroundStyle(palette.textTertiary)
-                                                    .lineLimit(1)
-                                            }
+                                let expanded = model.expandedCloudFolders.contains(file.path)
+                                HStack(spacing: 10) {
+                                    // Checkbox click: select / deselect independently
+                                    Button {
+                                        if checked {
+                                            model.selectedCloudFileIndices.remove(file.index)
+                                        } else {
+                                            model.selectedCloudFileIndices.insert(file.index)
                                         }
-                                        Spacer()
+                                    } label: {
+                                        Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(checked ? palette.accent : palette.textSecondary)
+                                            .frame(width: 18, height: 18)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    // Row body: for folders, chevron/body enters or toggles folder; for files, toggles selection
+                                    Button {
                                         if file.isDir {
-                                            HStack(spacing: 4) {
-                                                Text(model.t(.dirLabel))
-                                                    .font(.system(size: 11))
-                                                    .foregroundStyle(palette.textTertiary)
-                                                Image(systemName: "chevron.right")
-                                                    .font(.system(size: 9.5, weight: .semibold))
-                                                    .foregroundStyle(palette.textTertiary)
+                                            if expanded {
+                                                model.expandedCloudFolders.remove(file.path)
+                                            } else {
+                                                model.expandedCloudFolders.insert(file.path)
                                             }
                                         } else {
-                                            Text(ByteFormatting.formatBytes(file.sizeBytes))
-                                                .font(.system(size: 11))
-                                                .monospacedDigit()
-                                                .foregroundStyle(palette.textSecondary)
+                                            if checked {
+                                                model.selectedCloudFileIndices.remove(file.index)
+                                            } else {
+                                                model.selectedCloudFileIndices.insert(file.index)
+                                            }
                                         }
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: file.isDir ? (expanded ? "folder.fill.badge.minus" : "folder.fill") : "doc")
+                                                .font(.system(size: 12.5))
+                                                .foregroundStyle(file.isDir ? palette.accentText : palette.textSecondary)
+                                                .frame(width: 20, alignment: .center)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(file.name)
+                                                    .font(.system(size: 12, weight: .medium))
+                                                    .foregroundStyle(palette.textPrimary)
+                                                    .lineLimit(1)
+                                                let dirPath = directoryOnlyPath(file.path)
+                                                if !dirPath.isEmpty {
+                                                    Text(dirPath)
+                                                        .font(.system(size: 10.5, design: .monospaced))
+                                                        .foregroundStyle(palette.textTertiary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer()
+                                            if file.isDir {
+                                                HStack(spacing: 4) {
+                                                    Text(model.t(.dirLabel))
+                                                        .font(.system(size: 11))
+                                                        .foregroundStyle(palette.textSecondary)
+                                                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                                        .font(.system(size: 9.5, weight: .semibold))
+                                                        .foregroundStyle(palette.textSecondary)
+                                                }
+                                            } else {
+                                                Text(ByteFormatting.formatBytes(file.sizeBytes))
+                                                    .font(.system(size: 11))
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(palette.textSecondary)
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 6.5)
-                                    .background(checked ? palette.elevated : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6.5)
+                                .background(checked ? palette.elevated : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
                             }
                         }
                     }
@@ -313,7 +381,7 @@ struct CloudBtTgView: View {
                                     HStack(spacing: 10) {
                                         Image(systemName: checked ? "checkmark.square.fill" : "square")
                                             .font(.system(size: 12))
-                                            .foregroundStyle(checked ? palette.accent : palette.textTertiary)
+                                            .foregroundStyle(checked ? palette.accent : palette.textSecondary)
                                         Text(file.path)
                                             .font(.system(size: 12, design: .monospaced))
                                             .foregroundStyle(palette.textPrimary)
@@ -379,18 +447,19 @@ struct CloudBtTgView: View {
 
             LinearSurfaceCard(elevated: false, padding: 12) {
                 HStack(spacing: 8) {
-                    TextField(
-                        "",
+                    LinearTextField(
+                        placeholder: model.t(.tgScanPlaceholder),
                         text: $model.tgTargetInput,
-                        prompt: Text(model.t(.tgScanPlaceholder)).foregroundColor(palette.textTertiary)
+                        font: .system(size: 12.5),
+                        onSubmit: { Task { await model.scanTelegramChannel() } }
                     )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(palette.textPrimary)
                     .padding(8)
-                    .background(palette.elevated)
+                    .background(palette.isDark ? palette.elevated : palette.surface)
                     .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous).strokeBorder(palette.border, lineWidth: hairline))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                            .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
+                    )
 
                     LinearSegmentedControl(
                         options: TelegramMediaFilter.allCases.map { f in
@@ -442,7 +511,7 @@ struct CloudBtTgView: View {
                                     HStack(spacing: 10) {
                                         Image(systemName: checked ? "checkmark.square.fill" : "square")
                                             .font(.system(size: 12))
-                                            .foregroundStyle(checked ? palette.accent : palette.textTertiary)
+                                            .foregroundStyle(checked ? palette.accent : palette.textSecondary)
                                         Image(systemName: item.kind == "video" ? "film" : (item.kind == "audio" ? "waveform" : "doc"))
                                             .font(.system(size: 12))
                                             .foregroundStyle(palette.accentText)

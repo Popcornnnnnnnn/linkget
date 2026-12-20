@@ -265,11 +265,16 @@ final class LinkGetMenuBarTests: XCTestCase {
         let weixinDiag = ErrorDiagnoser.diagnose(rawError: "weixin hy_token missing", lang: .zh)
         XCTAssertEqual(weixinDiag.code, "weixin_hy_token_missing")
         XCTAssertEqual(weixinDiag.fixAction, .loginWeixin)
-        XCTAssertEqual(weixinDiag.primaryActionLabel(lang: .zh), "登录腾讯元宝")
+        XCTAssertEqual(weixinDiag.primaryActionLabel(lang: .zh), "微信扫码授权")
+        XCTAssertEqual(weixinDiag.primaryActionSubtitle(lang: .zh), "通过腾讯元宝授权通道")
+        XCTAssertEqual(weixinDiag.primaryActionSymbol, "qrcode")
+        XCTAssertEqual(weixinDiag.badgeTitle(lang: .zh), "需要处理")
 
         let proxyDiag = ErrorDiagnoser.diagnose(rawError: "connection timed out", url: "https://www.youtube.com/watch?v=1", lang: .zh)
         XCTAssertEqual(proxyDiag.code, "proxy_overseas_timeout")
         XCTAssertEqual(proxyDiag.primaryActionLabel(lang: .zh), "打开代理设置")
+        XCTAssertEqual(proxyDiag.primaryActionSymbol, "network")
+        XCTAssertEqual(proxyDiag.badgeTitle(lang: .zh), "连接问题")
         XCTAssertTrue(ErrorDiagnoser.all24Codes.contains("proxy_overseas_timeout"))
         XCTAssertFalse(ErrorDiagnoser.all24Codes.contains("proxy_gfw_timeout"))
 
@@ -437,5 +442,268 @@ final class LinkGetMenuBarTests: XCTestCase {
         try SettingsStorage.save(settings, to: settingsURL)
         let loaded = SettingsStorage.load(from: settingsURL)
         XCTAssertEqual(loaded, settings)
+    }
+
+    // MARK: - Round 3 P0 Real CLI Fixture Replay Tests
+
+    func testRealPythonInspectNestedMetadataRejectedCollectionListMergeAndStaleGuard() throws {
+        // 1. Real Python `inspect --json` with nested `metadata` dict (no top-level title/author/duration)
+        let nestedInspectJSON = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
+          "site": "Bilibili",
+          "kind": "video",
+          "probe_status": "probed_metadata",
+          "metadata": {
+            "title": "SwiftUI Concurrency Deep Dive",
+            "uploader": "Systems Lab",
+            "duration": 1122,
+            "formats": [
+              {"format_id": "4k-hdr", "label": "4K UHD", "height": 2160, "fps": 60, "vcodec": "hevc", "filesize_bytes": 412800000, "recommended": true},
+              {"format_id": "1080p", "label": "1080p", "height": 1080, "fps": 60, "vcodec": "h264", "filesize_bytes": 168400000}
+            ]
+          }
+        }
+        """.data(using: .utf8)!
+
+        let parsedSingle = try JSONParsers.parseInspectJSON(nestedInspectJSON)
+        XCTAssertEqual(parsedSingle.title, "SwiftUI Concurrency Deep Dive")
+        XCTAssertEqual(parsedSingle.author, "Systems Lab")
+        XCTAssertEqual(parsedSingle.durationText, "18:42")
+        XCTAssertEqual(parsedSingle.formats.count, 2)
+        XCTAssertTrue(parsedSingle.shouldFetchCollection(forURL: "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"))
+
+        // 2. Real Python `inspect --json` returning `probe_status: "rejected_collection"`
+        let rejectedCollectionJSON = """
+        {
+          "schema_version": "1",
+          "ok": false,
+          "supported": false,
+          "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
+          "site": "Bilibili",
+          "probe_status": "rejected_collection"
+        }
+        """.data(using: .utf8)!
+        let parsedRejected = try JSONParsers.parseInspectJSON(rejectedCollectionJSON)
+        XCTAssertTrue(parsedRejected.isCollectionHint)
+        XCTAssertTrue(parsedRejected.shouldFetchCollection(forURL: "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"))
+
+        // 3. Real Python `list --json` fixture
+        let listJSON = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "command": "list",
+          "site": "Bilibili",
+          "kind": "collection",
+          "title": "macOS Engineering Series",
+          "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
+          "current_index": 2,
+          "total_count": 4,
+          "filtered_count": 4,
+          "items": [
+            {"index": 1, "title": "01. Intro to Swift", "duration_seconds": 600, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=1"},
+            {"index": 2, "title": "02. SwiftUI Concurrency", "duration_seconds": 900, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"},
+            {"index": 3, "title": "03. SwiftUI Layout", "duration_seconds": 800, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=3"},
+            {"index": 4, "title": "04. Keychain Security", "duration_seconds": 700, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=4"}
+          ]
+        }
+        """.data(using: .utf8)!
+        let listing = try JSONParsers.parseCollectionJSON(listJSON)
+
+        // 4. End-to-end replay: inspect -> merge collection -> filter -> select episodes -> save argv -> URL switch -> stale ignored
+        var session = InspectSessionState()
+        let urlA = "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"
+        session.setURL(urlA)
+        let req1 = session.beginInspect()
+
+        // Manual Popover quality preset (.q1080p) must NOT be silently overridden by formats.first
+        XCTAssertTrue(session.applyInspectResult(parsedSingle, forURL: urlA, requestID: req1, manualQualityPreset: .q1080p))
+        XCTAssertEqual(session.selectedFormatID, "")
+
+        XCTAssertTrue(session.mergeCollection(listing, forURL: urlA, requestID: req1))
+        session.inspectorTab = .collection
+        session.collectionAfterCurrent = true
+        session.collectionFilter = "SwiftUI"
+        XCTAssertEqual(session.filteredEpisodes.map(\.index), [2, 3])
+        session.selectedEpisodeIndices = [2, 3, 4]
+        XCTAssertEqual(session.effectiveSelectedEpisodeIndices, [2, 3])
+
+        let saveArgs = try session.buildSaveArguments(
+            options: QuickSaveOptions(destination: .folder, folderPath: "/tmp/bili"),
+            defaultFolderPath: "/tmp/bili"
+        )
+        XCTAssertEqual(saveArgs, [
+            "list", "--json", "--download",
+            "--filter", "SwiftUI",
+            "--after-current",
+            "--select", "2-3",
+            "--folder", "/tmp/bili",
+            "--", urlA,
+        ])
+
+        // URL switch invalidates stale inspection & selections immediately
+        let urlB = "https://www.youtube.com/watch?v=other"
+        session.setURL(urlB)
+        XCTAssertNil(session.summary)
+        XCTAssertNil(session.inspectedURL)
+        XCTAssertTrue(session.selectedEpisodeIndices.isEmpty)
+
+        // Stale response from req1 (or for urlA) MUST be ignored
+        XCTAssertFalse(session.applyInspectResult(parsedSingle, forURL: urlA, requestID: req1))
+        XCTAssertFalse(session.mergeCollection(listing, forURL: urlA, requestID: req1))
+        XCTAssertNil(session.summary)
+    }
+
+    func testTwoStepQRLoginArgumentsParsersAndAuthLogoutArguments() throws {
+        // 2-step --no-poll + --poll <session_id> CLI commands
+        XCTAssertEqual(try CommandBuilder.buildBilibiliQRLoginArguments(noPoll: true), ["auth", "bilibili", "--qr", "--no-poll", "--json"])
+        XCTAssertEqual(try CommandBuilder.buildBilibiliQRLoginArguments(noPoll: false, pollSessionID: "bili_key_1"), ["auth", "bilibili", "--qr", "--poll", "bili_key_1", "--json"])
+        XCTAssertEqual(try CommandBuilder.buildPanLoginQRArguments(provider: "baidu", noPoll: true), ["pan", "login", "--json", "--no-poll", "--", "baidu"])
+        XCTAssertEqual(try CommandBuilder.buildPanLoginQRArguments(provider: "baidu", noPoll: false, pollSessionID: "sess_9"), ["pan", "login", "--poll", "sess_9", "--json", "--", "baidu"])
+        XCTAssertEqual(try CommandBuilder.buildTelegramLoginQRArguments(noPoll: true), ["tg", "login", "--qr", "--no-poll", "--json"])
+        XCTAssertEqual(try CommandBuilder.buildTelegramLoginQRArguments(noPoll: false, pollSessionID: "tg_s1"), ["tg", "login", "--qr", "--poll", "tg_s1", "--json"])
+
+        // Real Sign Out command
+        XCTAssertEqual(try CommandBuilder.buildAuthLogoutArguments(platform: "bilibili"), ["auth", "logout", "bilibili", "--json"])
+        XCTAssertThrowsError(try CommandBuilder.buildAuthLogoutArguments(platform: "--all"))
+
+        // Parse Telegram `login_url` + `session_id`
+        let tgInitJSON = #"{"ok":true,"status":"waiting","session_id":"tg_123","login_url":"tg://login?token=abc","expires_in":60}"#.data(using: .utf8)!
+        let tgInit = try JSONParsers.parseQRInitJSON(tgInitJSON)
+        XCTAssertEqual(tgInit.qrURL, "tg://login?token=abc")
+        XCTAssertEqual(tgInit.sessionID, "tg_123")
+        XCTAssertEqual(tgInit.expiresIn, 60)
+
+        // Parse Bilibili `url` + `qrcode_key`
+        let biliInitJSON = #"{"ok":true,"url":"https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=qk77","qrcode_key":"qk77"}"#.data(using: .utf8)!
+        let biliInit = try JSONParsers.parseQRInitJSON(biliInitJSON)
+        XCTAssertEqual(biliInit.sessionID, "qk77")
+        XCTAssertTrue(biliInit.qrURL.contains("qrcode_key=qk77"))
+
+        // Parse QR poll transitions: waiting -> scanned -> confirmed / authorized
+        let pollScanned = try JSONParsers.parseQRPollJSON(#"{"ok":true,"status":"scanned"}"#.data(using: .utf8)!)
+        XCTAssertEqual(pollScanned.phase, .scanned)
+
+        let pollConfirmed = try JSONParsers.parseQRPollJSON(#"{"ok":true,"status":"authorized","authenticated":true,"uname":"CreatorVIP"}"#.data(using: .utf8)!)
+        XCTAssertEqual(pollConfirmed.phase, .confirmed)
+        XCTAssertEqual(pollConfirmed.accountLabel, "CreatorVIP")
+
+        // PikPak & Mega auth kinds must NEVER be fake QR
+        let catalog = PlatformAccountStatus.defaultCatalog()
+        XCTAssertEqual(catalog.first(where: { $0.key == "pikpak" })?.authKind, .accountSignIn)
+        XCTAssertEqual(catalog.first(where: { $0.key == "mega" })?.authKind, .noLoginNeeded)
+    }
+
+    func testPanListPreservesSourceURLTaskReplaySnapshotCancelGuardAndRealHistoryFixture() throws {
+        // 1. Real `pan ls --json` omits `url`, preserved from `sourceURL`
+        let realPanJSON = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "command": "pan ls",
+          "provider": "baidu",
+          "share_id": "1ShareDemo",
+          "count": 1,
+          "items": [{"index": 1, "name": "clip.mp4", "path": "/clip.mp4", "is_dir": false, "size": 1024}]
+        }
+        """.data(using: .utf8)!
+        let panTree = try JSONParsers.parsePanListJSON(
+            realPanJSON,
+            sourceURL: "https://pan.baidu.com/s/1ShareDemo",
+            sourcePasscode: "xy99"
+        )
+        XCTAssertEqual(panTree.shareURL, "https://pan.baidu.com/s/1ShareDemo")
+        XCTAssertEqual(panTree.passcode, "xy99")
+
+        // 2. Replayable task snapshot + cancel guard prevents late complete/fail mutations
+        var store = MenuBarState()
+        let savedArgs = ["pan", "get", "--json", "--select", "1", "--folder", "/tmp/out", "--", "https://pan.baidu.com/s/1ShareDemo"]
+        let task = store.enqueueTask(
+            id: "pan-1",
+            url: "https://pan.baidu.com/s/1ShareDemo",
+            title: "ShareDemo (1)",
+            site: "Baidu Pan",
+            replayArguments: savedArgs,
+            destinationLabel: "out",
+            scopeSummary: "1 file"
+        )
+        XCTAssertEqual(task.replayArguments, savedArgs)
+        XCTAssertEqual(task.destinationLabel, "out")
+        XCTAssertEqual(task.scopeSummary, "1 file")
+
+        store.cancelTask(taskID: "pan-1")
+        XCTAssertEqual(store.tasks[0].status, .cancelled)
+        store.completeTask(taskID: "pan-1", outputPath: "/tmp/out/clip.mp4")
+        XCTAssertEqual(store.tasks[0].status, .cancelled)
+        store.failTask(taskID: "pan-1", error: "late error")
+        XCTAssertEqual(store.tasks[0].status, .cancelled)
+
+        // 3. Real Python `history --json` with `local_paths`, nested `metadata`, and safe local `.md` preview loading
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mdFile = tempDir.appendingPathComponent("archived.md")
+        try "# Real Offline Article\n\nSaved cleanly on disk.".write(to: mdFile, atomically: true, encoding: .utf8)
+
+        let symlinkFile = tempDir.appendingPathComponent("link.md")
+        try FileManager.default.createSymbolicLink(at: symlinkFile, withDestinationURL: mdFile)
+
+        let escapedMDPath = mdFile.path.replacingOccurrences(of: "\\", with: "\\\\")
+        let escapedSymPath = symlinkFile.path.replacingOccurrences(of: "\\", with: "\\\\")
+        let realHistoryJSON = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "command": "history",
+          "count": 2,
+          "items": [
+            {
+              "id": 42,
+              "canonical_url": "https://x.com/builder/status/123",
+              "site": "X",
+              "media_type": "article",
+              "original_title": "Raw Title",
+              "effective_title": "Local-First Architecture",
+              "author": "@builder",
+              "status": "completed",
+              "folder_name": "Research",
+              "local_paths": ["\(escapedMDPath)"],
+              "filesize_bytes": 4096,
+              "quality_summary": "Offline Bundle",
+              "downloaded_at": "2026-12-20 20:00",
+              "metadata": {"summary": "Concise AI takeaway"}
+            },
+            {
+              "id": 43,
+              "canonical_url": "https://example.com/sym",
+              "site": "Web",
+              "media_type": "article",
+              "effective_title": "Symlink Test",
+              "status": "completed",
+              "local_paths": ["\(escapedSymPath)"],
+              "metadata": {}
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let history = try JSONParsers.parseHistoryJSON(realHistoryJSON)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertEqual(history[0].title, "Local-First Architecture")
+        XCTAssertEqual(history[0].outputPath, mdFile.path)
+        XCTAssertEqual(history[0].transcriptSummary, "Concise AI takeaway")
+        XCTAssertTrue(history[0].previewMarkdown?.contains("Saved cleanly on disk.") ?? false)
+        // Symlink MUST be refused by safe local preview loader
+        XCTAssertNil(history[1].previewMarkdown)
+
+        // 4. Compact URL display token
+        XCTAssertEqual(
+            LinkDetector.compactDisplayToken(for: "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"),
+            "bilibili.com › BV1xx411c7mD · P2"
+        )
     }
 }

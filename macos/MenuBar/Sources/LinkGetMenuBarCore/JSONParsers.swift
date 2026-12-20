@@ -63,55 +63,191 @@ public enum JSONParsers {
         return fallback
     }
 
+    public struct QRInitPayload: Equatable, Sendable {
+        public let qrURL: String
+        public let sessionID: String
+        public let expiresIn: Int
+        public let userCode: String
+        public let status: String
+        public let accountLabel: String
+
+        public init(
+            qrURL: String,
+            sessionID: String = "",
+            expiresIn: Int = 180,
+            userCode: String = "",
+            status: String = "waiting",
+            accountLabel: String = ""
+        ) {
+            self.qrURL = qrURL
+            self.sessionID = sessionID
+            self.expiresIn = expiresIn
+            self.userCode = userCode
+            self.status = status
+            self.accountLabel = accountLabel
+        }
+    }
+
+    public struct QRPollPayload: Equatable, Sendable {
+        public let phase: QRPollingPhase
+        public let accountLabel: String
+        public let message: String
+
+        public init(phase: QRPollingPhase, accountLabel: String = "", message: String = "") {
+            self.phase = phase
+            self.accountLabel = accountLabel
+            self.message = message
+        }
+    }
+
+    public static func parseQRInitJSON(_ data: Data) throws -> QRInitPayload {
+        guard let dict = try jsonObject(with: data) as? [String: Any] else {
+            throw JSONParseError.unexpectedShape("qr init payload must be an object")
+        }
+        let qrURL = firstNonEmpty(
+            stringValue(dict["qr_url"]),
+            stringValue(dict["login_url"]),
+            stringValue(dict["url"])
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let sessionID = firstNonEmpty(
+            stringValue(dict["session_id"]),
+            stringValue(dict["qrcode_key"]),
+            stringValue(dict["auth_code"])
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let expiresIn = intValue(dict["expires_in"]) ?? 180
+        let userCode = stringValue(dict["user_code"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let status = stringValue(dict["status"]).lowercased()
+        let accountDict = dict["account"] as? [String: Any]
+        let accountLabel = firstNonEmpty(
+            stringValue(dict["uname"]),
+            stringValue(accountDict?["name"]),
+            stringValue(accountDict?["nickname"]),
+            stringValue(dict["mid"])
+        )
+        return QRInitPayload(
+            qrURL: qrURL,
+            sessionID: sessionID,
+            expiresIn: expiresIn,
+            userCode: userCode,
+            status: status.isEmpty ? "waiting" : status,
+            accountLabel: accountLabel
+        )
+    }
+
+    public static func parseQRPollJSON(_ data: Data) throws -> QRPollPayload {
+        guard let dict = try jsonObject(with: data) as? [String: Any] else {
+            throw JSONParseError.unexpectedShape("qr poll payload must be an object")
+        }
+        let rawStatus = stringValue(dict["status"]).lowercased()
+        let authenticated = boolValue(dict["authenticated"], default: false)
+        let accountDict = dict["account"] as? [String: Any]
+        let label = firstNonEmpty(
+            stringValue(dict["uname"]),
+            stringValue(accountDict?["name"]),
+            stringValue(accountDict?["nickname"]),
+            stringValue(accountDict?["account_id"]),
+            stringValue(dict["mid"])
+        )
+        let message = firstNonEmpty(
+            stringValue(dict["message"]),
+            stringValue(dict["error"])
+        )
+
+        let phase: QRPollingPhase
+        if authenticated || rawStatus == "confirmed" || rawStatus == "authorized" || rawStatus == "connected" || rawStatus == "success" {
+            phase = .confirmed
+        } else if rawStatus == "scanned" || rawStatus == "confirming" {
+            phase = .scanned
+        } else if rawStatus == "expired" || rawStatus == "timeout" {
+            phase = .expired
+        } else if rawStatus == "failed" || rawStatus == "error" || rawStatus == "needs_2fa" || (dict["ok"] != nil && !boolValue(dict["ok"], default: true)) {
+            phase = .failed
+        } else {
+            phase = .waiting
+        }
+        return QRPollPayload(phase: phase, accountLabel: label, message: LinkDetector.redactSensitive(message))
+    }
+
+    private static func firstNonEmpty(_ candidates: String...) -> String {
+        for c in candidates {
+            let trimmed = c.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return ""
+    }
+
     public static func parseInspectJSON(_ data: Data) throws -> InspectSummary {
         guard let dict = try jsonObject(with: data) as? [String: Any] else {
             throw JSONParseError.unexpectedShape("inspect payload must be an object")
         }
-        let url = stringValue(dict["url"] ?? dict["reference"])
+        let metadata = dict["metadata"] as? [String: Any]
+        let url = firstNonEmpty(
+            stringValue(dict["url"]),
+            stringValue(dict["canonical_url"]),
+            stringValue(dict["reference"])
+        )
         let site = stringValue(dict["site"])
-        let title = stringValue(dict["title"])
-        let author = stringValue(dict["author"] ?? dict["uploader"])
-        let durationSec = doubleValue(dict["duration_seconds"] ?? dict["duration"])
-        let durationText = durationSec.map { ByteFormatting.formatDuration($0) } ?? stringValue(dict["duration_text"])
+        let kind = stringValue(dict["kind"])
+        let probeStatus = firstNonEmpty(
+            stringValue(dict["probe_status"]),
+            stringValue(dict["status"])
+        )
+        let title = firstNonEmpty(
+            stringValue(dict["title"]),
+            stringValue(metadata?["title"])
+        )
+        let author = firstNonEmpty(
+            stringValue(dict["author"]),
+            stringValue(dict["uploader"]),
+            stringValue(metadata?["author"]),
+            stringValue(metadata?["uploader"]),
+            stringValue(metadata?["artist"])
+        )
+        let durationSec = doubleValue(
+            dict["duration_seconds"]
+                ?? dict["duration"]
+                ?? metadata?["duration_seconds"]
+                ?? metadata?["duration"]
+        )
+        let durationText = durationSec.map { ByteFormatting.formatDuration($0) }
+            ?? firstNonEmpty(stringValue(dict["duration_text"]), stringValue(metadata?["duration_text"]))
 
         var formats: [FormatEntry] = []
-        if let rawFormats = dict["formats"] as? [[String: Any]] {
-            for (idx, item) in rawFormats.enumerated() {
-                let fid = stringValue(item["format_id"] ?? item["id"])
-                let label = stringValue(item["label"])
-                let height = intValue(item["height"])
-                let fps = intValue(item["fps"])
-                let vcodec = item["vcodec"] as? String
-                let hdrTag = (item["hdr"] as? String) ?? (boolValue(item["is_hdr"]) ? "HDR" : nil)
-                let size = int64Value(item["filesize_bytes"] ?? item["estimated_bytes"] ?? item["filesize"])
-                let fallbackLabel = height.map { "\($0)p" } ?? (fid.isEmpty ? "Format \(idx + 1)" : fid)
-                formats.append(FormatEntry(
-                    id: fid.isEmpty ? "fmt-\(idx)" : fid,
-                    label: label.isEmpty ? fallbackLabel : label,
-                    height: height,
-                    fps: fps,
-                    vcodec: vcodec,
-                    hdrTag: hdrTag,
-                    filesizeBytes: size,
-                    isRecommended: idx == 0 || boolValue(item["recommended"])
-                ))
-            }
+        let rawFormats = (dict["formats"] as? [[String: Any]]) ?? (metadata?["formats"] as? [[String: Any]]) ?? []
+        for (idx, item) in rawFormats.enumerated() {
+            let fid = stringValue(item["format_id"] ?? item["id"])
+            let label = stringValue(item["label"])
+            let height = intValue(item["height"])
+            let fps = intValue(item["fps"])
+            let vcodec = item["vcodec"] as? String
+            let hdrTag = (item["hdr"] as? String) ?? (boolValue(item["is_hdr"]) ? "HDR" : nil)
+            let size = int64Value(item["filesize_bytes"] ?? item["estimated_bytes"] ?? item["filesize"])
+            let fallbackLabel = height.map { "\($0)p" } ?? (fid.isEmpty ? "Format \(idx + 1)" : fid)
+            formats.append(FormatEntry(
+                id: fid.isEmpty ? "fmt-\(idx)" : fid,
+                label: label.isEmpty ? fallbackLabel : label,
+                height: height,
+                fps: fps,
+                vcodec: vcodec,
+                hdrTag: hdrTag,
+                filesizeBytes: size,
+                isRecommended: idx == 0 || boolValue(item["recommended"])
+            ))
         }
 
         var galleryItems: [GalleryMediaItem] = []
-        if let rawGallery = (dict["gallery"] ?? dict["items"] ?? dict["media_items"]) as? [[String: Any]] {
-            for (idx, item) in rawGallery.enumerated() {
-                let itemIdx = intValue(item["index"]) ?? (idx + 1)
-                let label = stringValue(item["label"] ?? item["title"])
-                let mediaType = stringValue(item["media_type"] ?? item["type"])
-                let dims = stringValue(item["dimensions"])
-                galleryItems.append(GalleryMediaItem(
-                    index: itemIdx,
-                    label: label.isEmpty ? "#\(itemIdx)" : label,
-                    mediaType: mediaType.isEmpty ? "photo" : mediaType,
-                    dimensions: dims.isEmpty ? "Original" : dims
-                ))
-            }
+        let rawGallery = (dict["gallery"] ?? dict["items"] ?? dict["media_items"] ?? metadata?["gallery"] ?? metadata?["items"]) as? [[String: Any]] ?? []
+        for (idx, item) in rawGallery.enumerated() {
+            let itemIdx = intValue(item["index"]) ?? (idx + 1)
+            let label = stringValue(item["label"] ?? item["title"])
+            let mediaType = stringValue(item["media_type"] ?? item["type"])
+            let dims = stringValue(item["dimensions"])
+            galleryItems.append(GalleryMediaItem(
+                index: itemIdx,
+                label: label.isEmpty ? "#\(itemIdx)" : label,
+                mediaType: mediaType.isEmpty ? "photo" : mediaType,
+                dimensions: dims.isEmpty ? "Original" : dims
+            ))
         }
 
         return InspectSummary(
@@ -120,6 +256,8 @@ public enum JSONParsers {
             title: title.isEmpty ? url : title,
             author: author,
             durationText: durationText,
+            kind: kind,
+            probeStatus: probeStatus,
             formats: formats,
             galleryItems: galleryItems
         )
@@ -157,7 +295,34 @@ public enum JSONParsers {
         )
     }
 
-    public static func parseHistoryJSON(_ data: Data) throws -> [HistoryEntry] {
+    /// Safely reads a local `.md`/`.markdown`/`.txt` preview from disk (refuses symlinks & files > 256KB).
+    public static func loadSafeLocalPreview(from paths: [String], maxBytes: Int = 256 * 1024) -> String? {
+        let fm = FileManager.default
+        let allowedExtensions: Set<String> = ["md", "markdown", "txt"]
+        for rawPath in paths {
+            let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: expanded)
+            guard allowedExtensions.contains(url.pathExtension.lowercased()) else { continue }
+            guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+                  let fileType = attrs[.type] as? FileAttributeType,
+                  fileType == .typeRegular,
+                  let size = (attrs[.size] as? NSNumber)?.intValue,
+                  size > 0,
+                  size <= maxBytes,
+                  let content = try? String(contentsOf: url, encoding: .utf8) else {
+                continue
+            }
+            let clean = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty {
+                return clean
+            }
+        }
+        return nil
+    }
+
+    public static func parseHistoryJSON(_ data: Data, loadLocalPreviews: Bool = true) throws -> [HistoryEntry] {
         let root = try jsonObject(with: data)
         let rows: [[String: Any]]
         if let array = root as? [[String: Any]] {
@@ -170,21 +335,76 @@ public enum JSONParsers {
         }
 
         return rows.enumerated().map { idx, row in
+            let metadata = row["metadata"] as? [String: Any]
             let id = stringValue(row["id"] ?? row["media_id"])
-            let url = stringValue(row["url"] ?? row["canonical_url"])
-            let title = stringValue(row["display_title"] ?? row["title"] ?? row["original_title"])
+            let url = firstNonEmpty(
+                stringValue(row["url"]),
+                stringValue(row["canonical_url"])
+            )
+            let title = firstNonEmpty(
+                stringValue(row["effective_title"]),
+                stringValue(row["display_title"]),
+                stringValue(row["title"]),
+                stringValue(row["original_title"])
+            )
             let site = stringValue(row["site"])
-            let author = stringValue(row["author"] ?? row["uploader"])
-            let mediaType = stringValue(row["media_type"])
-            let folder = stringValue(row["folder"] ?? row["folder_name"])
+            let author = firstNonEmpty(
+                stringValue(row["author"]),
+                stringValue(row["uploader"]),
+                stringValue(metadata?["author"]),
+                stringValue(metadata?["uploader"])
+            )
+            let mediaType = firstNonEmpty(
+                stringValue(row["media_type"]),
+                stringValue(metadata?["media_type"])
+            )
+            let folder = firstNonEmpty(
+                stringValue(row["folder_name"]),
+                stringValue(row["folder"])
+            )
             let status = stringValue(row["status"])
-            let qualitySummary = stringValue(row["quality_summary"])
-            let durationSeconds = doubleValue(row["duration_seconds"])
-            let filesizeBytes = int64Value(row["filesize_bytes"])
-            let outputPath = (row["output_path"] ?? row["local_path"] ?? row["path"]) as? String
-            let createdAt = stringValue(row["updated_at"] ?? row["created_at"])
-            let previewMarkdown = row["preview_markdown"] as? String ?? row["article_markdown"] as? String
-            let transcriptSummary = row["transcript_summary"] as? String ?? row["summary"] as? String
+            let qualitySummary = firstNonEmpty(
+                stringValue(row["quality_summary"]),
+                stringValue(metadata?["quality_summary"]),
+                stringValue(metadata?["formats_summary"])
+            )
+            let durationSeconds = doubleValue(row["duration_seconds"] ?? metadata?["duration_seconds"] ?? metadata?["duration"])
+            let filesizeBytes = int64Value(row["filesize_bytes"] ?? metadata?["filesize_bytes"])
+            let localPaths = (row["local_paths"] as? [String]) ?? []
+            let explicitOutputPath = firstNonEmpty(
+                stringValue(row["output_path"]),
+                stringValue(row["local_path"]),
+                stringValue(row["path"]),
+                localPaths.first ?? ""
+            )
+            let outputPath: String? = explicitOutputPath.isEmpty ? nil : explicitOutputPath
+            let createdAt = firstNonEmpty(
+                stringValue(row["downloaded_at"]),
+                stringValue(row["updated_at"]),
+                stringValue(row["created_at"])
+            )
+            var previewMarkdown = firstNonEmpty(
+                stringValue(row["preview_markdown"]),
+                stringValue(row["article_markdown"]),
+                stringValue(metadata?["preview_markdown"]),
+                stringValue(metadata?["article_markdown"])
+            )
+            if previewMarkdown.isEmpty && loadLocalPreviews {
+                var candidatePaths = localPaths
+                if let outputPath, !candidatePaths.contains(outputPath) {
+                    candidatePaths.append(outputPath)
+                }
+                if let diskPreview = loadSafeLocalPreview(from: candidatePaths) {
+                    previewMarkdown = diskPreview
+                }
+            }
+            let transcriptSummary = firstNonEmpty(
+                stringValue(row["transcript_summary"]),
+                stringValue(row["summary"]),
+                stringValue(metadata?["transcript_summary"]),
+                stringValue(metadata?["summary"]),
+                stringValue(row["notes"])
+            )
             return HistoryEntry(
                 id: id.isEmpty ? "hist-\(idx)" : id,
                 title: title.isEmpty ? url : title,
@@ -199,8 +419,8 @@ public enum JSONParsers {
                 filesizeBytes: filesizeBytes,
                 outputPath: outputPath,
                 createdAt: createdAt,
-                previewMarkdown: previewMarkdown,
-                transcriptSummary: transcriptSummary
+                previewMarkdown: previewMarkdown.isEmpty ? nil : previewMarkdown,
+                transcriptSummary: transcriptSummary.isEmpty ? nil : transcriptSummary
             )
         }
     }
@@ -363,14 +583,22 @@ public enum JSONParsers {
         )
     }
 
-    public static func parsePanTreeJSON(_ data: Data) throws -> CloudTreeResult {
+    public static func parsePanListJSON(_ data: Data, sourceURL: String = "", sourcePasscode: String = "") throws -> CloudTreeResult {
+        try parsePanTreeJSON(data, sourceURL: sourceURL, sourcePasscode: sourcePasscode)
+    }
+
+    public static func parsePanTreeJSON(_ data: Data, sourceURL: String = "", sourcePasscode: String = "") throws -> CloudTreeResult {
         guard let dict = try jsonObject(with: data) as? [String: Any] else {
             throw JSONParseError.unexpectedShape("pan tree payload must be an object")
         }
         let provider = stringValue(dict["provider"])
-        let shareTitle = stringValue(dict["title"] ?? dict["share_title"])
-        let shareURL = stringValue(dict["url"] ?? dict["share_url"])
-        let passcode = stringValue(dict["passcode"])
+        let rawTitle = stringValue(dict["title"] ?? dict["share_title"])
+        let shareID = stringValue(dict["share_id"])
+        let parsedURL = stringValue(dict["url"] ?? dict["share_url"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let shareURL = parsedURL.isEmpty ? sourceURL.trimmingCharacters(in: .whitespacesAndNewlines) : parsedURL
+        let parsedPasscode = stringValue(dict["passcode"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let passcode = parsedPasscode.isEmpty ? sourcePasscode.trimmingCharacters(in: .whitespacesAndNewlines) : parsedPasscode
+        let shareTitle = firstNonEmpty(rawTitle, shareID, shareURL)
         let rawFiles = (dict["files"] ?? dict["entries"] ?? dict["items"]) as? [[String: Any]] ?? []
         let files = rawFiles.enumerated().map { idx, row in
             let name = stringValue(row["name"] ?? row["file_name"])
@@ -386,7 +614,7 @@ public enum JSONParsers {
         }
         return CloudTreeResult(
             provider: provider.isEmpty ? "Cloud" : provider,
-            shareTitle: shareTitle.isEmpty ? shareURL : shareTitle,
+            shareTitle: shareTitle,
             shareURL: shareURL,
             passcode: passcode,
             files: files

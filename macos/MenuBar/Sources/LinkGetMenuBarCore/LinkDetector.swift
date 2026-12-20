@@ -64,6 +64,34 @@ public struct DetectedLink: Equatable, Codable, Sendable {
 }
 
 public enum LinkDetector {
+    /// Structured compact display token for unfocused URL bars (e.g. `bilibili.com › BV1xx411c7mD · P2`).
+    public static func compactDisplayToken(for rawURL: String) -> String {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        guard let components = URLComponents(string: trimmed),
+              let rawHost = components.host, !rawHost.isEmpty else {
+            return trimmed
+        }
+        let host = rawHost.lowercased().hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
+        let pathParts = components.path.split(separator: "/").map(String.init)
+        var token = host
+        if let lastUseful = pathParts.last(where: { !$0.isEmpty }) {
+            let candidate: String
+            if lastUseful == "watch", let v = components.queryItems?.first(where: { $0.name == "v" })?.value {
+                candidate = v
+            } else {
+                candidate = lastUseful
+            }
+            token += " › \(candidate)"
+        }
+        if let p = components.queryItems?.first(where: { $0.name.lowercased() == "p" })?.value, !p.isEmpty {
+            token += " · P\(p)"
+        } else if let list = components.queryItems?.first(where: { $0.name.lowercased() == "list" })?.value, !list.isEmpty {
+            token += " · Playlist"
+        }
+        return token
+    }
+
     public static func localizedSiteName(_ site: String, lang: ResolvedLanguage) -> String {
         guard lang.isChinese else { return site }
         switch site.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {

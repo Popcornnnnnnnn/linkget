@@ -309,14 +309,27 @@ public enum CommandBuilder {
         ["pan", "build", "--json"]
     }
 
-    public static func buildPanLoginQRArguments(provider: String, noPoll: Bool = true) throws -> [String] {
+    public static func buildPanLoginQRArguments(
+        provider: String,
+        noPoll: Bool = true,
+        pollSessionID: String? = nil
+    ) throws -> [String] {
         let safeProvider = try validateFlagValue(provider, field: "provider")
-        var args = ["pan", "login", "--json"]
-        if noPoll {
-            args.append("--no-poll")
+        var args = ["pan", "login"]
+        if let pollID = pollSessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !pollID.isEmpty {
+            args.append(contentsOf: ["--poll", try validateFlagValue(pollID, field: "sessionID"), "--json"])
+        } else {
+            args.append("--json")
+            if noPoll {
+                args.append("--no-poll")
+            }
         }
         args.append(contentsOf: ["--", safeProvider])
         return args
+    }
+
+    public static func buildPikPakAccountLoginArguments() -> [String] {
+        ["pan", "login", "pikpak", "--json"]
     }
 
     public static func buildTorrentInspectArguments(target: String, fetchRemote: Bool = false) throws -> [String] {
@@ -404,9 +417,19 @@ public enum CommandBuilder {
         return ["tg", "setup", "--api-id", cleanID, "--api-hash", cleanHash, "--json"]
     }
 
-    public static func buildTelegramLoginQRArguments(noPoll: Bool = true) -> [String] {
-        var args = ["tg", "login", "--qr", "--json"]
-        if noPoll { args.append("--no-poll") }
+    public static func buildTelegramLoginQRArguments(
+        noPoll: Bool = true,
+        pollSessionID: String? = nil
+    ) throws -> [String] {
+        var args = ["tg", "login", "--qr"]
+        if let pollID = pollSessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !pollID.isEmpty {
+            args.append(contentsOf: ["--poll", try validateFlagValue(pollID, field: "sessionID"), "--json"])
+            return args
+        }
+        if noPoll {
+            args.append("--no-poll")
+        }
+        args.append("--json")
         return args
     }
 
@@ -414,6 +437,11 @@ public enum CommandBuilder {
 
     public static func buildAuthStatusArguments() -> [String] {
         ["auth", "status", "--json"]
+    }
+
+    public static func buildAuthLogoutArguments(platform: String) throws -> [String] {
+        let safePlatform = try validateFlagValue(platform, field: "platform")
+        return ["auth", "logout", safePlatform, "--json"]
     }
 
     public static func buildMCPConfigArguments(client: String = "all") throws -> [String] {
@@ -425,8 +453,20 @@ public enum CommandBuilder {
         ["auth", "weixin", "--browser-login", "--json"]
     }
 
-    public static func buildBilibiliQRLoginArguments() -> [String] {
-        ["auth", "bilibili", "--qr", "--json"]
+    public static func buildBilibiliQRLoginArguments(
+        noPoll: Bool = true,
+        pollSessionID: String? = nil
+    ) throws -> [String] {
+        var args = ["auth", "bilibili", "--qr"]
+        if let pollID = pollSessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !pollID.isEmpty {
+            args.append(contentsOf: ["--poll", try validateFlagValue(pollID, field: "sessionID"), "--json"])
+            return args
+        }
+        if noPoll {
+            args.append("--no-poll")
+        }
+        args.append("--json")
+        return args
     }
 
     public static func buildGDriveSetupArguments(clientSecretPath: String) throws -> [String] {

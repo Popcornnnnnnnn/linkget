@@ -123,9 +123,12 @@ struct WorkspaceView: View {
 
             LinearHairlineDivider()
 
-            // Honest engine status footer (no misleading orphan ⌥⌘L)
+            // Honest engine status footer (clicking jumps directly to Settings Doctor)
             Button {
                 model.workspaceSection = .settings
+                if model.cliLoadState != .ready {
+                    Task { await model.runDoctor() }
+                }
             } label: {
                 HStack(spacing: 7) {
                     Circle()
@@ -133,7 +136,7 @@ struct WorkspaceView: View {
                         .frame(width: 6.5, height: 6.5)
                     Text(engineStatusLabel)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.textSecondary)
+                        .foregroundStyle(model.cliLoadState == .failed ? palette.amberText : palette.textSecondary)
                         .lineLimit(1)
                     Spacer()
                 }

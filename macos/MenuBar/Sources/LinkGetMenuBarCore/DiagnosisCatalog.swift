@@ -48,7 +48,7 @@ public struct DiagnosisCard: Identifiable, Equatable, Codable, Sendable {
         let zh = lang.isChinese
         switch fixAction {
         case .openProxySettings: return zh ? "打开代理设置" : "Open Proxy Settings"
-        case .loginWeixin: return zh ? "登录腾讯元宝" : "Sign in to Yuanbao"
+        case .loginWeixin: return zh ? "微信扫码授权" : "Sign in with WeChat"
         case .loginBilibiliQR: return zh ? "扫码登录 B站" : "Sign in to Bilibili"
         case .openTelegramWizard: return zh ? "配置 Telegram" : "Set Up Telegram"
         case .openGDriveWizard: return zh ? "配置 Google Drive" : "Set Up Google Drive"
@@ -57,6 +57,38 @@ public struct DiagnosisCard: Identifiable, Equatable, Codable, Sendable {
         case .buildPanEngine: return zh ? "安装 / 修复网盘组件" : "Install Cloud Engine"
         case .retryTask: return zh ? "重试任务" : "Retry Download"
         case .copySuggestedCommand: return zh ? "复制终端命令" : "Copy Command"
+        }
+    }
+
+    public func primaryActionSubtitle(lang: ResolvedLanguage) -> String? {
+        let zh = lang.isChinese
+        switch fixAction {
+        case .loginWeixin:
+            return zh ? "通过腾讯元宝授权通道" : "via Tencent Yuanbao"
+        default:
+            return nil
+        }
+    }
+
+    public var primaryActionSymbol: String {
+        switch fixAction {
+        case .openProxySettings: return "network"
+        case .loginWeixin, .loginBilibiliQR: return "qrcode"
+        case .openTelegramWizard, .openGDriveWizard, .openAccounts: return "slider.horizontal.3"
+        case .runDoctor: return "stethoscope"
+        case .buildPanEngine: return "wrench.and.screwdriver"
+        case .retryTask: return "arrow.clockwise"
+        case .copySuggestedCommand: return "doc.on.doc"
+        }
+    }
+
+    public func badgeTitle(lang: ResolvedLanguage) -> String {
+        let zh = lang.isChinese
+        switch code {
+        case "proxy_overseas_timeout", "proxy_gfw_timeout", "generic_network_error", "generic_rate_limit", "telegram_flood_wait":
+            return zh ? "连接问题" : "Connection Issue"
+        default:
+            return zh ? "需要处理" : "Action Needed"
         }
     }
 }
@@ -187,8 +219,8 @@ public enum ErrorDiagnoser {
                 title: zh ? "微信视频号需要先完成腾讯元宝扫码" : "WeChat Channels Sign-In Required",
                 plainReason: zh ? "微信扫码一次即可解析视频号，免抓包，登录凭据会安全保存在本机钥匙串中。" : "Scan once with WeChat via Tencent Yuanbao to save Channels videos—no browser tools required.",
                 steps: zh
-                    ? ["点击下方「登录腾讯元宝」唤起独立登录窗口。", "使用手机微信扫码登录腾讯元宝并进入主界面。", "关闭窗口后重新保存该视频号链接。"]
-                    : ["Click Sign in to Yuanbao to open the isolated login window.", "Scan the QR code with WeChat on your phone.", "Close the window once signed in and retry."],
+                    ? ["点击下方「微信扫码授权」唤起独立登录窗口。", "使用手机微信扫码并确认进入主界面。", "关闭窗口后将自动重试该视频号任务。"]
+                    : ["Click Sign in with WeChat to open the isolated login window.", "Scan the QR code with WeChat on your phone.", "Close the window once signed in to retry automatically."],
                 suggestedCommand: "linkget auth weixin --browser-login",
                 docsURL: "https://yuanbao.tencent.com",
                 retryable: false,
@@ -462,6 +494,25 @@ public enum ErrorDiagnoser {
                 retryable: true,
                 fixAction: .runDoctor
             )
+        }
+    }
+
+    public static func shortFailureReason(for code: String?, lang: ResolvedLanguage) -> String? {
+        guard let code, !code.isEmpty else { return nil }
+        let zh = lang.isChinese
+        switch code {
+        case "weixin_hy_token_missing": return zh ? "需要微信授权" : "WeChat sign-in needed"
+        case "weixin_hy_token_expired": return zh ? "微信授权已过期" : "WeChat session expired"
+        case "bilibili_vip_or_4k_login": return zh ? "需要 B站扫码登录" : "Bilibili sign-in needed"
+        case "proxy_overseas_timeout", "proxy_gfw_timeout": return zh ? "连接超时 · 建议代理" : "Timed out · Check proxy"
+        case "pan_passcode_required": return zh ? "缺少提取码" : "Passcode required"
+        case "missing_dependency_tool": return zh ? "缺少下载组件" : "Missing tool"
+        case "generic_login_required_or_expired": return zh ? "需要重新登录" : "Sign-in required"
+        case "generic_network_error": return zh ? "网络连接中断" : "Network error"
+        case "generic_rate_limit", "telegram_flood_wait": return zh ? "触发频率限制" : "Rate limited"
+        case "drm_encrypted_video": return zh ? "受 DRM 加密保护" : "DRM protected"
+        case "media_unavailable_or_deleted": return zh ? "内容不可访问" : "Unavailable"
+        default: return nil
         }
     }
 }

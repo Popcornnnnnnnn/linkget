@@ -10,7 +10,7 @@ struct AccountsView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 WorkspacePageHeader(
                     title: model.t(.navAccounts),
                     subtitle: model.t(.accountsSubtitle)
@@ -21,7 +21,7 @@ struct AccountsView: View {
                             symbol: "lock.fill",
                             tint: palette.textSecondary,
                             background: palette.surface,
-                            borderColor: palette.border
+                            borderColor: palette.secondaryControlBorder
                         )
                         Button {
                             Task { await model.refreshAccountsStatus() }
@@ -36,16 +36,35 @@ struct AccountsView: View {
                     }
                 }
 
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 12),
-                        GridItem(.flexible(), spacing: 12),
-                        GridItem(.flexible(), spacing: 12),
-                    ],
-                    spacing: 12
-                ) {
-                    ForEach(model.accounts) { account in
-                        accountCard(account)
+                ForEach(PlatformCategory.allCases) { category in
+                    let groupAccounts = model.accounts.filter { $0.category == category }
+                    if !groupAccounts.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 6) {
+                                Text(sectionTitle(for: category))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(palette.textSecondary)
+                                LinearPillBadge(
+                                    text: "\(groupAccounts.count)",
+                                    tint: palette.textTertiary,
+                                    background: palette.elevated
+                                )
+                                Spacer()
+                            }
+
+                            LazyVGrid(
+                                columns: [
+                                    GridItem(.flexible(), spacing: 12),
+                                    GridItem(.flexible(), spacing: 12),
+                                    GridItem(.flexible(), spacing: 12),
+                                ],
+                                spacing: 12
+                            ) {
+                                ForEach(groupAccounts) { account in
+                                    accountCard(account)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -54,25 +73,35 @@ struct AccountsView: View {
         .background(palette.canvas)
     }
 
+    private func sectionTitle(for category: PlatformCategory) -> String {
+        switch category {
+        case .content: return model.t(.accountSectionContent)
+        case .cloudDrive: return model.t(.accountSectionCloud)
+        case .cloudBackup: return model.t(.accountSectionBackup)
+        }
+    }
+
     private func accountCard(_ account: PlatformAccountStatus) -> some View {
-        LinearSurfaceCard(elevated: false, highlighted: false, padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                // Uniform 36pt header block so cards without accountLabel align horizontally with neighbors
-                HStack(alignment: .top, spacing: 9) {
+        let isActive = account.state == .connected && account.authKind != .noLoginNeeded
+        return LinearSurfaceCard(elevated: false, highlighted: false, padding: 11) {
+            VStack(alignment: .leading, spacing: 8) {
+                // Center-aligned header with status pill top-right (eliminates duplicate status row & frees vertical space)
+                HStack(alignment: .center, spacing: 9) {
                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .fill(account.state == .connected ? palette.accentSoft : palette.elevated)
-                        .frame(width: 32, height: 32)
+                        .fill(isActive ? palette.accentSoft : palette.elevated)
+                        .frame(width: 30, height: 30)
                         .overlay(
                             Image(systemName: account.symbolName)
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(account.state == .connected ? palette.accentText : palette.textSecondary)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(isActive ? palette.accentText : palette.textSecondary)
                         )
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1.5) {
                         Text(account.displayName(lang: model.lang))
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(palette.textPrimary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.88)
                         if !account.accountLabel.isEmpty {
                             Text(account.accountLabel)
                                 .font(.system(size: 10.5))
@@ -80,11 +109,12 @@ struct AccountsView: View {
                                 .lineLimit(1)
                         }
                     }
-                    Spacer(minLength: 4)
-                }
-                .frame(minHeight: 36, alignment: .top)
 
-                statusPill(account.state)
+                    Spacer(minLength: 4)
+
+                    statusBadge(for: account)
+                }
+                .frame(minHeight: 32, alignment: .center)
 
                 Text(account.detail(lang: model.lang))
                     .font(.system(size: 11.5))
@@ -92,64 +122,72 @@ struct AccountsView: View {
                     .lineSpacing(2)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(minHeight: 32, alignment: .topLeading)
+                    .frame(minHeight: 22, alignment: .topLeading)
 
                 Spacer(minLength: 0)
 
                 actionRow(for: account)
             }
-            .frame(minHeight: 146, alignment: .topLeading)
+            .frame(minHeight: 104, alignment: .topLeading)
         }
     }
 
-    private func statusPill(_ state: AccountConnectionState) -> some View {
-        switch state {
-        case .connected:
-            return LinearPillBadge(
-                text: model.t(.accountConnected),
-                symbol: "checkmark.circle.fill",
-                tint: palette.greenText,
-                background: palette.greenSoft
-            )
-        case .disconnected:
-            return LinearPillBadge(
-                text: model.t(.accountDisconnected),
-                symbol: "circle",
+    @ViewBuilder
+    private func statusBadge(for account: PlatformAccountStatus) -> some View {
+        if account.authKind == .noLoginNeeded {
+            LinearPillBadge(
+                text: model.t(.accountNoSignInBadge),
                 tint: palette.textSecondary,
                 background: palette.elevated
             )
-        case .needsSetup:
-            return LinearPillBadge(
-                text: model.t(.accountNeedsSetup),
-                symbol: "wrench.and.screwdriver",
-                tint: palette.amberText,
-                background: palette.amberSoft
-            )
+        } else {
+            switch account.state {
+            case .connected:
+                LinearPillBadge(
+                    text: model.t(.accountConnected),
+                    symbol: "checkmark.circle.fill",
+                    tint: palette.greenText,
+                    background: palette.greenSoft
+                )
+            case .disconnected:
+                LinearPillBadge(
+                    text: model.t(.accountDisconnected),
+                    tint: palette.textSecondary,
+                    background: palette.elevated
+                )
+            case .needsSetup:
+                LinearPillBadge(
+                    text: model.t(.accountNeedsSetup),
+                    tint: palette.amberText,
+                    background: palette.amberSoft
+                )
+            }
         }
     }
 
-    /// Strictly state-honest actions:
-    /// - `.connected` -> quiet secondary Manage menu (Sign In Again / Sign Out)
-    /// - `.disconnected` -> prominent Indigo QR Sign-In CTA
-    /// - `.needsSetup` -> prominent Indigo Set Up CTA
+    /// Strictly state-honest, visually restrained actions:
+    /// - Mega (`.noLoginNeeded`): neutral `"无需登录"` / `"No Sign-In Needed"` label
+    /// - PikPak (`.accountSignIn`): honest `"账号登录"` / `"Account Sign-In"` (NEVER fake QR!)
+    /// - `.connected`: quiet secondary `管理 ▾` menu (`重新登录` / `退出登录` wired to real `auth logout`)
+    /// - `.disconnected` / `.needsSetup`: refined Indigo-tinted bordered CTA (never 3 clashing solid bars!)
     @ViewBuilder
     private func actionRow(for account: PlatformAccountStatus) -> some View {
-        switch account.state {
-        case .connected:
-            if account.key == "mega" {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark.shield")
-                        .font(.system(size: 11))
-                    Text(model.lang.isChinese ? "公开分享免登录" : "Ready Without Sign-In")
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(palette.textTertiary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 5)
-                .background(palette.elevated.opacity(0.7))
-                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-            } else {
+        if account.authKind == .noLoginNeeded {
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.shield")
+                    .font(.system(size: 10.5))
+                Text(model.t(.accountNoSignInNeeded))
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.textSecondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(palette.elevated.opacity(0.8))
+            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+        } else {
+            switch account.state {
+            case .connected:
                 Menu {
                     Button(model.t(.reloginAction)) {
                         triggerPrimaryAuth(for: account)
@@ -176,63 +214,62 @@ struct AccountsView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity)
-                .background(palette.isDark ? palette.elevated : palette.surface)
+                .background(palette.secondaryControlFill)
                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.border, lineWidth: hairline)
+                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
                 )
-            }
+                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
 
-        case .disconnected:
-            Button {
-                triggerPrimaryAuth(for: account)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: account.authKind == .weixinZeroF12 ? "qrcode" : "qrcode.viewfinder")
-                        .font(.system(size: 11))
-                    Text(account.authKind == .weixinZeroF12 ? model.t(.weixinZeroF12Action) : model.t(.qrLoginAction))
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(LinearPrimaryButtonStyle(compact: true))
-
-        case .needsSetup:
-            if account.authKind == .telegramDual {
-                HStack(spacing: 6) {
-                    Button {
-                        model.activeSheet = .telegramWizard
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "wand.and.stars")
-                                .font(.system(size: 10.5))
-                            Text(model.t(.setupWizardAction))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(LinearPrimaryButtonStyle(compact: true))
-
-                    Button(model.t(.qrLoginAction)) {
-                        model.startQRLogin(for: "telegram")
-                    }
-                    .buttonStyle(LinearGhostButtonStyle(compact: true))
-                }
-            } else {
+            case .disconnected:
                 Button {
                     triggerPrimaryAuth(for: account)
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "wand.and.stars")
+                        Image(systemName: disconnectedSymbol(for: account))
+                            .font(.system(size: 11))
+                        Text(disconnectedLabel(for: account))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(LinearSoftAccentButtonStyle(compact: true))
+
+            case .needsSetup:
+                Button {
+                    triggerPrimaryAuth(for: account)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 11))
                         Text(model.t(.setupWizardAction))
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+                .buttonStyle(LinearSoftAccentButtonStyle(compact: true))
             }
+        }
+    }
+
+    private func disconnectedSymbol(for account: PlatformAccountStatus) -> String {
+        switch account.authKind {
+        case .weixinZeroF12: return "qrcode"
+        case .qrLogin, .telegramDual: return "qrcode.viewfinder"
+        case .accountSignIn: return "person.crop.circle"
+        case .gdriveWizard: return "slider.horizontal.3"
+        case .noLoginNeeded: return "checkmark.shield"
+        }
+    }
+
+    private func disconnectedLabel(for account: PlatformAccountStatus) -> String {
+        switch account.authKind {
+        case .weixinZeroF12: return model.t(.weixinZeroF12Action)
+        case .qrLogin, .telegramDual: return model.t(.qrLoginAction)
+        case .accountSignIn: return model.t(.accountSignInAction)
+        case .gdriveWizard: return model.t(.setupWizardAction)
+        case .noLoginNeeded: return model.t(.accountNoSignInNeeded)
         }
     }
 
@@ -242,10 +279,18 @@ struct AccountsView: View {
             Task { await model.triggerWeixinZeroF12Login() }
         case .qrLogin:
             model.startQRLogin(for: account.key)
+        case .accountSignIn:
+            Task { await model.startPikPakAccountSignIn() }
         case .telegramDual:
-            model.activeSheet = .telegramWizard
+            if account.state == .needsSetup {
+                model.activeSheet = .telegramWizard
+            } else {
+                model.startQRLogin(for: "telegram")
+            }
         case .gdriveWizard:
             model.activeSheet = .gdriveWizard
+        case .noLoginNeeded:
+            break
         }
     }
 }

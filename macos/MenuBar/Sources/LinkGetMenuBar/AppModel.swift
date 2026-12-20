@@ -52,6 +52,7 @@ final class AppModel: ObservableObject {
     @Published var inspectSummary: InspectSummary?
     @Published var inspectorTab: InboxInspectorTab = .formats
     @Published var activeDiagnosis: DiagnosisCard?
+    @Published var activeDiagnosisTaskTitle: String?
     @Published var statusBanner: String?
     @Published var isBusy: Bool = false
 
@@ -72,18 +73,45 @@ final class AppModel: ObservableObject {
 
     // U14 Cloud / BT / TG
     @Published var cloudSubTab: CloudSubTab = .pan
-    @Published var cloudInputURL: String = ""
-    @Published var cloudPasscode: String = ""
+    @Published var cloudInputURL: String = "" {
+        didSet {
+            guard !isSeedingSample, oldValue != cloudInputURL else { return }
+            invalidateCloudAndTorrentResults()
+        }
+    }
+    @Published var cloudPasscode: String = "" {
+        didSet {
+            guard !isSeedingSample, oldValue != cloudPasscode else { return }
+            cloudRequestID &+= 1
+            cloudTree = nil
+            selectedCloudFileIndices = []
+            cloudError = nil
+            cloudDiagnosis = nil
+        }
+    }
     @Published var cloudFileSearch: String = ""
     @Published var cloudTree: CloudTreeResult?
     @Published var selectedCloudFileIndices: Set<Int> = []
+    @Published var expandedCloudFolders: Set<String> = []
     @Published var torrentResult: TorrentInspectResult?
     @Published var selectedTorrentIndices: Set<Int> = []
-    @Published var tgTargetInput: String = ""
-    @Published var tgMediaFilter: TelegramMediaFilter = .all
+    @Published var tgTargetInput: String = "" {
+        didSet {
+            guard !isSeedingSample, oldValue != tgTargetInput else { return }
+            invalidateTelegramResults()
+        }
+    }
+    @Published var tgMediaFilter: TelegramMediaFilter = .all {
+        didSet {
+            guard !isSeedingSample, oldValue != tgMediaFilter else { return }
+            invalidateTelegramResults()
+        }
+    }
     @Published var tgKeywordFilter: String = ""
     @Published var tgScanResult: TelegramScanResult?
     @Published var selectedTgIndices: Set<Int> = []
+    @Published var cloudError: String?
+    @Published var cloudDiagnosis: DiagnosisCard?
 
     // U07 Accounts, QR & Wizards
     @Published var accounts: [PlatformAccountStatus] = PlatformAccountStatus.defaultCatalog()
@@ -115,12 +143,19 @@ final class AppModel: ObservableObject {
     private var qrTask: Task<Void, Never>?
     private var qrRequestID: UInt64 = 0
     private var inspectRequestID: UInt64 = 0
+    private var doctorRequestID: UInt64 = 0
+    private var cloudRequestID: UInt64 = 0
+    private var tgRequestID: UInt64 = 0
+    private var lastCLIPathOverride: String = ""
+    private var pendingAuthRetryTaskID: String?
+    private var isSeedingSample: Bool = false
     private let isHeadlessCapture: Bool
 
     init(isHeadlessCapture: Bool = false) {
         self.isHeadlessCapture = isHeadlessCapture
         let loadedSettings = isHeadlessCapture ? MenuBarSettings() : SettingsStorage.load()
         self.state = MenuBarState(settings: loadedSettings)
+        self.lastCLIPathOverride = loadedSettings.cliPathOverride
         self.options.destination = loadedSettings.defaultDestination
         self.options.folderPath = loadedSettings.defaultFolderPath
         self.options.subfolder = loadedSettings.defaultSubfolder
@@ -135,6 +170,33 @@ final class AppModel: ObservableObject {
             configureClipboardWatcher()
             configureGlobalHotkey()
         }
+    }
+
+    /// Single source of truth for MCP preview snippet AND Copy Configuration clipboard output.
+    var effectiveMCPBinaryPath: String {
+        if let path = resolvedCLIPath, !path.isEmpty {
+            return path
+        }
+        return "linkget"
+    }
+
+    private func invalidateCloudAndTorrentResults() {
+        cloudRequestID &+= 1
+        cloudTree = nil
+        selectedCloudFileIndices = []
+        expandedCloudFolders = []
+        torrentResult = nil
+        selectedTorrentIndices = []
+        cloudError = nil
+        cloudDiagnosis = nil
+    }
+
+    private func invalidateTelegramResults() {
+        tgRequestID &+= 1
+        tgScanResult = nil
+        selectedTgIndices = []
+        cloudError = nil
+        cloudDiagnosis = nil
     }
 
     var lang: ResolvedLanguage {
@@ -311,6 +373,13 @@ final class AppModel: ObservableObject {
 
     func saveSettings() {
         guard !isHeadlessCapture else { return }
+        if state.settings.cliPathOverride != lastCLIPathOverride {
+            lastCLIPathOverride = state.settings.cliPathOverride
+            doctorRequestID &+= 1
+            doctorStatus = nil
+            doctorLoadState = .unknown
+            CLIRunner.clearBinaryVerificationCache()
+        }
         try? SettingsStorage.save(state.settings)
         options.proxy = state.settings.proxyOverride
         options.destination = state.settings.defaultDestination
@@ -319,6 +388,11 @@ final class AppModel: ObservableObject {
         refreshCLIResolution()
         configureClipboardWatcher()
         configureGlobalHotkey()
+    }
+
+    func setPopoverQuality(_ quality: VideoQuality) {
+        options.quality = quality
+        selectedFormatID = ""
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -507,6 +581,10 @@ final class AppModel: ObservableObject {
         }
 
         let bound = isInspectBoundToCurrentURL
+        let destLabel = effectiveOptions.destination == .photos
+            ? t(.destPhotos)
+            : (effectiveOptions.folderPath.isEmpty ? "~/Downloads" : (effectiveOptions.folderPath as NSString).lastPathComponent)
+
         if bound,
            inspectorTab == .collection,
            let collection = inspectSummary?.collection,
@@ -529,7 +607,11 @@ final class AppModel: ObservableObject {
                     url: targetRaw,
                     title: "\(collection.title) (\(selected.count))",
                     site: detectedInputLink?.site ?? collection.site,
-                    arguments: args
+                    mode: effectiveOptions.mode,
+                    arguments: args,
+                    destinationLabel: destLabel,
+                    scopeSummary: lang.isChinese ? "合集 \(selected.count) 集" : "\(selected.count) episodes",
+                    proxyOverride: effectiveOptions.proxy
                 )
             } catch {
                 statusBanner = error.localizedDescription
@@ -537,19 +619,24 @@ final class AppModel: ObservableObject {
             return
         }
 
+        let scopeSummary: String
         if bound && inspectorTab == .gallery && !selectedGalleryIndices.isEmpty {
             effectiveOptions.selectedItems = ByteFormatting.compactIndexRange(selectedGalleryIndices)
             effectiveOptions.selectedFormatID = ""
+            scopeSummary = lang.isChinese ? "图集 \(selectedGalleryIndices.count) 张" : "\(selectedGalleryIndices.count) items"
         } else if bound && !selectedFormatID.isEmpty {
             effectiveOptions.selectedFormatID = selectedFormatID
             effectiveOptions.selectedItems = ""
+            scopeSummary = inspectSummary?.formats.first(where: { $0.id == selectedFormatID })?.label ?? selectedFormatID
         } else {
             effectiveOptions.selectedFormatID = ""
             effectiveOptions.selectedItems = ""
+            scopeSummary = L10n.qualityLabel(effectiveOptions.quality, lang: lang)
         }
 
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            activeDiagnosisTaskTitle = bound ? (inspectSummary?.title ?? targetRaw) : targetRaw
             statusBanner = CLIRunnerError.binaryNotFound.localizedDescription
             return
         }
@@ -562,13 +649,19 @@ final class AppModel: ObservableObject {
             return
         }
 
+        let taskTitle = bound ? (inspectSummary?.title ?? targetRaw) : targetRaw
         let taskItem = state.enqueueTask(
             url: targetRaw,
-            title: bound ? (inspectSummary?.title ?? targetRaw) : targetRaw,
+            title: taskTitle,
             site: detectedInputLink?.site ?? (bound ? inspectSummary?.site : nil) ?? "Web",
-            mode: effectiveOptions.mode
+            mode: effectiveOptions.mode,
+            replayArguments: arguments,
+            destinationLabel: destLabel,
+            scopeSummary: scopeSummary,
+            proxyOverride: effectiveOptions.proxy
         )
         activeDiagnosis = nil
+        activeDiagnosisTaskTitle = nil
         statusBanner = nil
 
         Task { [weak self] in
@@ -586,6 +679,7 @@ final class AppModel: ObservableObject {
                         }
                     }
                 }
+                guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 if result.exitCode == 0 {
                     self.state.completeTask(taskID: taskItem.id)
                     Notifier.notify(
@@ -600,33 +694,47 @@ final class AppModel: ObservableObject {
                     let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: targetRaw, lang: self.lang)
                     self.activeDiagnosis = card
+                    self.activeDiagnosisTaskTitle = taskItem.title
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
                 }
+            } catch is CancellationError {
+                return
             } catch {
+                guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetRaw, lang: self.lang)
                 self.activeDiagnosis = card
+                self.activeDiagnosisTaskTitle = taskItem.title
                 self.state.failTask(taskID: taskItem.id, error: error.localizedDescription, diagnosisCode: card.code)
             }
         }
     }
 
-    func executeDiagnosisFix(_ card: DiagnosisCard) {
+    func executeDiagnosisFix(_ card: DiagnosisCard, forTaskID taskID: String? = nil) {
+        let linkedTaskID = taskID
+            ?? state.tasks.first(where: { $0.status == .failed && $0.diagnosisCode == card.code })?.id
+            ?? state.tasks.first(where: { $0.status == .failed })?.id
+
         switch card.fixAction {
         case .openProxySettings:
             openWorkspace(section: .settings)
         case .loginWeixin:
+            pendingAuthRetryTaskID = linkedTaskID
             openWorkspace(section: .accounts)
             Task { await triggerWeixinZeroF12Login() }
         case .loginBilibiliQR:
+            pendingAuthRetryTaskID = linkedTaskID
             openWorkspace(section: .accounts)
             startQRLogin(for: "bilibili")
         case .openTelegramWizard:
+            pendingAuthRetryTaskID = linkedTaskID
             openWorkspace(section: .accounts)
             activeSheet = .telegramWizard
         case .openGDriveWizard:
+            pendingAuthRetryTaskID = linkedTaskID
             openWorkspace(section: .accounts)
             activeSheet = .gdriveWizard
         case .openAccounts:
+            pendingAuthRetryTaskID = linkedTaskID
             openWorkspace(section: .accounts)
         case .runDoctor:
             openWorkspace(section: .settings)
@@ -635,7 +743,9 @@ final class AppModel: ObservableObject {
             openWorkspace(section: .settings)
             Task { await buildPanEngine() }
         case .retryTask:
-            if let failed = state.tasks.first(where: { $0.status == .failed }) {
+            if let id = linkedTaskID, let failed = state.tasks.first(where: { $0.id == id }) {
+                retryTask(failed)
+            } else if let failed = state.tasks.first(where: { $0.status == .failed }) {
                 retryTask(failed)
             } else {
                 startQuickSave()
@@ -645,11 +755,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func runInspect() async {
+    func runInspect(openWorkspaceOnComplete: Bool = false) async {
         let targetRaw = currentNormalizedURL
         guard !targetRaw.isEmpty else { return }
+        if openWorkspaceOnComplete {
+            openWorkspace(section: .inbox)
+        }
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            activeDiagnosisTaskTitle = nil
             return
         }
         inspectRequestID &+= 1
@@ -664,17 +778,52 @@ final class AppModel: ObservableObject {
                 proxyOverride: state.settings.proxyOverride
             )
             guard reqID == inspectRequestID, currentNormalizedURL == targetRaw else { return }
-            guard result.exitCode == 0 else {
+
+            let parsedSummary = try? JSONParsers.parseInspectJSON(result.stdout)
+            let isRejectedCollection = parsedSummary?.isCollectionHint == true
+
+            if result.exitCode != 0 && !isRejectedCollection {
                 activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: targetRaw, lang: lang)
+                activeDiagnosisTaskTitle = nil
                 return
             }
-            let summary = try JSONParsers.parseInspectJSON(result.stdout)
+
+            guard var summary = parsedSummary else {
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: targetRaw, lang: lang)
+                activeDiagnosisTaskTitle = nil
+                return
+            }
+
+            // Automatically query `linkget list --json` for collections / playlists / multi-P URLs
+            if summary.shouldFetchCollection(forURL: targetRaw) {
+                if let listArgs = try? CommandBuilder.buildCollectionListArguments(url: targetRaw),
+                   let listResult = try? await runner.run(
+                       executable: executable,
+                       arguments: listArgs,
+                       proxyOverride: state.settings.proxyOverride
+                   ),
+                   reqID == inspectRequestID,
+                   currentNormalizedURL == targetRaw,
+                   listResult.exitCode == 0,
+                   let collection = try? JSONParsers.parseCollectionJSON(listResult.stdout),
+                   !collection.episodes.isEmpty {
+                    summary = summary.mergingCollection(collection)
+                }
+            }
+
             guard reqID == inspectRequestID, currentNormalizedURL == targetRaw else { return }
             inspectSummary = summary
             inspectedURL = targetRaw
-            selectedFormatID = summary.formats.first?.id ?? ""
+
+            // Never silently override a user's manual Popover quality preset with formats.first!
+            if options.quality == .best {
+                selectedFormatID = summary.formats.first(where: \.isRecommended)?.id ?? summary.formats.first?.id ?? ""
+            } else {
+                selectedFormatID = ""
+            }
             selectedGalleryIndices = Set(summary.galleryItems.map(\.index))
             selectedEpisodeIndices = Set(summary.collection?.episodes.map(\.index) ?? [])
+
             if !summary.formats.isEmpty {
                 inspectorTab = .formats
             } else if !summary.galleryItems.isEmpty {
@@ -683,9 +832,13 @@ final class AppModel: ObservableObject {
                 inspectorTab = .collection
             }
             activeDiagnosis = nil
+            activeDiagnosisTaskTitle = nil
+        } catch is CancellationError {
+            return
         } catch {
             guard reqID == inspectRequestID else { return }
             activeDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetRaw, lang: lang)
+            activeDiagnosisTaskTitle = nil
         }
     }
 
@@ -740,55 +893,112 @@ final class AppModel: ObservableObject {
     // MARK: - Cloud / BT / TG Actions
 
     func parseCloudShare() async {
+        let targetURL = cloudInputURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetPasscode = cloudPasscode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetURL.isEmpty else { return }
+        cloudError = nil
+        cloudDiagnosis = nil
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            cloudDiagnosis = card
+            activeDiagnosis = card
             return
         }
+        cloudRequestID &+= 1
+        let reqID = cloudRequestID
         do {
             let args = try CommandBuilder.buildPanListArguments(
-                url: cloudInputURL,
-                passcode: cloudPasscode,
+                url: targetURL,
+                passcode: targetPasscode,
                 keyword: cloudFileSearch
             )
             isBusy = true
             defer { isBusy = false }
-            let result = try await runner.run(executable: executable, arguments: args)
+            let result = try await runner.run(executable: executable, arguments: args, proxyOverride: state.settings.proxyOverride)
+            guard reqID == cloudRequestID else { return }
             guard result.exitCode == 0 else {
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: cloudInputURL, lang: lang)
+                let rawErr = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                let card = ErrorDiagnoser.diagnose(rawError: rawErr, url: targetURL, lang: lang)
+                cloudDiagnosis = card
+                cloudError = card.plainReason
+                activeDiagnosis = card
                 return
             }
-            let parsed = try JSONParsers.parsePanTreeJSON(result.stdout)
+            let parsed = try JSONParsers.parsePanListJSON(result.stdout, sourceURL: targetURL, sourcePasscode: targetPasscode)
+            guard reqID == cloudRequestID else { return }
             cloudTree = parsed
             selectedCloudFileIndices = Set(parsed.files.filter { !$0.isDir }.map(\.index))
+            cloudError = nil
+            cloudDiagnosis = nil
+        } catch is CancellationError {
+            return
         } catch {
-            activeDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: cloudInputURL, lang: lang)
+            guard reqID == cloudRequestID else { return }
+            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetURL, lang: lang)
+            cloudDiagnosis = card
+            cloudError = LinkDetector.redactSensitive(error.localizedDescription)
+            activeDiagnosis = card
         }
     }
 
     func inspectTorrent(target: String) async {
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
+        let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTarget.isEmpty else { return }
+        cloudError = nil
+        cloudDiagnosis = nil
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
+            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            cloudDiagnosis = card
+            return
+        }
+        cloudRequestID &+= 1
+        let reqID = cloudRequestID
         do {
-            let args = try CommandBuilder.buildTorrentInspectArguments(target: target)
+            let args = try CommandBuilder.buildTorrentInspectArguments(target: cleanTarget)
             isBusy = true
             defer { isBusy = false }
             let result = try await runner.run(executable: executable, arguments: args)
+            guard reqID == cloudRequestID else { return }
             guard result.exitCode == 0 else {
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: target, lang: lang)
+                let rawErr = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                let card = ErrorDiagnoser.diagnose(rawError: rawErr, url: cleanTarget, lang: lang)
+                cloudDiagnosis = card
+                cloudError = card.plainReason
+                activeDiagnosis = card
                 return
             }
             let parsed = try JSONParsers.parseTorrentInspectJSON(result.stdout)
+            guard reqID == cloudRequestID else { return }
             torrentResult = parsed
             selectedTorrentIndices = Set(parsed.files.map(\.index))
+            cloudError = nil
+            cloudDiagnosis = nil
+        } catch is CancellationError {
+            return
         } catch {
-            activeDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: target, lang: lang)
+            guard reqID == cloudRequestID else { return }
+            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: cleanTarget, lang: lang)
+            cloudDiagnosis = card
+            cloudError = LinkDetector.redactSensitive(error.localizedDescription)
+            activeDiagnosis = card
         }
     }
 
     func scanTelegramChannel() async {
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
+        let target = tgTargetInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        cloudError = nil
+        cloudDiagnosis = nil
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
+            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            cloudDiagnosis = card
+            return
+        }
+        tgRequestID &+= 1
+        let reqID = tgRequestID
         do {
             let args = try CommandBuilder.buildTelegramScanArguments(
-                target: tgTargetInput,
+                target: target,
                 mediaType: tgMediaFilter,
                 keyword: tgKeywordFilter,
                 proxy: state.settings.proxyOverride
@@ -796,15 +1006,29 @@ final class AppModel: ObservableObject {
             isBusy = true
             defer { isBusy = false }
             let result = try await runner.run(executable: executable, arguments: args, proxyOverride: state.settings.proxyOverride)
+            guard reqID == tgRequestID else { return }
             guard result.exitCode == 0 else {
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: tgTargetInput, lang: lang)
+                let rawErr = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                let card = ErrorDiagnoser.diagnose(rawError: rawErr, url: target, lang: lang)
+                cloudDiagnosis = card
+                cloudError = card.plainReason
+                activeDiagnosis = card
                 return
             }
             let parsed = try JSONParsers.parseTelegramScanJSON(result.stdout)
+            guard reqID == tgRequestID else { return }
             tgScanResult = parsed
             selectedTgIndices = Set(parsed.items.map(\.index))
+            cloudError = nil
+            cloudDiagnosis = nil
+        } catch is CancellationError {
+            return
         } catch {
-            activeDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: tgTargetInput, lang: lang)
+            guard reqID == tgRequestID else { return }
+            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: target, lang: lang)
+            cloudDiagnosis = card
+            cloudError = LinkDetector.redactSensitive(error.localizedDescription)
+            activeDiagnosis = card
         }
     }
 
@@ -812,15 +1036,35 @@ final class AppModel: ObservableObject {
         url: String,
         title: String,
         site: String,
-        arguments: [String]
+        mode: QuickSaveMode = .auto,
+        arguments: [String],
+        destinationLabel: String = "",
+        scopeSummary: String = "",
+        proxyOverride: String? = nil
     ) {
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            activeDiagnosis = card
+            activeDiagnosisTaskTitle = title
+            cloudDiagnosis = card
             statusBanner = CLIRunnerError.binaryNotFound.localizedDescription
             return
         }
-        let taskItem = state.enqueueTask(url: url, title: title, site: site, mode: .auto)
+        let effectiveProxy = proxyOverride ?? state.settings.proxyOverride
+        let taskItem = state.enqueueTask(
+            url: url,
+            title: title,
+            site: site,
+            mode: mode,
+            replayArguments: arguments,
+            destinationLabel: destinationLabel,
+            scopeSummary: scopeSummary,
+            proxyOverride: effectiveProxy
+        )
         activeDiagnosis = nil
+        activeDiagnosisTaskTitle = nil
+        cloudError = nil
+        cloudDiagnosis = nil
         statusBanner = nil
 
         Task { [weak self] in
@@ -830,7 +1074,7 @@ final class AppModel: ObservableObject {
                     executable: executable,
                     arguments: arguments,
                     taskID: taskItem.id,
-                    proxyOverride: self.state.settings.proxyOverride
+                    proxyOverride: effectiveProxy
                 ) { [weak self] line in
                     if let update = JSONParsers.parseProgressLine(line) {
                         Task { @MainActor [weak self] in
@@ -838,6 +1082,7 @@ final class AppModel: ObservableObject {
                         }
                     }
                 }
+                guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 if result.exitCode == 0 {
                     self.state.completeTask(taskID: taskItem.id)
                     Notifier.notify(
@@ -852,11 +1097,20 @@ final class AppModel: ObservableObject {
                     let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: url, lang: self.lang)
                     self.activeDiagnosis = card
+                    self.activeDiagnosisTaskTitle = taskItem.title
+                    self.cloudDiagnosis = card
+                    self.cloudError = card.plainReason
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
                 }
+            } catch is CancellationError {
+                return
             } catch {
+                guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: url, lang: self.lang)
                 self.activeDiagnosis = card
+                self.activeDiagnosisTaskTitle = taskItem.title
+                self.cloudDiagnosis = card
+                self.cloudError = LinkDetector.redactSensitive(error.localizedDescription)
                 self.state.failTask(taskID: taskItem.id, error: error.localizedDescription, diagnosisCode: card.code)
             }
         }
@@ -864,23 +1118,27 @@ final class AppModel: ObservableObject {
 
     func downloadSelectedCloudFiles() {
         guard let tree = cloudTree, !selectedCloudFileIndices.isEmpty else { return }
+        let shareURL = tree.shareURL.isEmpty ? cloudInputURL.trimmingCharacters(in: .whitespacesAndNewlines) : tree.shareURL
         let selectSpec = ByteFormatting.compactIndexRange(selectedCloudFileIndices)
         let folder = options.folderPath.isEmpty ? state.settings.defaultFolderPath : options.folderPath
         let effectivePasscode = cloudPasscode.isEmpty ? tree.passcode : cloudPasscode
         do {
             let args = try CommandBuilder.buildPanDownloadArguments(
-                url: tree.shareURL,
+                url: shareURL,
                 passcode: effectivePasscode,
                 select: selectSpec,
                 folderPath: folder
             )
             runDedicatedTransfer(
-                url: tree.shareURL,
+                url: shareURL,
                 title: "\(tree.shareTitle) (\(selectedCloudFileIndices.count))",
                 site: tree.provider,
-                arguments: args
+                arguments: args,
+                destinationLabel: folder.isEmpty ? "~/Downloads" : (folder as NSString).lastPathComponent,
+                scopeSummary: lang.isChinese ? "网盘 \(selectedCloudFileIndices.count) 项" : "\(selectedCloudFileIndices.count) files"
             )
         } catch {
+            cloudError = error.localizedDescription
             statusBanner = error.localizedDescription
         }
     }
@@ -902,9 +1160,12 @@ final class AppModel: ObservableObject {
                 url: target,
                 title: "\(torrent.name) (\(selectedTorrentIndices.count))",
                 site: "BitTorrent",
-                arguments: args
+                arguments: args,
+                destinationLabel: folder.isEmpty ? "~/Downloads" : (folder as NSString).lastPathComponent,
+                scopeSummary: lang.isChinese ? "种子 \(selectedTorrentIndices.count) 项" : "\(selectedTorrentIndices.count) files"
             )
         } catch {
+            cloudError = error.localizedDescription
             statusBanner = error.localizedDescription
         }
     }
@@ -927,9 +1188,12 @@ final class AppModel: ObservableObject {
                 url: target,
                 title: "\(scan.dialogTitle) (\(selectedTgIndices.count))",
                 site: "Telegram",
-                arguments: args
+                arguments: args,
+                destinationLabel: folder.isEmpty ? "~/Downloads" : (folder as NSString).lastPathComponent,
+                scopeSummary: lang.isChinese ? "TG \(selectedTgIndices.count) 项" : "\(selectedTgIndices.count) items"
             )
         } catch {
+            cloudError = error.localizedDescription
             statusBanner = error.localizedDescription
         }
     }
@@ -945,8 +1209,17 @@ final class AppModel: ObservableObject {
            let statusMap = try? JSONParsers.parseAuthStatusJSON(result.stdout) {
             for idx in accounts.indices {
                 let key = accounts[idx].key.lowercased()
+                if accounts[idx].authKind == .noLoginNeeded {
+                    accounts[idx].state = .connected
+                    continue
+                }
                 if let ready = statusMap[key] {
-                    accounts[idx].state = ready ? .connected : .disconnected
+                    if ready {
+                        accounts[idx].state = .connected
+                    } else {
+                        accounts[idx].state = (accounts[idx].authKind == .telegramDual || accounts[idx].authKind == .gdriveWizard) ? .needsSetup : .disconnected
+                        accounts[idx].accountLabel = ""
+                    }
                 }
             }
         }
@@ -962,8 +1235,10 @@ final class AppModel: ObservableObject {
         do {
             let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildWeixinBrowserLoginArguments())
             if result.exitCode == 0 {
-                updateAccount(key: "weixin", state: .connected, label: "Yuanbao Keychain")
+                updateAccount(key: "weixin", state: .connected, label: lang.isChinese ? "腾讯元宝 · 已授权" : "Yuanbao · Active")
                 statusBanner = t(.accountConnected)
+                await refreshAccountsStatus()
+                retryPendingAuthTaskIfAny()
             } else {
                 activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: "https://yuanbao.tencent.com", lang: lang)
             }
@@ -972,7 +1247,49 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func startPikPakAccountSignIn() async {
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
+            activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let result = try await runner.run(
+                executable: executable,
+                arguments: CommandBuilder.buildPikPakAccountLoginArguments(),
+                proxyOverride: state.settings.proxyOverride
+            )
+            if result.exitCode == 0 {
+                await refreshAccountsStatus()
+                statusBanner = t(.accountConnected)
+                retryPendingAuthTaskIfAny()
+            } else {
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: "https://mypikpak.com", lang: lang)
+            }
+        } catch {
+            statusBanner = LinkDetector.redactSensitive(error.localizedDescription)
+        }
+    }
+
+    private func retryPendingAuthTaskIfAny() {
+        guard let pendingID = pendingAuthRetryTaskID else { return }
+        pendingAuthRetryTaskID = nil
+        if let failedTask = state.tasks.first(where: { $0.id == pendingID && $0.status == .failed }) {
+            retryTask(failedTask)
+        }
+    }
+
     func startQRLogin(for platformKey: String) {
+        // Never offer fake QR for non-QR platforms (PikPak uses account sign-in; Mega needs no sign-in)
+        if let account = accounts.first(where: { $0.key == platformKey }) {
+            if account.authKind == .noLoginNeeded { return }
+            if account.authKind == .accountSignIn {
+                Task { await startPikPakAccountSignIn() }
+                return
+            }
+        }
+
         qrTask?.cancel()
         qrTask = nil
         qrCountdownTimer?.invalidate()
@@ -1001,21 +1318,23 @@ final class AppModel: ObservableObject {
                 qrPayloadURL: "",
                 phase: .failed,
                 remainingSeconds: 0,
-                errorMessage: lang.isChinese ? "未检测到 LinkGet 引擎，请先前往「设置与体检」检查环境。" : "LinkGet engine not detected. Open Settings to check your environment."
+                errorMessage: lang.isChinese ? "下载组件未就绪，请先前往「设置」检查环境。" : "Downloader not ready. Open Settings to check your environment."
             )
             return
         }
 
         qrTask = Task { [weak self] in
             guard let self else { return }
-            let args: [String]
-            if platformKey == "bilibili" {
-                args = CommandBuilder.buildBilibiliQRLoginArguments()
-            } else if platformKey == "telegram" {
-                args = CommandBuilder.buildTelegramLoginQRArguments(noPoll: true)
-            } else if let panArgs = try? CommandBuilder.buildPanLoginQRArguments(provider: platformKey, noPoll: true) {
-                args = panArgs
-            } else {
+            let initArgs: [String]
+            do {
+                if platformKey == "bilibili" {
+                    initArgs = try CommandBuilder.buildBilibiliQRLoginArguments(noPoll: true)
+                } else if platformKey == "telegram" {
+                    initArgs = try CommandBuilder.buildTelegramLoginQRArguments(noPoll: true)
+                } else {
+                    initArgs = try CommandBuilder.buildPanLoginQRArguments(provider: platformKey, noPoll: true)
+                }
+            } catch {
                 guard requestID == self.qrRequestID, !Task.isCancelled else { return }
                 self.qrSession = QRLoginSessionState(
                     platformKey: platformKey,
@@ -1031,27 +1350,38 @@ final class AppModel: ObservableObject {
             do {
                 let res = try await self.runner.run(
                     executable: executable,
-                    arguments: args,
+                    arguments: initArgs,
                     proxyOverride: self.state.settings.proxyOverride
                 )
                 guard requestID == self.qrRequestID, !Task.isCancelled else { return }
+
                 if res.exitCode == 0,
-                   let dict = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
-                   let qrURL = (dict["qr_url"] ?? dict["url"]) as? String {
-                    let trimmed = qrURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                   let initPayload = try? JSONParsers.parseQRInitJSON(res.stdout) {
                     let session = QRLoginSessionState(
                         platformKey: platformKey,
                         platformTitle: title,
-                        qrPayloadURL: trimmed,
+                        qrPayloadURL: initPayload.qrURL,
+                        sessionID: initPayload.sessionID,
+                        userCode: initPayload.userCode,
                         phase: .waiting,
-                        remainingSeconds: (dict["expires_in"] as? Int) ?? 180
+                        remainingSeconds: initPayload.expiresIn,
+                        accountLabel: initPayload.accountLabel
                     )
                     if session.hasValidPayload {
                         self.qrSession = session
                         self.startQRCountdown()
+                        if !initPayload.sessionID.isEmpty {
+                            await self.pollQRSessionLoop(
+                                executable: executable,
+                                platformKey: platformKey,
+                                sessionID: initPayload.sessionID,
+                                requestID: requestID
+                            )
+                        }
                         return
                     }
                 }
+
                 let rawErr = res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleanErr = rawErr.isEmpty
                     ? (self.lang.isChinese ? "未能获取到有效的登录二维码，请稍后重试。" : "Could not fetch a valid QR code. Please retry.")
@@ -1064,6 +1394,8 @@ final class AppModel: ObservableObject {
                     remainingSeconds: 0,
                     errorMessage: cleanErr
                 )
+            } catch is CancellationError {
+                return
             } catch {
                 guard requestID == self.qrRequestID, !Task.isCancelled else { return }
                 self.qrSession = QRLoginSessionState(
@@ -1074,6 +1406,78 @@ final class AppModel: ObservableObject {
                     remainingSeconds: 0,
                     errorMessage: LinkDetector.redactSensitive(error.localizedDescription)
                 )
+            }
+        }
+    }
+
+    private func pollQRSessionLoop(
+        executable: URL,
+        platformKey: String,
+        sessionID: String,
+        requestID: UInt64
+    ) async {
+        while requestID == qrRequestID && !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard requestID == qrRequestID, !Task.isCancelled else { return }
+            guard let current = qrSession, current.phase == .waiting || current.phase == .scanned else { return }
+
+            let pollArgs: [String]
+            do {
+                if platformKey == "bilibili" {
+                    pollArgs = try CommandBuilder.buildBilibiliQRLoginArguments(noPoll: false, pollSessionID: sessionID)
+                } else if platformKey == "telegram" {
+                    pollArgs = try CommandBuilder.buildTelegramLoginQRArguments(noPoll: false, pollSessionID: sessionID)
+                } else {
+                    pollArgs = try CommandBuilder.buildPanLoginQRArguments(provider: platformKey, noPoll: false, pollSessionID: sessionID)
+                }
+            } catch {
+                return
+            }
+
+            do {
+                let res = try await runner.run(
+                    executable: executable,
+                    arguments: pollArgs,
+                    proxyOverride: state.settings.proxyOverride
+                )
+                guard requestID == qrRequestID, !Task.isCancelled else { return }
+                guard let poll = try? JSONParsers.parseQRPollJSON(res.stdout) else {
+                    if res.exitCode != 0 {
+                        // Stop silently if CLI doesn't yet support --poll; countdown remains honest
+                        return
+                    }
+                    continue
+                }
+
+                var updated = current
+                updated.phase = poll.phase
+                if !poll.accountLabel.isEmpty {
+                    updated.accountLabel = poll.accountLabel
+                }
+                if !poll.message.isEmpty && poll.phase == .failed {
+                    updated.errorMessage = poll.message
+                }
+                qrSession = updated
+
+                switch poll.phase {
+                case .confirmed:
+                    qrCountdownTimer?.invalidate()
+                    qrCountdownTimer = nil
+                    updateAccount(key: platformKey, state: .connected, label: poll.accountLabel)
+                    await refreshAccountsStatus()
+                    retryPendingAuthTaskIfAny()
+                    return
+                case .expired, .failed:
+                    qrCountdownTimer?.invalidate()
+                    qrCountdownTimer = nil
+                    return
+                case .waiting, .scanned, .loading:
+                    continue
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                return
             }
         }
     }
@@ -1107,10 +1511,42 @@ final class AppModel: ObservableObject {
     }
 
     func disconnectAccount(key: String) {
-        if let idx = accounts.firstIndex(where: { $0.key == key }) {
-            let nextState: AccountConnectionState = (accounts[idx].authKind == .telegramDual || accounts[idx].authKind == .gdriveWizard) ? .needsSetup : .disconnected
-            accounts[idx].state = nextState
-            accounts[idx].accountLabel = ""
+        if isHeadlessCapture {
+            if let idx = accounts.firstIndex(where: { $0.key == key }) {
+                let nextState: AccountConnectionState = (accounts[idx].authKind == .telegramDual || accounts[idx].authKind == .gdriveWizard) ? .needsSetup : .disconnected
+                accounts[idx].state = nextState
+                accounts[idx].accountLabel = ""
+            }
+            return
+        }
+
+        Task { [weak self] in
+            guard let self else { return }
+            guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else {
+                self.activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: self.lang)
+                return
+            }
+            guard let logoutArgs = try? CommandBuilder.buildAuthLogoutArguments(platform: key) else { return }
+            self.isBusy = true
+            defer { self.isBusy = false }
+            do {
+                var result = try await self.runner.run(executable: executable, arguments: logoutArgs)
+                if result.exitCode != 0 && result.stderr.localizedCaseInsensitiveContains("use linkget auth") {
+                    result = try await self.runner.run(executable: executable, arguments: ["logout", key, "--json"])
+                }
+                if result.exitCode == 0 {
+                    if let idx = self.accounts.firstIndex(where: { $0.key == key }) {
+                        let nextState: AccountConnectionState = (self.accounts[idx].authKind == .telegramDual || self.accounts[idx].authKind == .gdriveWizard) ? .needsSetup : .disconnected
+                        self.accounts[idx].state = nextState
+                        self.accounts[idx].accountLabel = ""
+                    }
+                    await self.refreshAccountsStatus()
+                } else {
+                    self.statusBanner = LinkDetector.redactSensitive(result.stderr.isEmpty ? "Sign out failed" : result.stderr)
+                }
+            } catch {
+                self.statusBanner = LinkDetector.redactSensitive(error.localizedDescription)
+            }
         }
     }
 
@@ -1203,6 +1639,19 @@ final class AppModel: ObservableObject {
     }
 
     func retryTask(_ task: DownloadTaskItem) {
+        if !task.replayArguments.isEmpty {
+            runDedicatedTransfer(
+                url: task.url,
+                title: task.title,
+                site: task.site,
+                mode: task.mode,
+                arguments: task.replayArguments,
+                destinationLabel: task.destinationLabel,
+                scopeSummary: task.scopeSummary,
+                proxyOverride: task.proxyOverride
+            )
+            return
+        }
         urlInput = task.url
         options.mode = task.mode
         startQuickSave(overrideMode: task.mode)
@@ -1234,7 +1683,7 @@ final class AppModel: ObservableObject {
     func copyMCPConfig() {
         let snippet = MCPToolCatalog.generateConfig(
             for: selectedMCPClient,
-            binaryPath: resolvedCLIPath ?? "/opt/homebrew/bin/linkget"
+            binaryPath: effectiveMCPBinaryPath
         )
         copyToClipboard(snippet)
         mcpCopiedFlash = true
@@ -1286,9 +1735,12 @@ final class AppModel: ObservableObject {
     }
 
     func runDoctor() async {
+        doctorRequestID &+= 1
+        let reqID = doctorRequestID
         refreshCLIResolution()
         doctorLoadState = .checking
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
+            guard reqID == doctorRequestID else { return }
             doctorStatus = DoctorStatus(
                 healthy: false,
                 version: "",
@@ -1301,19 +1753,26 @@ final class AppModel: ObservableObject {
         defer { isBusy = false }
         do {
             let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildDoctorArguments())
-            if result.exitCode == 0 {
-                let parsed = try JSONParsers.parseDoctorJSON(result.stdout)
+            guard reqID == doctorRequestID else { return }
+            // Always parse structured stdout JSON first — `linkget doctor --json` exits 1 when any tool is missing!
+            if !result.stdout.isEmpty,
+               let parsed = try? JSONParsers.parseDoctorJSON(result.stdout) {
                 doctorStatus = parsed
-                doctorLoadState = parsed.healthy ? .ready : .failed
+                doctorLoadState = (result.exitCode == 0 && parsed.healthy) ? .ready : .failed
             } else {
+                let rawErr = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallbackMsg = rawErr.isEmpty ? "Exited with code \(result.exitCode)" : LinkDetector.redactSensitive(rawErr)
                 doctorStatus = DoctorStatus(
                     healthy: false,
                     version: "",
-                    checks: [DoctorCheck(name: "doctor", ok: false, detail: LinkDetector.redactSensitive(result.stderr))]
+                    checks: [DoctorCheck(name: "doctor", ok: false, detail: fallbackMsg)]
                 )
                 doctorLoadState = .failed
             }
+        } catch is CancellationError {
+            return
         } catch {
+            guard reqID == doctorRequestID else { return }
             doctorStatus = DoctorStatus(
                 healthy: false,
                 version: "",
@@ -1470,8 +1929,8 @@ final class AppModel: ObservableObject {
             ))
         }
 
-        // Recent history
-        for entry in state.history.prefix(6) {
+        // Recent history (uncapped so every saved item is discoverable via ⌘K)
+        for entry in state.history {
             items.append(PaletteItem(
                 id: "hist-\(entry.id)",
                 group: .paletteGroupHistory,
@@ -1503,16 +1962,18 @@ final class AppModel: ObservableObject {
         NSApplication.shared.terminate(nil)
     }
 
-    // MARK: - Realistic Deterministic Sample Fixture (for --capture-screens)
+    // MARK: - Realistic Deterministic Sample Fixtures (Driven by Real CLI JSON Parsers)
 
     static func makeSample(lang: ResolvedLanguage, theme: AppThemeMode) -> AppModel {
         let model = AppModel(isHeadlessCapture: true)
+        model.isSeedingSample = true
+        defer { model.isSeedingSample = false }
         let zh = lang.isChinese
         model.state.settings.language = zh ? .zh : .en
         model.state.settings.theme = theme
         model.state.settings.hasCompletedOnboarding = true
         model.state.settings.launchAtLogin = true
-        model.state.settings.proxyOverride = "http://127.0.0.1:7890"
+        model.state.settings.proxyOverride = ""
         model.resolvedCLIPath = "/opt/homebrew/bin/linkget"
         model.cliLoadState = .ready
         model.doctorLoadState = .ready
@@ -1525,40 +1986,68 @@ final class AppModel: ObservableObject {
             passcode: "lg26"
         ))
 
-        // Formats + Gallery + Collection (bound to active URL)
-        model.inspectSummary = InspectSummary(
-            url: model.urlInput,
-            site: "Bilibili",
-            title: zh ? "【4K HDR 杜比视界】极简设计系统与 SwiftUI 架构精讲 · 全 4 集" : "[4K HDR Dolby] Minimal Design Systems & SwiftUI Architecture · Ep 2/4",
-            author: zh ? "设计工程实验室" : "Design Engineering Lab",
-            durationText: "18:42",
-            formats: [
-                FormatEntry(id: "4k-hdr", label: "4K UHD", height: 2160, fps: 60, vcodec: "HEVC", hdrTag: "Dolby", filesizeBytes: 412_800_000, isRecommended: true),
-                FormatEntry(id: "1080p60", label: "1080p High", height: 1080, fps: 60, vcodec: "H.264", hdrTag: nil, filesizeBytes: 168_400_000),
-                FormatEntry(id: "1080p-av1", label: "1080p AV1", height: 1080, fps: 60, vcodec: "AV1", hdrTag: "HDR10", filesizeBytes: 112_900_000),
-                FormatEntry(id: "audio-flac", label: "Hi-Res FLAC", height: nil, fps: nil, vcodec: "FLAC", hdrTag: nil, filesizeBytes: 48_200_000),
-            ],
-            galleryItems: [
-                GalleryMediaItem(index: 1, label: zh ? "封面原图" : "Cover Art", mediaType: "photo", dimensions: "3840×2160", accentHex: "#5E6AD2"),
-                GalleryMediaItem(index: 2, label: zh ? "色彩令牌表" : "Color Tokens", mediaType: "photo", dimensions: "2880×1800", accentHex: "#46A758"),
-                GalleryMediaItem(index: 3, label: zh ? "动效演示" : "Motion Demo", mediaType: "gif", dimensions: "1280×720", accentHex: "#E5A00D"),
-                GalleryMediaItem(index: 4, label: zh ? "深浅对比" : "Dark / Light", mediaType: "photo", dimensions: "3200×1800", accentHex: "#5E6AD2"),
-                GalleryMediaItem(index: 5, label: zh ? "架构图" : "Architecture", mediaType: "photo", dimensions: "2560×1440", accentHex: "#6D78E0"),
-                GalleryMediaItem(index: 6, label: zh ? "快捷键卡片" : "Shortcut Card", mediaType: "photo", dimensions: "2400×1500", accentHex: "#46A758"),
-            ],
-            collection: CollectionSummary(
-                title: zh ? "macOS 桌面应用打磨系列" : "macOS Craftsmanship Series",
-                site: "Bilibili",
-                url: model.urlInput,
-                currentIndex: 2,
-                episodes: [
-                    CollectionEpisode(index: 1, title: zh ? "01. 为什么桌面工具需要克制的视觉层级" : "01. Why Desktop Tools Need Restrained Hierarchy", durationText: "14:20"),
-                    CollectionEpisode(index: 2, title: zh ? "02. 深色层级与 1px 发丝边框实战" : "02. Dark Luminance & 1px Whisper Hairlines", durationText: "18:42", isCurrent: true),
-                    CollectionEpisode(index: 3, title: zh ? "03. 菜单栏双形态窗口架构与快捷键" : "03. Dual-Form Menu Bar Architecture & Hotkeys", durationText: "21:15"),
-                    CollectionEpisode(index: 4, title: zh ? "04. 二维码识别与本机钥匙串安全" : "04. QR Detection & Keychain Security", durationText: "16:08"),
-                ]
-            )
-        )
+        // 1. Real Python `inspect --json` (nested `metadata`) + `list --json` fixtures
+        let inspectTitle = zh
+            ? "【4K HDR 杜比视界】本地优先桌面应用工程实战"
+            : "[4K HDR Dolby] Local-First macOS App Engineering Deep Dive"
+        let inspectAuthor = zh ? "工程手记实验室" : "Systems Craft Lab"
+        let inspectFixture = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
+          "site": "Bilibili",
+          "kind": "video",
+          "probe_status": "probed_metadata",
+          "metadata": {
+            "title": "\(inspectTitle)",
+            "uploader": "\(inspectAuthor)",
+            "duration": 1122,
+            "formats": [
+              {"format_id": "4k-hdr", "label": "4K UHD", "height": 2160, "fps": 60, "vcodec": "HEVC", "hdr": "Dolby", "filesize_bytes": 412800000, "recommended": true},
+              {"format_id": "1080p60", "label": "1080p High", "height": 1080, "fps": 60, "vcodec": "H.264", "filesize_bytes": 168400000},
+              {"format_id": "1080p-av1", "label": "1080p AV1", "height": 1080, "fps": 60, "vcodec": "AV1", "hdr": "HDR10", "filesize_bytes": 112900000},
+              {"format_id": "audio-flac", "label": "Hi-Res FLAC", "vcodec": "FLAC", "filesize_bytes": 48200000},
+              {"format_id": "720p60", "label": "720p60", "height": 720, "fps": 60, "vcodec": "H.264", "filesize_bytes": 84500000},
+              {"format_id": "480p", "label": "480p", "height": 480, "fps": 30, "vcodec": "H.264", "filesize_bytes": 41200000}
+            ]
+          },
+          "gallery": [
+            {"index": 1, "label": "\(zh ? "封面原图" : "Cover Art")", "media_type": "photo", "dimensions": "3840×2160"},
+            {"index": 2, "label": "\(zh ? "架构总览" : "Architecture")", "media_type": "photo", "dimensions": "2880×1800"},
+            {"index": 3, "label": "\(zh ? "并发流程" : "Concurrency")", "media_type": "gif", "dimensions": "1280×720"},
+            {"index": 4, "label": "\(zh ? "性能基准" : "Benchmarks")", "media_type": "photo", "dimensions": "3200×1800"},
+            {"index": 5, "label": "\(zh ? "数据模型" : "Data Model")", "media_type": "photo", "dimensions": "2560×1440"},
+            {"index": 6, "label": "\(zh ? "快捷键表" : "Shortcuts")", "media_type": "photo", "dimensions": "2400×1500"}
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let listFixture = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "command": "list",
+          "site": "Bilibili",
+          "kind": "collection",
+          "title": "\(zh ? "macOS 桌面工程系列" : "macOS Desktop Engineering Series")",
+          "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
+          "current_index": 2,
+          "total_count": 4,
+          "filtered_count": 4,
+          "items": [
+            {"index": 1, "title": "\(zh ? "01. 异步进程管理与取消信号处理" : "01. Async Subprocess Cancellation")", "duration_seconds": 860, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=1"},
+            {"index": 2, "title": "\(zh ? "02. 本地优先状态同步与持久化实践" : "02. Local-First State & Persistence")", "duration_seconds": 1122, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"},
+            {"index": 3, "title": "\(zh ? "03. 菜单栏双形态窗口与全局快捷键" : "03. Dual-Form Menu Bar & Hotkeys")", "duration_seconds": 1275, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=3"},
+            {"index": 4, "title": "\(zh ? "04. 钥匙串安全与二维码识别实战" : "04. Keychain Security & Vision QR")", "duration_seconds": 968, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=4"}
+          ]
+        }
+        """.data(using: .utf8)!
+
+        if let parsedInspect = try? JSONParsers.parseInspectJSON(inspectFixture),
+           let parsedList = try? JSONParsers.parseCollectionJSON(listFixture) {
+            model.inspectSummary = parsedInspect.mergingCollection(parsedList)
+        }
         model.inspectedURL = model.urlInput
         model.inspectorTab = .formats
         model.selectedFormatID = "4k-hdr"
@@ -1571,19 +2060,22 @@ final class AppModel: ObservableObject {
             DownloadTaskItem(
                 id: "t-run-1",
                 url: "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
-                title: zh ? "02. 深色层级与 1px 发丝边框实战 (4K HDR)" : "02. Dark Luminance & 1px Hairlines (4K HDR)",
+                title: zh ? "02. 本地优先状态同步与持久化实践 (4K HDR)" : "02. Local-First State & Persistence (4K HDR)",
                 site: "Bilibili",
                 mode: .video,
                 status: .running,
                 progress: 0.68,
                 speedText: "18.4 MB/s",
                 etaText: "00:09",
-                sizeText: "280.7 / 412.8 MB"
+                sizeText: "280.7 / 412.8 MB",
+                replayArguments: ["--as", "video", "--photos", "--quality", "4k-hdr", "--", "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"],
+                destinationLabel: zh ? "Apple 照片" : "Apple Photos",
+                scopeSummary: "4K UHD"
             ),
             DownloadTaskItem(
                 id: "t-done-1",
-                url: "https://x.com/design_craft/status/1899123456",
-                title: zh ? "X 长文归档：为什么好的工具从不打扰用户" : "X Article: Why Great Tools Stay Quiet",
+                url: "https://x.com/systems_weekly/status/1899123456",
+                title: zh ? "X 长文归档：为什么本地优先软件更能穿越周期" : "X Article: Why Local-First Software Endures",
                 site: "X",
                 mode: .article,
                 status: .completed,
@@ -1591,7 +2083,10 @@ final class AppModel: ObservableObject {
                 speedText: "",
                 etaText: "",
                 sizeText: "4.2 MB",
-                outputPath: "~/Downloads/LinkGet/x-article.md"
+                outputPath: "~/Downloads/LinkGet/x-article.md",
+                replayArguments: ["--article", "--photos", "--", "https://x.com/systems_weekly/status/1899123456"],
+                destinationLabel: zh ? "Apple 照片" : "Apple Photos",
+                scopeSummary: zh ? "文章" : "Article"
             ),
             DownloadTaskItem(
                 id: "t-fail-1",
@@ -1602,100 +2097,132 @@ final class AppModel: ObservableObject {
                 status: .failed,
                 progress: 0.0,
                 errorMessage: "weixin hy_token missing",
-                diagnosisCode: "weixin_hy_token_missing"
+                diagnosisCode: "weixin_hy_token_missing",
+                replayArguments: ["--as", "video", "--photos", "--", "https://weixin.qq.com/sph/AbCdEf987654"],
+                destinationLabel: zh ? "Apple 照片" : "Apple Photos",
+                scopeSummary: zh ? "最高画质" : "Best"
             ),
         ])
 
-        // Library & Reader entries
-        model.state.replaceHistory([
-            HistoryEntry(
-                id: "h-1",
-                title: zh ? "为什么顶级 macOS 工具选择克制的深色层级与发丝边框" : "Why Top macOS Tools Choose Restrained Dark Surfaces & Hairlines",
-                site: "X",
-                url: "https://x.com/linear_craft/status/19001234",
-                author: "@linear_craft",
-                mediaType: "article",
-                folder: zh ? "设计参考" : "Design Craft",
-                status: "completed",
-                qualitySummary: zh ? "离线图文 · 6 图" : "Offline Article · 6 Images",
-                durationSeconds: nil,
-                filesizeBytes: 4_390_000,
-                outputPath: "~/Downloads/LinkGet/articles/obsidian-dark.md",
-                createdAt: "2026-12-20 22:14",
-                previewMarkdown: zh
-                    ? "# 克制的桌面设计哲学\n\n优秀的桌面应用应该退居内容之后。通过深色画布、微浮卡片与 `1px` 发丝边框建立清晰层级，同时将**靛蓝主色**严格保留给焦点与主操作。\n\n- 所有进度、速率、时长强制使用等宽数字\n- 严格遵循 `4 / 6 / 8 / 12` 圆角阶梯\n- 离线文章与图片完整保存在本地，随时可查"
-                    : "# The Restraint of Desktop Craft\n\nGreat desktop tools step back behind the user's content. Combine layered surfaces with `1px` hairline borders while reserving **Indigo** strictly for focus and primary actions.\n\n- Enforce monospaced digits on every live metric\n- Follow a strict `4 / 6 / 8 / 12` radius ladder\n- Archive articles and images locally for instant offline reading",
-                transcriptSummary: zh
-                    ? "核心提炼：1) 亮度层级优于装饰渐变；2) 信息密度高但保持清晰留白；3) 快捷键与命令面板显著降低操作摩擦。"
-                    : "Key takeaways: 1) Luminance hierarchy beats decorative gradients; 2) High density with crisp breathing room; 3) Global hotkeys & ⌘K minimize friction."
-            ),
-            HistoryEntry(
-                id: "h-2",
-                title: zh ? "【AI 阅读】WWDC 演讲：SwiftUI 高性能渲染与并发模型" : "[AI Read] High-Performance SwiftUI Rendering & Concurrency",
-                site: "YouTube",
-                url: "https://www.youtube.com/watch?v=swiftui_perf",
-                author: "Apple Developer",
-                mediaType: "read",
-                folder: zh ? "工程研究" : "Engineering",
-                status: "completed",
-                qualitySummary: zh ? "语音转写 · 12 张关键帧" : "Transcript · 12 Keyframes",
-                durationSeconds: 1845,
-                filesizeBytes: 18_400_000,
-                outputPath: "~/Downloads/LinkGet/reads/swiftui-perf.md",
-                createdAt: "2026-12-20 19:40",
-                previewMarkdown: nil,
-                transcriptSummary: zh
-                    ? "[00:02:14] 避免在主线程同步阻塞子进程输出。\n[00:11:30] 使用结构化值类型承载状态流转，保持界面响应流畅。\n[00:24:05] 等宽数字消除进度条更新时的水平抖动。"
-                    : "[00:02:14] Never block the main thread reading subprocess pipes.\n[00:11:30] Model pure state transitions in value types for smooth rendering.\n[00:24:05] Monospaced digits eliminate horizontal jitter during live progress updates."
-            ),
-            HistoryEntry(
-                id: "h-3",
-                title: zh ? "极简桌面工作流实拍 4K 60fps" : "Minimal Desk Workflow 4K 60fps",
-                site: "Bilibili",
-                url: "https://www.bilibili.com/video/BV1craft2026",
-                author: zh ? "像素工坊" : "Pixel Atelier",
-                mediaType: "video",
-                folder: zh ? "设计参考" : "Design Craft",
-                status: "completed",
-                qualitySummary: "4K HEVC · HDR",
-                durationSeconds: 612,
-                filesizeBytes: 342_100_000,
-                outputPath: "~/Downloads/LinkGet/desk-4k.mp4",
-                createdAt: "2026-12-19 16:05"
-            ),
-            HistoryEntry(
-                id: "h-4",
-                title: zh ? "微信公众号：2026 本地优先 AI 工具生态观察" : "WeChat Article: 2026 Local-First AI Tooling",
-                site: "WeChat",
-                url: "https://mp.weixin.qq.com/s/localfirst2026",
-                author: zh ? "终端前沿" : "Terminal Weekly",
-                mediaType: "article",
-                folder: zh ? "工程研究" : "Engineering",
-                status: "completed",
-                qualitySummary: zh ? "离线包" : "Offline Bundle",
-                durationSeconds: nil,
-                filesizeBytes: 2_890_000,
-                outputPath: "~/Downloads/LinkGet/wechat/local-first.md",
-                createdAt: "2026-12-18 11:22"
-            ),
-        ])
-        model.selectedHistoryID = "h-1"
+        // 2. Real Python `history --json` fixture (realistic editorial/tech content, zero self-referential copy)
+        let articleMD = zh
+            ? "# 本地优先软件的三个原则\\n\\n当个人资料只存在云端订阅里时，账号变动可能让积累失效。**本地优先架构**让文件始终留在你自己的硬盘上。\\n\\n- **零延迟检索**：本地全文索引毫秒级响应，断网同样可用\\n- **开放格式**：标准 Markdown 与原画质媒体，零平台绑定"
+            : "# Local-First Software Principles\\n\\nWhen archives live behind a cloud login, policy shifts can lock out years of notes. **Local-first tooling** keeps files on your disk.\\n\\n- **Instant offline search**: full-text queries stay fast without internet\\n- **Open formats**: plain Markdown & original media with zero lock-in"
+        let articleSummary = zh
+            ? "要点提炼：原文件优先落盘，配合标准 Markdown 与本地全文索引，断网也可高效检索复盘。"
+            : "Takeaway: persist originals on disk with portable Markdown and instant offline search."
 
-        // Cloud / BT / TG populated state
+        let historyFixture = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "command": "history",
+          "count": 4,
+          "items": [
+            {
+              "id": 101,
+              "canonical_url": "https://x.com/systems_weekly/status/19001234",
+              "site": "X",
+              "media_type": "article",
+              "effective_title": "\(zh ? "本地优先软件架构笔记：离线存储、开放格式与数据所有权" : "Local-First Software Notes: Offline Storage & Data Ownership")",
+              "author": "@systems_weekly",
+              "status": "completed",
+              "folder_name": "\(zh ? "技术研究" : "Engineering")",
+              "local_paths": ["~/Downloads/LinkGet/articles/local-first-notes.md"],
+              "filesize_bytes": 4390000,
+              "quality_summary": "\(zh ? "离线图文 · 6 图" : "Offline Article · 6 Images")",
+              "downloaded_at": "2026-12-20 22:14",
+              "metadata": {
+                "preview_markdown": "\(articleMD)",
+                "summary": "\(articleSummary)"
+              }
+            },
+            {
+              "id": 102,
+              "canonical_url": "https://www.youtube.com/watch?v=swift_concurrency_2026",
+              "site": "YouTube",
+              "media_type": "read",
+              "effective_title": "\(zh ? "【AI 阅读】WWDC 演讲：高性能并发与低功耗后台调度" : "[AI Read] WWDC Talk: High-Performance Concurrency & Power")",
+              "author": "Apple Developer",
+              "status": "completed",
+              "folder_name": "\(zh ? "技术研究" : "Engineering")",
+              "local_paths": ["~/Downloads/LinkGet/reads/concurrency-notes.md"],
+              "duration_seconds": 1845,
+              "filesize_bytes": 18400000,
+              "quality_summary": "\(zh ? "转写 · 12 关键帧" : "Transcript · 12 Frames")",
+              "downloaded_at": "2026-12-20 19:40",
+              "metadata": {
+                "transcript_summary": "\(zh ? "[00:02:14] 避免在主线程阻塞读取子进程管道。\\n[00:11:30] 使用结构化并发配合任务取消处理器及时回收子进程。\\n[00:24:05] 降低后台定时器频率以减少电池唤醒。" : "[00:02:14] Avoid blocking the main thread on pipe reads.\\n[00:11:30] Pair structured concurrency with cancellation handlers.\\n[00:24:05] Coalesce background timers to minimize wakeups.")"
+              }
+            },
+            {
+              "id": 103,
+              "canonical_url": "https://www.bilibili.com/video/BV1craft2026",
+              "site": "Bilibili",
+              "media_type": "video",
+              "effective_title": "\(zh ? "胶片调色与杜比视界工作流实拍 4K 60fps" : "Film Grading & Dolby Vision Workflow 4K 60fps")",
+              "author": "\(zh ? "光影工坊" : "Cinema Craft")",
+              "status": "completed",
+              "folder_name": "\(zh ? "影像素材" : "Media Archive")",
+              "local_paths": ["~/Downloads/LinkGet/cinema-4k.mp4"],
+              "duration_seconds": 612,
+              "filesize_bytes": 342100000,
+              "quality_summary": "4K HEVC · HDR",
+              "downloaded_at": "2026-12-19 16:05",
+              "metadata": {}
+            },
+            {
+              "id": 104,
+              "canonical_url": "https://mp.weixin.qq.com/s/edge_ai_2026",
+              "site": "WeChat",
+              "media_type": "article",
+              "effective_title": "\(zh ? "端侧语音转写与多模态摘要的工程落地复盘" : "Shipping On-Device Whisper ASR & Multimodal Summaries")",
+              "author": "\(zh ? "终端前沿" : "Terminal Weekly")",
+              "status": "completed",
+              "folder_name": "\(zh ? "技术研究" : "Engineering")",
+              "local_paths": ["~/Downloads/LinkGet/wechat/edge-ai.md"],
+              "filesize_bytes": 2890000,
+              "quality_summary": "\(zh ? "离线包" : "Offline Bundle")",
+              "downloaded_at": "2026-12-18 11:22",
+              "metadata": {}
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        if let parsedHistory = try? JSONParsers.parseHistoryJSON(historyFixture, loadLocalPreviews: false) {
+            model.state.replaceHistory(parsedHistory)
+            model.selectedHistoryID = parsedHistory.first?.id
+        }
+
+        // 3. Real Python `pan ls --json` fixture (omits `url` in JSON, preserved via `sourceURL`)
         model.cloudInputURL = "https://pan.baidu.com/s/1LinearDesignDemo"
         model.cloudPasscode = "lg26"
-        model.cloudTree = CloudTreeResult(
-            provider: "Baidu Pan",
-            shareTitle: zh ? "2026 设计系统与无损素材包" : "2026 Design Systems & Lossless Assets",
-            shareURL: model.cloudInputURL,
-            passcode: "lg26",
-            files: [
-                CloudFileEntry(index: 1, name: "01-Keynote-4K-Master.mp4", path: "/Videos/01-Keynote-4K-Master.mp4", isDir: false, sizeBytes: 1_480_000_000, modifiedAt: "2026-12-19"),
-                CloudFileEntry(index: 2, name: "02-UI-Tokens-Guide.pdf", path: "/Docs/02-UI-Tokens-Guide.pdf", isDir: false, sizeBytes: 24_600_000, modifiedAt: "2026-12-18"),
-                CloudFileEntry(index: 3, name: "03-Sound-Effects-FLAC.zip", path: "/Audio/03-Sound-Effects-FLAC.zip", isDir: false, sizeBytes: 318_400_000, modifiedAt: "2026-12-15"),
-                CloudFileEntry(index: 4, name: "04-SwiftUI-Demos", path: "/Code/04-SwiftUI-Demos", isDir: true, sizeBytes: 0, modifiedAt: "2026-12-12"),
-            ]
-        )
+        let panFixture = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "command": "pan ls",
+          "provider": "baidu",
+          "share_id": "1LinearDesignDemo",
+          "title": "\(zh ? "2026 纪录片母带与无损配乐包" : "2026 Documentary Masters & Lossless Audio")",
+          "count": 4,
+          "items": [
+            {"index": 1, "name": "01-Keynote-4K-Master.mp4", "path": "/Videos/01-Keynote-4K-Master.mp4", "is_dir": false, "size": 1480000000, "modified_at": "2026-12-19"},
+            {"index": 2, "name": "02-Production-Notes.pdf", "path": "/Docs/02-Production-Notes.pdf", "is_dir": false, "size": 24600000, "modified_at": "2026-12-18"},
+            {"index": 3, "name": "03-Original-Score-FLAC.zip", "path": "/Audio/03-Original-Score-FLAC.zip", "is_dir": false, "size": 318400000, "modified_at": "2026-12-15"},
+            {"index": 4, "name": "04-Project-Stems", "path": "/Stems/04-Project-Stems", "is_dir": true, "size": 0, "modified_at": "2026-12-12"}
+          ]
+        }
+        """.data(using: .utf8)!
+
+        if let parsedPan = try? JSONParsers.parsePanListJSON(
+            panFixture,
+            sourceURL: model.cloudInputURL,
+            sourcePasscode: model.cloudPasscode
+        ) {
+            model.cloudTree = parsedPan
+        }
         model.selectedCloudFileIndices = [1, 2]
 
         model.torrentResult = TorrentInspectResult(
@@ -1713,56 +2240,93 @@ final class AppModel: ObservableObject {
         )
         model.selectedTorrentIndices = [1, 2]
 
-        model.tgTargetInput = "t.me/design_engineering_archive"
+        model.tgTargetInput = "t.me/systems_engineering_archive"
         model.tgScanResult = TelegramScanResult(
-            dialogTitle: zh ? "设计工程公开频道 (@design_engineering_archive)" : "Design Engineering Channel (@design_engineering_archive)",
+            dialogTitle: zh ? "系统工程公开频道 (@systems_engineering_archive)" : "Systems Engineering Channel (@systems_engineering_archive)",
             dialogKind: "channel",
             privateDMRefused: true,
             items: [
-                TelegramMediaItem(index: 1, fileName: "macOS_Motion_Patterns_60fps.mp4", kind: "video", sizeBytes: 86_400_000, durationText: "04:18", caption: "Fluid spring curves & 1px borders", dateText: "2026-12-20"),
+                TelegramMediaItem(index: 1, fileName: "macOS_Concurrency_60fps.mp4", kind: "video", sizeBytes: 86_400_000, durationText: "04:18", caption: "Structured task cancellation demo", dateText: "2026-12-20"),
                 TelegramMediaItem(index: 2, fileName: "Podcast_Ep42_LocalFirst.m4a", kind: "audio", sizeBytes: 42_100_000, durationText: "38:12", caption: "Local-first software architecture", dateText: "2026-12-19"),
-                TelegramMediaItem(index: 3, fileName: "Typography_Grid_CheatSheet.pdf", kind: "document", sizeBytes: 6_800_000, durationText: "", caption: "4pt/8pt desktop grid specs", dateText: "2026-12-18"),
+                TelegramMediaItem(index: 3, fileName: "FFmpeg_Codec_CheatSheet.pdf", kind: "document", sizeBytes: 6_800_000, durationText: "", caption: "HEVC / AV1 encoding guide", dateText: "2026-12-18"),
             ]
         )
         model.selectedTgIndices = [1, 3]
 
-        // Accounts live state (clean localized labels)
+        // Accounts live state (concise labels so zero ellipsis next to status badge)
         model.accounts = PlatformAccountStatus.defaultCatalog()
-        model.updateAccount(key: "weixin", state: .connected, label: zh ? "腾讯元宝 · 已授权" : "Yuanbao · Active")
-        model.updateAccount(key: "bilibili", state: .connected, label: zh ? "大会员 · 4K HDR" : "VIP · 4K HDR")
-        model.updateAccount(key: "baidu", state: .connected, label: zh ? "超级会员 · 已连接" : "SVIP · Active")
-        model.updateAccount(key: "quark", state: .connected, label: zh ? "夸克 · 已连接" : "Quark · Active")
-        model.updateAccount(key: "mega", state: .connected, label: zh ? "公开链接就绪" : "Public Share Ready")
+        model.updateAccount(key: "weixin", state: .connected, label: zh ? "腾讯元宝" : "Yuanbao")
+        model.updateAccount(key: "bilibili", state: .connected, label: zh ? "大会员" : "VIP 4K")
+        model.updateAccount(key: "baidu", state: .connected, label: zh ? "超级会员" : "SVIP")
+        model.updateAccount(key: "quark", state: .connected, label: zh ? "夸克账号" : "Active")
+        model.updateAccount(key: "mega", state: .connected, label: "")
         model.updateAccount(key: "telegram", state: .needsSetup, label: "")
-        model.updateAccount(key: "gdrive", state: .connected, label: zh ? "专属目录 · 已同步" : "Backup Folder · Active")
+        model.updateAccount(key: "gdrive", state: .connected, label: zh ? "专属备份" : "Backup")
 
         // Doctor status
         model.doctorStatus = DoctorStatus(
             healthy: true,
             version: "2.4.0",
-            proxyURL: "http://127.0.0.1:7890",
+            proxyURL: "",
             checks: [
                 DoctorCheck(name: "linkget", ok: true, detail: "v2.4.0 · /opt/homebrew/bin/linkget"),
                 DoctorCheck(name: "ffmpeg", ok: true, detail: "7.1.1 · Hardware HEVC/AV1"),
                 DoctorCheck(name: "yt-dlp", ok: true, detail: "2026.12.18 · Latest"),
                 DoctorCheck(name: "gallery-dl", ok: true, detail: "1.29.4 · Ready"),
                 DoctorCheck(name: "deno", ok: true, detail: "2.2.1 · JS Runtime"),
-                DoctorCheck(name: "linkget-pan", ok: true, detail: zh ? "网盘与磁力引擎就绪" : "Cloud & Magnet engine ready"),
+                DoctorCheck(name: "linkget-pan", ok: true, detail: zh ? "网盘与磁力组件就绪" : "Cloud & Magnet ready"),
             ]
         )
 
         return model
     }
 
-    static func makeEmptySample(lang: ResolvedLanguage, theme: AppThemeMode) -> AppModel {
+    static func makeEmptySample(lang: ResolvedLanguage, theme: AppThemeMode, engineReady: Bool = true) -> AppModel {
         let model = AppModel(isHeadlessCapture: true)
-        model.state.settings.language = lang.isChinese ? .zh : .en
+        model.isSeedingSample = true
+        defer { model.isSeedingSample = false }
+        let zh = lang.isChinese
+        model.state.settings.language = zh ? .zh : .en
         model.state.settings.theme = theme
         model.state.settings.hasCompletedOnboarding = true
-        model.resolvedCLIPath = nil
-        model.cliLoadState = .failed
-        model.doctorLoadState = .unknown
-        model.doctorStatus = nil
+        model.state.settings.proxyOverride = ""
+        model.accounts = PlatformAccountStatus.defaultCatalog()
+
+        if engineReady {
+            model.resolvedCLIPath = "/opt/homebrew/bin/linkget"
+            model.cliLoadState = .ready
+            model.doctorLoadState = .ready
+            model.doctorStatus = DoctorStatus(
+                healthy: true,
+                version: "2.4.0",
+                checks: [
+                    DoctorCheck(name: "linkget", ok: true, detail: "v2.4.0 · /opt/homebrew/bin/linkget"),
+                    DoctorCheck(name: "ffmpeg", ok: true, detail: "7.1.1 · Hardware HEVC/AV1"),
+                    DoctorCheck(name: "yt-dlp", ok: true, detail: "2026.12.18 · Latest"),
+                    DoctorCheck(name: "gallery-dl", ok: true, detail: "1.29.4 · Ready"),
+                    DoctorCheck(name: "deno", ok: true, detail: "2.2.1 · JS Runtime"),
+                    DoctorCheck(name: "linkget-pan", ok: true, detail: zh ? "网盘与磁力组件就绪" : "Cloud & Magnet ready"),
+                ]
+            )
+        } else {
+            model.resolvedCLIPath = nil
+            model.cliLoadState = .failed
+            model.doctorLoadState = .unknown
+            model.doctorStatus = nil
+        }
+        return model
+    }
+
+    /// Clean empty-inbox backdrop specifically for Onboarding Steps 1–3 (never over sample failed tasks).
+    static func makeOnboardingBackdropSample(lang: ResolvedLanguage, theme: AppThemeMode, step: Int) -> AppModel {
+        let model = makeEmptySample(lang: lang, theme: theme, engineReady: true)
+        model.workspaceSection = .inbox
+        model.isOnboardingVisible = true
+        model.onboardingStep = step
+        // Show one already-connected account on Step 3 to demonstrate state-aware `✓ 已连接`
+        if step == 2 {
+            model.updateAccount(key: "bilibili", state: .connected, label: lang.isChinese ? "大会员 · 4K HDR" : "VIP · 4K HDR")
+        }
         return model
     }
 }
