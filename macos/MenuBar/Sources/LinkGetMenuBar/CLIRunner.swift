@@ -141,6 +141,7 @@ final class CLIRunner: @unchecked Sendable {
         executable: URL,
         arguments: [String],
         taskID: String? = nil,
+        proxyOverride: String = "",
         onLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> CLIExecutionResult {
         try await withCheckedThrowingContinuation { continuation in
@@ -157,6 +158,12 @@ final class CLIRunner: @unchecked Sendable {
                 env["PATH"] = defaultPath
             }
             env["LINKGET_NON_INTERACTIVE"] = "1"
+            let cleanProxy = proxyOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanProxy.isEmpty {
+                env["HTTP_PROXY"] = cleanProxy
+                env["HTTPS_PROXY"] = cleanProxy
+                env["ALL_PROXY"] = cleanProxy
+            }
             process.environment = env
 
             let stdoutPipe = Pipe()

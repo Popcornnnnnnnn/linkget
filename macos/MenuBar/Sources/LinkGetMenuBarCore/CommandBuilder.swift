@@ -73,20 +73,12 @@ public enum CommandBuilder {
 
         switch options.mode {
         case .sniff:
-            var args = ["sniff", "--json"]
-            if let proxy = validatedProxy {
-                args.append(contentsOf: ["--proxy", proxy])
-            }
-            args.append(contentsOf: ["--", safeURL])
-            return args
+            return ["sniff", "--json", "--", safeURL]
 
         case .read:
             var args = ["read", "--json"]
             if options.danmaku {
                 args.append("--danmaku")
-            }
-            if let proxy = validatedProxy {
-                args.append(contentsOf: ["--proxy", proxy])
             }
             args.append(contentsOf: ["--", safeURL])
             return args
@@ -171,15 +163,9 @@ public enum CommandBuilder {
         }
     }
 
-    public static func buildInspectArguments(url: String, proxy: String = "") throws -> [String] {
+    public static func buildInspectArguments(url: String) throws -> [String] {
         let safeURL = try validateTargetURL(url)
-        var args = ["inspect", "--json"]
-        let cleanProxy = proxy.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleanProxy.isEmpty {
-            args.append(contentsOf: ["--proxy", try validateFlagValue(cleanProxy, field: "proxy")])
-        }
-        args.append(contentsOf: ["--", safeURL])
-        return args
+        return ["inspect", "--json", "--", safeURL]
     }
 
     public static func buildCollectionListArguments(
@@ -360,6 +346,31 @@ public enum CommandBuilder {
         return args
     }
 
+    public static func buildTelegramDownloadArguments(
+        target: String,
+        select: String = "",
+        folderPath: String = "",
+        mediaType: TelegramMediaFilter = .all,
+        proxy: String = ""
+    ) throws -> [String] {
+        let safeTarget = try validateFlagValue(target, field: "target")
+        var args = ["tg", "get", "--json", "--type", mediaType.rawValue]
+        let cleanSelect = select.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSelect.isEmpty {
+            args.append(contentsOf: ["--select", try validateFlagValue(cleanSelect, field: "select")])
+        }
+        let cleanFolder = folderPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanFolder.isEmpty {
+            args.append(contentsOf: ["--folder", try validateFlagValue(cleanFolder, field: "folder")])
+        }
+        let cleanProxy = proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanProxy.isEmpty {
+            args.append(contentsOf: ["--proxy", try validateFlagValue(cleanProxy, field: "proxy")])
+        }
+        args.append(contentsOf: ["--", safeTarget])
+        return args
+    }
+
     public static func buildTelegramSetupArguments(apiID: String, apiHash: String) throws -> [String] {
         let (cleanID, cleanHash) = try validateTelegramCredentials(apiID: apiID, apiHash: apiHash)
         return ["tg", "setup", "--api-id", cleanID, "--api-hash", cleanHash, "--json"]
@@ -393,6 +404,10 @@ public enum CommandBuilder {
     public static func buildGDriveSetupArguments(clientSecretPath: String) throws -> [String] {
         let safePath = try validateFilePath(clientSecretPath, field: "clientSecretPath")
         return ["cloud", "setup", "--client-secret", safePath, "--json"]
+    }
+
+    public static func buildGDriveLoginArguments() -> [String] {
+        ["cloud", "login", "--json"]
     }
 
     public static func buildGDriveStatusArguments() -> [String] {

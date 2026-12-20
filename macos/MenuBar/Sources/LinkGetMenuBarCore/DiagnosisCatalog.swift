@@ -318,9 +318,9 @@ public enum ErrorDiagnoser {
                 title: zh ? "站点接口已更新，建议升级 yt-dlp 引擎" : "Extractor Outdated — Update yt-dlp",
                 plainReason: zh ? "目标视频网站调整了页面结构，当前 yt-dlp 版本暂未适配。" : "The target platform changed its API; your local yt-dlp needs an update.",
                 steps: zh
-                    ? ["运行环境体检检查当前 yt-dlp 版本。", "执行 `linkget update` 或 `brew upgrade yt-dlp` 后重试。"]
-                    : ["Run Environment Doctor to inspect your yt-dlp version.", "Run `linkget update` or `brew upgrade yt-dlp`, then retry."],
-                suggestedCommand: "linkget update",
+                    ? ["运行环境体检检查当前 yt-dlp 版本。", "执行 `linkget upgrade --engines` 或 `brew upgrade yt-dlp` 后重试。"]
+                    : ["Run Environment Doctor to inspect your yt-dlp version.", "Run `linkget upgrade --engines` or `brew upgrade yt-dlp`, then retry."],
+                suggestedCommand: "linkget upgrade --engines",
                 retryable: true,
                 fixAction: .runDoctor
             )

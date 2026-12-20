@@ -154,8 +154,7 @@ struct CloudBtTgView: View {
                             }
                             Spacer()
                             Button("\(model.t(.downloadSelected)) (\(model.selectedCloudFileIndices.count))") {
-                                model.urlInput = tree.shareURL
-                                model.startQuickSave()
+                                model.downloadSelectedCloudFiles()
                             }
                             .buttonStyle(LinearPrimaryButtonStyle(compact: true))
                             .disabled(model.selectedCloudFileIndices.isEmpty)
@@ -311,9 +310,10 @@ struct CloudBtTgView: View {
                                 .foregroundStyle(palette.textMuted)
                             Spacer()
                             Button("\(model.t(.downloadSelected)) (\(model.selectedTorrentIndices.count))") {
-                                model.startQuickSave()
+                                model.downloadSelectedTorrentFiles()
                             }
                             .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+                            .disabled(model.selectedTorrentIndices.isEmpty)
                         }
                     }
                 }
@@ -401,9 +401,10 @@ struct CloudBtTgView: View {
                                 .foregroundStyle(palette.textPrimary)
                             Spacer()
                             Button("\(model.t(.downloadSelected)) (\(model.selectedTgIndices.count))") {
-                                model.startQuickSave()
+                                model.downloadSelectedTelegramItems()
                             }
                             .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+                            .disabled(model.selectedTgIndices.isEmpty)
                         }
 
                         LinearHairlineDivider()

@@ -172,6 +172,35 @@ final class LinkGetMenuBarTests: XCTestCase {
             keyword: "keynote"
         )
         XCTAssertEqual(tgArgs, ["tg", "scan", "--json", "--type", "video", "--keyword", "keynote", "--", "t.me/sample_channel"])
+
+        let tgGetArgs = try CommandBuilder.buildTelegramDownloadArguments(
+            target: "t.me/sample_channel",
+            select: "1,3-5",
+            folderPath: "/tmp/tg-out",
+            mediaType: .video,
+            proxy: "http://127.0.0.1:7890"
+        )
+        XCTAssertEqual(tgGetArgs, [
+            "tg", "get", "--json", "--type", "video", "--select", "1,3-5", "--folder", "/tmp/tg-out",
+            "--proxy", "http://127.0.0.1:7890", "--", "t.me/sample_channel",
+        ])
+
+        // sniff, read, and inspect must NOT pass --proxy (unsupported CLI flag; proxy is passed via env)
+        let sniffWithProxy = try CommandBuilder.buildQuickSaveArguments(
+            url: "https://example.com/watch",
+            options: QuickSaveOptions(mode: .sniff, proxy: "http://127.0.0.1:7890")
+        )
+        XCTAssertEqual(sniffWithProxy, ["sniff", "--json", "--", "https://example.com/watch"])
+
+        let readWithProxy = try CommandBuilder.buildQuickSaveArguments(
+            url: "https://www.youtube.com/watch?v=abc",
+            options: QuickSaveOptions(mode: .read, danmaku: true, proxy: "http://127.0.0.1:7890")
+        )
+        XCTAssertEqual(readWithProxy, ["read", "--json", "--danmaku", "--", "https://www.youtube.com/watch?v=abc"])
+
+        let inspectArgs = try CommandBuilder.buildInspectArguments(url: "https://www.youtube.com/watch?v=abc")
+        XCTAssertEqual(inspectArgs, ["inspect", "--json", "--", "https://www.youtube.com/watch?v=abc"])
+        XCTAssertEqual(CommandBuilder.buildGDriveLoginArguments(), ["cloud", "login", "--json"])
     }
 
     func testCommandBuilderRejectsFlagInjectionAndValidatesCredentials() {
@@ -224,6 +253,9 @@ final class LinkGetMenuBarTests: XCTestCase {
         let weixinDiag = ErrorDiagnoser.diagnose(rawError: "weixin hy_token missing", lang: .zh)
         XCTAssertEqual(weixinDiag.code, "weixin_hy_token_missing")
         XCTAssertEqual(weixinDiag.fixAction, .loginWeixin)
+
+        let ytdlpDiag = ErrorDiagnoser.card(for: "ytdlp_outdated_extractor", lang: .en)
+        XCTAssertEqual(ytdlpDiag.suggestedCommand, "linkget upgrade --engines")
     }
 
     func testMCPCatalogHasAll20ToolsAndValidClientConfigs() throws {

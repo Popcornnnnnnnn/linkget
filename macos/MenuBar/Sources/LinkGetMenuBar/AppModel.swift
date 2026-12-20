@@ -416,7 +416,12 @@ final class AppModel: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await self.runner.run(executable: executable, arguments: arguments, taskID: taskItem.id) { [weak self] line in
+                let result = try await self.runner.run(
+                    executable: executable,
+                    arguments: arguments,
+                    taskID: taskItem.id,
+                    proxyOverride: effectiveOptions.proxy
+                ) { [weak self] line in
                     if let update = JSONParsers.parseProgressLine(line) {
                         Task { @MainActor [weak self] in
                             self?.state.applyProgress(taskID: taskItem.id, update: update)
@@ -490,10 +495,14 @@ final class AppModel: ObservableObject {
             return
         }
         do {
-            let args = try CommandBuilder.buildInspectArguments(url: targetRaw, proxy: state.settings.proxyOverride)
+            let args = try CommandBuilder.buildInspectArguments(url: targetRaw)
             isBusy = true
             defer { isBusy = false }
-            let result = try await runner.run(executable: executable, arguments: args)
+            let result = try await runner.run(
+                executable: executable,
+                arguments: args,
+                proxyOverride: state.settings.proxyOverride
+            )
             guard result.exitCode == 0 else {
                 activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: targetRaw, lang: lang)
                 return
@@ -614,7 +623,7 @@ final class AppModel: ObservableObject {
             )
             isBusy = true
             defer { isBusy = false }
-            let result = try await runner.run(executable: executable, arguments: args)
+            let result = try await runner.run(executable: executable, arguments: args, proxyOverride: state.settings.proxyOverride)
             guard result.exitCode == 0 else {
                 activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: tgTargetInput, lang: lang)
                 return
@@ -624,6 +633,132 @@ final class AppModel: ObservableObject {
             selectedTgIndices = Set(parsed.items.map(\.index))
         } catch {
             activeDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: tgTargetInput, lang: lang)
+        }
+    }
+
+    private func runDedicatedTransfer(
+        url: String,
+        title: String,
+        site: String,
+        arguments: [String]
+    ) {
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
+            activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            statusBanner = CLIRunnerError.binaryNotFound.localizedDescription
+            return
+        }
+        let taskItem = state.enqueueTask(url: url, title: title, site: site, mode: .auto)
+        activeDiagnosis = nil
+        statusBanner = nil
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.runner.run(
+                    executable: executable,
+                    arguments: arguments,
+                    taskID: taskItem.id,
+                    proxyOverride: self.state.settings.proxyOverride
+                ) { [weak self] line in
+                    if let update = JSONParsers.parseProgressLine(line) {
+                        Task { @MainActor [weak self] in
+                            self?.state.applyProgress(taskID: taskItem.id, update: update)
+                        }
+                    }
+                }
+                if result.exitCode == 0 {
+                    self.state.completeTask(taskID: taskItem.id)
+                    Notifier.notify(
+                        title: "LinkGet",
+                        body: taskItem.title,
+                        enabled: self.state.settings.notificationsEnabled,
+                        playSound: self.state.settings.completionSoundEnabled,
+                        soundName: self.state.settings.soundName
+                    )
+                    await self.refreshHistory()
+                } else {
+                    let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                    let card = ErrorDiagnoser.diagnose(rawError: message, url: url, lang: self.lang)
+                    self.activeDiagnosis = card
+                    self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
+                }
+            } catch {
+                let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: url, lang: self.lang)
+                self.activeDiagnosis = card
+                self.state.failTask(taskID: taskItem.id, error: error.localizedDescription, diagnosisCode: card.code)
+            }
+        }
+    }
+
+    func downloadSelectedCloudFiles() {
+        guard let tree = cloudTree, !selectedCloudFileIndices.isEmpty else { return }
+        let selectSpec = ByteFormatting.compactIndexRange(selectedCloudFileIndices)
+        let folder = options.folderPath.isEmpty ? state.settings.defaultFolderPath : options.folderPath
+        let effectivePasscode = cloudPasscode.isEmpty ? tree.passcode : cloudPasscode
+        do {
+            let args = try CommandBuilder.buildPanDownloadArguments(
+                url: tree.shareURL,
+                passcode: effectivePasscode,
+                select: selectSpec,
+                folderPath: folder
+            )
+            runDedicatedTransfer(
+                url: tree.shareURL,
+                title: "\(tree.shareTitle) (\(selectedCloudFileIndices.count))",
+                site: tree.provider,
+                arguments: args
+            )
+        } catch {
+            statusBanner = error.localizedDescription
+        }
+    }
+
+    func downloadSelectedTorrentFiles() {
+        guard let torrent = torrentResult, !selectedTorrentIndices.isEmpty else { return }
+        let target = cloudInputURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? torrent.infoHash
+            : cloudInputURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selectSpec = ByteFormatting.compactIndexRange(selectedTorrentIndices)
+        let folder = options.folderPath.isEmpty ? state.settings.defaultFolderPath : options.folderPath
+        do {
+            let args = try CommandBuilder.buildTorrentDownloadArguments(
+                target: target,
+                select: selectSpec,
+                folderPath: folder
+            )
+            runDedicatedTransfer(
+                url: target,
+                title: "\(torrent.name) (\(selectedTorrentIndices.count))",
+                site: "BitTorrent",
+                arguments: args
+            )
+        } catch {
+            statusBanner = error.localizedDescription
+        }
+    }
+
+    func downloadSelectedTelegramItems() {
+        guard let scan = tgScanResult, !selectedTgIndices.isEmpty else { return }
+        let target = tgTargetInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        let selectSpec = ByteFormatting.compactIndexRange(selectedTgIndices)
+        let folder = options.folderPath.isEmpty ? state.settings.defaultFolderPath : options.folderPath
+        do {
+            let args = try CommandBuilder.buildTelegramDownloadArguments(
+                target: target,
+                select: selectSpec,
+                folderPath: folder,
+                mediaType: tgMediaFilter,
+                proxy: state.settings.proxyOverride
+            )
+            runDedicatedTransfer(
+                url: target,
+                title: "\(scan.dialogTitle) (\(selectedTgIndices.count))",
+                site: "Telegram",
+                arguments: args
+            )
+        } catch {
+            statusBanner = error.localizedDescription
         }
     }
 
@@ -772,11 +907,38 @@ final class AppModel: ObservableObject {
 
     private func applyGDriveSetup(path: String) async {
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride),
-              let args = try? CommandBuilder.buildGDriveSetupArguments(clientSecretPath: path) else {
+              let setupArgs = try? CommandBuilder.buildGDriveSetupArguments(clientSecretPath: path) else {
             return
         }
-        if let res = try? await runner.run(executable: executable, arguments: args), res.exitCode == 0 {
+        guard let setupRes = try? await runner.run(executable: executable, arguments: setupArgs),
+              setupRes.exitCode == 0 else {
+            return
+        }
+
+        // `cloud setup` only persists client_secret.json; verify/trigger `cloud login --json` before marking `.connected`.
+        let loginRes = try? await runner.run(
+            executable: executable,
+            arguments: CommandBuilder.buildGDriveLoginArguments(),
+            proxyOverride: state.settings.proxyOverride
+        )
+        let authenticated: Bool = {
+            guard let data = loginRes?.stdout,
+                  loginRes?.exitCode == 0,
+                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let auth = dict["authenticated"] as? Bool else {
+                return false
+            }
+            return auth
+        }()
+
+        if authenticated {
             updateAccount(key: "gdrive", state: .connected, label: "drive.file PKCE")
+        } else {
+            updateAccount(
+                key: "gdrive",
+                state: .needsSetup,
+                label: lang.isChinese ? "凭据已保存 · 待浏览器授权" : "Client Saved · Authorize"
+            )
         }
     }
 
@@ -1174,7 +1336,7 @@ final class AppModel: ObservableObject {
                 speedText: "",
                 etaText: "",
                 sizeText: "4.2 MB",
-                outputPath: "/Users/forge/Downloads/LinkGet/x-article.md"
+                outputPath: "~/Downloads/LinkGet/x-article.md"
             ),
             DownloadTaskItem(
                 id: "t-fail-1",
@@ -1203,7 +1365,7 @@ final class AppModel: ObservableObject {
                 qualitySummary: "Markdown + 6 Images",
                 durationSeconds: nil,
                 filesizeBytes: 4_390_000,
-                outputPath: "/Users/forge/Downloads/LinkGet/articles/obsidian-dark.md",
+                outputPath: "~/Downloads/LinkGet/articles/obsidian-dark.md",
                 createdAt: "2026-12-20 22:14",
                 previewMarkdown: zh
                     ? "# 黑曜石暗色的克制哲学\n\n优秀的桌面应用应该退居内容之后。通过 `#08090A` 画布、`#121316` 主表面与 `8%` 透明发丝边框建立清晰层级，同时将高亮主色 `#5E6AD2` 严格保留给焦点与主操作。\n\n- 所有进度、速率、时长强制使用等宽数字\n- 严格遵循 4 / 6 / 8 / 12 圆角阶梯"
@@ -1224,7 +1386,7 @@ final class AppModel: ObservableObject {
                 qualitySummary: "Whisper ASR + 12 Keyframes",
                 durationSeconds: 1845,
                 filesizeBytes: 18_400_000,
-                outputPath: "/Users/forge/Downloads/LinkGet/reads/swiftui-perf.md",
+                outputPath: "~/Downloads/LinkGet/reads/swiftui-perf.md",
                 createdAt: "2026-12-20 19:40",
                 previewMarkdown: nil,
                 transcriptSummary: zh
@@ -1243,7 +1405,7 @@ final class AppModel: ObservableObject {
                 qualitySummary: "4K HEVC · HDR",
                 durationSeconds: 612,
                 filesizeBytes: 342_100_000,
-                outputPath: "/Users/forge/Downloads/LinkGet/desk-4k.mp4",
+                outputPath: "~/Downloads/LinkGet/desk-4k.mp4",
                 createdAt: "2026-12-19 16:05"
             ),
             HistoryEntry(
@@ -1258,7 +1420,7 @@ final class AppModel: ObservableObject {
                 qualitySummary: "Offline Bundle",
                 durationSeconds: nil,
                 filesizeBytes: 2_890_000,
-                outputPath: "/Users/forge/Downloads/LinkGet/wechat/local-first.md",
+                outputPath: "~/Downloads/LinkGet/wechat/local-first.md",
                 createdAt: "2026-12-18 11:22"
             ),
         ])
