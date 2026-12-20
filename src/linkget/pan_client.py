@@ -639,12 +639,15 @@ def default_pan_binary_cache_path() -> Path:
     return base / "linkget-pan"
 
 
+PAN_ENGINE_BUILD_TAGS = "nowebtorrent,purego_utp,nosqlite"
+
+
 def build_pan_engine(
     output_path: str | Path | None = None,
     source_dir: str | Path | None = None,
-    timeout: float = 120.0,
+    timeout: float = 180.0,
 ) -> Path:
-    """Compile the `linkget-pan` Go binary into output_path atomically."""
+    """Compile the `linkget-pan` Go binary into output_path atomically (zero CGO)."""
     src = Path(source_dir) if source_dir is not None else default_pan_engine_source_dir()
     if not (src / "go.mod").is_file():
         raise PanBinaryNotFoundError(f"pan-engine go.mod not found under {src}")
@@ -657,7 +660,7 @@ def build_pan_engine(
     tmp_out = target.parent / f".{target.name}.tmp.{os.getpid()}"
     try:
         proc = subprocess.run(
-            [go_bin, "build", "-o", str(tmp_out), "./cmd/linkget-pan"],
+            [go_bin, "build", "-tags", PAN_ENGINE_BUILD_TAGS, "-o", str(tmp_out), "./cmd/linkget-pan"],
             cwd=str(src),
             capture_output=True,
             text=True,
@@ -1076,6 +1079,383 @@ class PanClient:
             params["default_connections"] = int(default_connections)
         return PanConfig.from_dict(self.call("set_config", params) or {})
 
+    # -- Cloud Drive Auth, Browse & Download RPCs ---------------------------
+
+    def pan_login_qr(
+        self,
+        provider: str,
+        *,
+        base_url: str = "",
+        passport_url: str = "",
+        auth_base_url: str = "",
+        client_id: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"provider": provider}
+        if base_url:
+            params["base_url"] = base_url
+        if passport_url:
+            params["passport_url"] = passport_url
+        if auth_base_url:
+            params["auth_base_url"] = auth_base_url
+        if client_id:
+            params["client_id"] = client_id
+        return dict(self.call("pan_login_qr", params, timeout=timeout) or {})
+
+    def pan_login_poll(
+        self,
+        provider: str,
+        session_id: str,
+        *,
+        base_url: str = "",
+        passport_url: str = "",
+        auth_base_url: str = "",
+        client_id: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"provider": provider, "session_id": session_id}
+        if base_url:
+            params["base_url"] = base_url
+        if passport_url:
+            params["passport_url"] = passport_url
+        if auth_base_url:
+            params["auth_base_url"] = auth_base_url
+        if client_id:
+            params["client_id"] = client_id
+        return dict(self.call("pan_login_poll", params, timeout=timeout) or {})
+
+    def pan_account_check(
+        self,
+        provider: str,
+        *,
+        cookie: str = "",
+        bduss: str = "",
+        stoken: str = "",
+        access_token: str = "",
+        account_id: str = "",
+        base_url: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"provider": provider}
+        for k, v in (
+            ("cookie", cookie),
+            ("bduss", bduss),
+            ("stoken", stoken),
+            ("access_token", access_token),
+            ("account_id", account_id),
+            ("base_url", base_url),
+        ):
+            if v:
+                params[k] = v
+        return dict(self.call("pan_account_check", params, timeout=timeout) or {})
+
+    def pan_list_files(
+        self,
+        url: str,
+        *,
+        passcode: str = "",
+        dir_path: str = "",
+        parent_id: str = "",
+        cookie: str = "",
+        bduss: str = "",
+        stoken: str = "",
+        access_token: str = "",
+        account_id: str = "",
+        base_url: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"url": url}
+        for k, v in (
+            ("passcode", passcode),
+            ("dir_path", dir_path),
+            ("parent_id", parent_id),
+            ("cookie", cookie),
+            ("bduss", bduss),
+            ("stoken", stoken),
+            ("access_token", access_token),
+            ("account_id", account_id),
+            ("base_url", base_url),
+        ):
+            if v:
+                params[k] = v
+        return dict(self.call("pan_list_files", params, timeout=timeout) or {})
+
+    def pan_search_files(
+        self,
+        url: str,
+        keyword: str,
+        *,
+        passcode: str = "",
+        dir_path: str = "",
+        parent_id: str = "",
+        cookie: str = "",
+        bduss: str = "",
+        stoken: str = "",
+        access_token: str = "",
+        account_id: str = "",
+        base_url: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"url": url, "keyword": keyword}
+        for k, v in (
+            ("passcode", passcode),
+            ("dir_path", dir_path),
+            ("parent_id", parent_id),
+            ("cookie", cookie),
+            ("bduss", bduss),
+            ("stoken", stoken),
+            ("access_token", access_token),
+            ("account_id", account_id),
+            ("base_url", base_url),
+        ):
+            if v:
+                params[k] = v
+        return dict(self.call("pan_search_files", params, timeout=timeout) or {})
+
+    def pan_download(
+        self,
+        url: str,
+        dest_dir: str | Path,
+        *,
+        passcode: str = "",
+        selected_files: list[int] | None = None,
+        connections: int | None = None,
+        speed_limit: int | None = None,
+        cookie: str = "",
+        bduss: str = "",
+        stoken: str = "",
+        access_token: str = "",
+        account_id: str = "",
+        is_svip: bool = False,
+        base_url: str = "",
+        dir_path: str = "",
+        parent_id: str = "",
+        timeout: float | None = 1800.0,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "url": url,
+            "dest_dir": str(dest_dir),
+            "is_svip": bool(is_svip),
+        }
+        if selected_files is not None:
+            params["selected_files"] = [int(i) for i in selected_files]
+        if connections is not None:
+            params["connections"] = int(connections)
+        if speed_limit is not None:
+            params["speed_limit"] = int(speed_limit)
+        for k, v in (
+            ("passcode", passcode),
+            ("cookie", cookie),
+            ("bduss", bduss),
+            ("stoken", stoken),
+            ("access_token", access_token),
+            ("account_id", account_id),
+            ("base_url", base_url),
+            ("dir_path", dir_path),
+            ("parent_id", parent_id),
+        ):
+            if v:
+                params[k] = v
+        return dict(self.call("pan_download", params, timeout=timeout) or {})
+
+    # -- Real BitTorrent / Magnet RPC ---------------------------------------
+
+    def bt_download(
+        self,
+        target: str,
+        dest_dir: str | Path = "",
+        *,
+        selected_files: list[int] | None = None,
+        enable_http_tracker_supplement: bool = False,
+        udp_blocked: bool = False,
+        supplement_trackers: list[str] | None = None,
+        peers: list[dict[str, Any]] | None = None,
+        speed_limit: int | None = None,
+        disable_trackers: bool = False,
+        disable_dht: bool = False,
+        metadata_timeout_seconds: int | None = None,
+        fetch_metadata_only: bool = False,
+        timeout: float | None = 3600.0,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "target": target,
+            "enable_http_tracker_supplement": bool(enable_http_tracker_supplement),
+            "udp_blocked": bool(udp_blocked),
+            "disable_trackers": bool(disable_trackers),
+            "disable_dht": bool(disable_dht),
+            "fetch_metadata_only": bool(fetch_metadata_only),
+        }
+        if dest_dir:
+            params["dest_dir"] = str(dest_dir)
+        if selected_files is not None:
+            params["selected_files"] = [int(i) for i in selected_files]
+        if supplement_trackers:
+            params["supplement_trackers"] = list(supplement_trackers)
+        if peers:
+            params["peers"] = list(peers)
+        if speed_limit is not None:
+            params["speed_limit"] = int(speed_limit)
+        if metadata_timeout_seconds is not None:
+            params["metadata_timeout_seconds"] = int(metadata_timeout_seconds)
+        return dict(self.call("bt_download", params, timeout=timeout) or {})
+
+    # -- Real Telegram MTProto RPCs -----------------------------------------
+
+    def tg_login_qr(
+        self,
+        action: str = "start",
+        *,
+        session_id: str = "",
+        api_id: int = 0,
+        api_hash: str = "",
+        proxy_url: str = "",
+        session_b64: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"action": action}
+        if session_id:
+            params["session_id"] = session_id
+        if api_id:
+            params["api_id"] = int(api_id)
+        if api_hash:
+            params["api_hash"] = api_hash
+        if proxy_url:
+            params["proxy_url"] = proxy_url
+        if session_b64:
+            params["session_b64"] = session_b64
+        return dict(self.call("tg_login_qr", params, timeout=timeout) or {})
+
+    def tg_login_phone(
+        self,
+        step: str = "send_code",
+        *,
+        session_id: str = "",
+        phone: str = "",
+        code: str = "",
+        password: str = "",
+        phone_code_hash: str = "",
+        api_id: int = 0,
+        api_hash: str = "",
+        proxy_url: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"step": step}
+        if api_id:
+            params["api_id"] = int(api_id)
+        for k, v in (
+            ("session_id", session_id),
+            ("phone", phone),
+            ("code", code),
+            ("password", password),
+            ("phone_code_hash", phone_code_hash),
+            ("api_hash", api_hash),
+            ("proxy_url", proxy_url),
+        ):
+            if v:
+                params[k] = v
+        return dict(self.call("tg_login_phone", params, timeout=timeout) or {})
+
+    def tg_dialogs(
+        self,
+        *,
+        limit: int = 100,
+        api_id: int = 0,
+        api_hash: str = "",
+        proxy_url: str = "",
+        session_b64: str = "",
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"limit": int(limit)}
+        if api_id:
+            params["api_id"] = int(api_id)
+        for k, v in (
+            ("api_hash", api_hash),
+            ("proxy_url", proxy_url),
+            ("session_b64", session_b64),
+        ):
+            if v:
+                params[k] = v
+        return dict(self.call("tg_dialogs", params, timeout=timeout) or {})
+
+    def tg_scan(
+        self,
+        target: str,
+        *,
+        media_type: str = "all",
+        keyword: str = "",
+        limit: int = 0,
+        max_pages: int = 0,
+        dialog_kind: str = "",
+        api_id: int = 0,
+        api_hash: str = "",
+        proxy_url: str = "",
+        session_b64: str = "",
+        timeout: float | None = 120.0,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "target": target,
+            "media_type": media_type,
+        }
+        if limit > 0:
+            params["limit"] = int(limit)
+        if max_pages > 0:
+            params["max_pages"] = int(max_pages)
+        if api_id:
+            params["api_id"] = int(api_id)
+        for k, v in (
+            ("keyword", keyword),
+            ("dialog_kind", dialog_kind),
+            ("api_hash", api_hash),
+            ("proxy_url", proxy_url),
+            ("session_b64", session_b64),
+        ):
+            if v:
+                params[k] = v
+        return dict(self.call("tg_scan", params, timeout=timeout) or {})
+
+    def tg_download(
+        self,
+        target: str,
+        dest_dir: str | Path,
+        *,
+        selected_files: list[int] | None = None,
+        message_ids: list[int] | None = None,
+        media_type: str = "all",
+        keyword: str = "",
+        limit: int = 0,
+        lanes: int = 4,
+        dialog_kind: str = "",
+        api_id: int = 0,
+        api_hash: str = "",
+        proxy_url: str = "",
+        session_b64: str = "",
+        timeout: float | None = 3600.0,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "target": target,
+            "dest_dir": str(dest_dir),
+            "media_type": media_type,
+            "lanes": int(lanes),
+        }
+        if selected_files is not None:
+            params["selected_files"] = [int(i) for i in selected_files]
+        if message_ids is not None:
+            params["message_ids"] = [int(i) for i in message_ids]
+        if limit > 0:
+            params["limit"] = int(limit)
+        if api_id:
+            params["api_id"] = int(api_id)
+        for k, v in (
+            ("keyword", keyword),
+            ("dialog_kind", dialog_kind),
+            ("api_hash", api_hash),
+            ("proxy_url", proxy_url),
+            ("session_b64", session_b64),
+        ):
+            if v:
+                params[k] = v
+        return dict(self.call("tg_download", params, timeout=timeout) or {})
+
     def shutdown(self, *, timeout: float = 5.0) -> dict[str, Any]:
         if not self.is_running:
             return {"status": "already_stopped"}
@@ -1164,6 +1544,7 @@ def detect_link_smart(text: str, *, client: PanClient | None = None) -> Detected
 
 __all__ = [
     "DetectedLink",
+    "PAN_ENGINE_BUILD_TAGS",
     "PanAuthRequiredError",
     "PanBinaryNotFoundError",
     "PanClient",

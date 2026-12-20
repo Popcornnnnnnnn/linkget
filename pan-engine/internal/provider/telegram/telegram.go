@@ -51,10 +51,45 @@ func IsFloodWait(err error) (int, bool) {
 	return 0, false
 }
 
-// APICredentials holds caller-supplied Telegram API credentials (NEVER bundled).
+// BuiltinAPIID and BuiltinAPIHash may optionally be injected at build time via:
+//   -ldflags "-X linkget-pan/internal/provider/telegram.BuiltinAPIID=... -X linkget-pan/internal/provider/telegram.BuiltinAPIHash=..."
+// They are ALWAYS empty in git (zero secrets committed).
+var (
+	BuiltinAPIID   = ""
+	BuiltinAPIHash = ""
+)
+
+// APICredentials holds caller-supplied or build-injected Telegram API credentials.
 type APICredentials struct {
 	APIID   int
 	APIHash string
+}
+
+// ResolveAPICredentials returns explicit credentials when provided, otherwise
+// falls back to optional build-time injected BuiltinAPIID/BuiltinAPIHash.
+func ResolveAPICredentials(explicit APICredentials) (APICredentials, error) {
+	if explicit.APIID > 0 && strings.TrimSpace(explicit.APIHash) != "" {
+		return APICredentials{
+			APIID:   explicit.APIID,
+			APIHash: strings.TrimSpace(explicit.APIHash),
+		}, nil
+	}
+	if strings.TrimSpace(BuiltinAPIID) != "" && strings.TrimSpace(BuiltinAPIHash) != "" {
+		id, err := strconv.Atoi(strings.TrimSpace(BuiltinAPIID))
+		if err == nil && id > 0 {
+			return APICredentials{
+				APIID:   id,
+				APIHash: strings.TrimSpace(BuiltinAPIHash),
+			}, nil
+		}
+	}
+	return APICredentials{}, ErrMissingAPICredentials
+}
+
+// HasBuiltinAPICredentials reports whether valid build-time credentials were injected.
+func HasBuiltinAPICredentials() bool {
+	_, err := ResolveAPICredentials(APICredentials{})
+	return err == nil
 }
 
 // String redacts APIHash so credentials never leak in logs.
@@ -309,11 +344,15 @@ const (
 
 // FileLocation identifies a downloadable Telegram file for chunked transfer.
 type FileLocation struct {
-	FileID     string `json:"file_id"`
-	DCID       int    `json:"dc_id"`
-	AccessHash int64  `json:"-"`
-	Size       int64  `json:"size"`
-	NoForwards bool   `json:"no_forwards"`
+	FileID        string `json:"file_id"`
+	DCID          int    `json:"dc_id"`
+	AccessHash    int64  `json:"-"`
+	FileReference []byte `json:"-"`
+	ThumbSize     string `json:"thumb_size,omitempty"`
+	MediaType     string `json:"media_type,omitempty"` // "document" or "photo"
+	NumericID     int64  `json:"numeric_id,omitempty"`
+	Size          int64  `json:"size"`
+	NoForwards    bool   `json:"no_forwards"`
 }
 
 // Message represents a read-only Telegram message returned by MTProtoTransport.
@@ -369,6 +408,12 @@ func ClassifyMediaKind(msg Message) MediaKind {
 	default:
 		return MediaKindDocument
 	}
+}
+
+// DialogLister is optionally implemented by MTProtoTransport implementations
+// that support listing the user's channels, groups, bots, and Saved Messages.
+type DialogLister interface {
+	ListDialogs(ctx context.Context, limit int) ([]DialogInfo, error)
 }
 
 // MTProtoTransport abstracts the underlying read-only MTProto network session.
@@ -537,6 +582,41 @@ func (c *Client) ResolveDialog(ctx context.Context, ref LinkRef) (DialogInfo, er
 		return DialogInfo{}, ErrPrivateDMRefused
 	}
 	return info, nil
+}
+
+// ListDialogs lists the user's dialogs (channels, groups, bots, Saved Messages),
+// strictly filtering out all private 1:1 friend DMs.
+func (c *Client) ListDialogs(ctx context.Context, limit int) ([]DialogInfo, error) {
+	lister, ok := c.Transport.(DialogLister)
+	if !ok {
+		return nil, errors.New("telegram: transport does not support dialog listing")
+	}
+	if limit <= 0 {
+		limit = DefaultPageSize
+	}
+	var raw []DialogInfo
+	var err error
+	for attempt := 0; attempt <= MaxFloodRetries; attempt++ {
+		raw, err = lister.ListDialogs(ctx, limit)
+		if err == nil {
+			break
+		}
+		secs, isFW := IsFloodWait(err)
+		if !isFW || attempt == MaxFloodRetries {
+			return nil, err
+		}
+		if werr := c.waitFlood(ctx, secs); werr != nil {
+			return nil, werr
+		}
+	}
+	out := make([]DialogInfo, 0, len(raw))
+	for _, d := range raw {
+		if d.Kind == DialogKindPrivateDM {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out, nil
 }
 
 // ScanOptions controls paginated Telegram media scanning.

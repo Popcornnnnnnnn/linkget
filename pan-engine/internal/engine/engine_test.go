@@ -219,7 +219,7 @@ func TestDurableResumeFromPartAndState(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "resume.bin")
 	dl := NewDownloader(nil)
 
-	ctx1, cancel1 := context.WithTimeout(context.Background(), 90*time.Millisecond)
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel1()
 	_, err := dl.Download(ctx1, DownloadOptions{
 		URL:                srv.URL + "/resume.bin",
@@ -227,6 +227,11 @@ func TestDurableResumeFromPartAndState(t *testing.T) {
 		Connections:        2,
 		MinSplitBytes:      16 * 1024,
 		StateFlushInterval: 20 * time.Millisecond,
+		OnProgress: func(p Progress) {
+			if p.Downloaded >= 16*1024 {
+				cancel1()
+			}
+		},
 	})
 	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation on first run, got %v", err)
