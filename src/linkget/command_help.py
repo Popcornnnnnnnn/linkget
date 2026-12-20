@@ -40,7 +40,7 @@ SPECS = {
  'clean': ('Inspect or remove old temporary staging directories from completed tasks while preserving active, incomplete, unverified-Photos, symlink, and user folders.',
            {'older_than', 'dry_run', 'apply', 'json', 'non_interactive'},
            'linkget clean\nlinkget clean --older-than 7d --json\nlinkget clean --apply --older-than 3d --json\nDefault is a read-only dry run. Pass --apply to delete eligible linkget-* staging folders.'),
- 'mcp': ('Start a thin stdlib JSON-RPC 2.0 stdio MCP server exposing inspect_url, download_media, sniff_media, list_collection, fetch_comments, scan_qr, search_library, get_history, record_live, batch_download, read_content, get_task, retry_task, clean_stages, and doctor.',
+ 'mcp': ('Start a thin stdlib JSON-RPC 2.0 stdio MCP server exposing inspect_url, download_media, sniff_media, list_collection, fetch_comments, scan_qr, search_library, get_history, record_live, pan_providers, pan_detect, pan_parse_share, batch_download, read_content, get_task, retry_task, clean_stages, and doctor.',
          set(),
          'linkget mcp\nSpeak newline-delimited JSON-RPC 2.0 or Content-Length-framed MCP messages on stdin/stdout.'),
  'auth': ('Check saved logins and public access. Select a site for explicit connection, QR login, isolated browser login, or session encryption.',

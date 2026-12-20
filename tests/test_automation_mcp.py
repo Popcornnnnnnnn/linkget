@@ -697,6 +697,7 @@ class Phase3AutomationMCPTests(unittest.TestCase):
                 "inspect_url", "download_media", "sniff_media",
                 "list_collection", "fetch_comments", "scan_qr",
                 "search_library", "get_history", "record_live",
+                "pan_providers", "pan_detect", "pan_parse_share",
                 "batch_download", "read_content", "get_task",
                 "retry_task", "clean_stages", "doctor",
             ],

@@ -181,6 +181,42 @@ TOOLS = [
         },
     },
     {
+        'name': 'pan_providers',
+        'description': 'List all supported cloud drive, BitTorrent/Magnet, Telegram, and direct transfer providers with auth capabilities.',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {},
+        },
+    },
+    {
+        'name': 'pan_detect',
+        'description': 'Detect cloud drive (Baidu/Quark/123Pan/Mega/PikPak), BitTorrent/Magnet/Thunder, or Telegram links and passcodes from text.',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'text': {'type': 'string', 'description': 'URL, magnet URI, thunder URI, or share text to classify'},
+                'all_links': {'type': 'boolean', 'default': False, 'description': 'Return all detected links instead of only the first match'},
+            },
+            'required': ['text'],
+        },
+    },
+    {
+        'name': 'pan_parse_share',
+        'description': 'Parse a cloud share URL, .torrent file, magnet URI, thunder URI, or read-only Telegram link via pan-engine.',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': True},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'target': {'type': 'string', 'description': 'Share URL, magnet URI, thunder URI, Telegram URL, or local .torrent file path'},
+                'passcode': {'type': 'string', 'description': 'Optional share extraction passcode'},
+                'fetch_remote': {'type': 'boolean', 'default': False, 'description': 'Fetch live remote share metadata when supported'},
+            },
+            'required': ['target'],
+        },
+    },
+    {
         'name': 'batch_download',
         'description': 'Download multiple posts, videos, audio tracks, or offline article archives concurrently into an explicit destination folder.',
         'annotations': {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': False, 'openWorldHint': True},
@@ -658,6 +694,31 @@ def _call_tool(name, arguments):
         if max_duration:
             argv.append(f'--max-duration={max_duration}')
         return _run_cli_json(argv, command='record')
+
+    if name == 'pan_providers':
+        return _run_cli_json(['pan', 'providers', '--non-interactive', '--json'], command='pan providers')
+
+    if name == 'pan_detect':
+        text = _require_str(arguments, 'text')
+        argv = ['pan', 'detect', '--non-interactive', '--json']
+        if _require_bool(arguments, 'all_links', default=False):
+            argv.append('--all')
+        argv.extend(['--', text])
+        return _run_cli_json(argv, command='pan detect')
+
+    if name == 'pan_parse_share':
+        target = _safe_target(_require_str(arguments, 'target'))
+        passcode = _optional_str(arguments, 'passcode')
+        fetch_remote = _require_bool(arguments, 'fetch_remote', default=False)
+        argv = ['pan', 'parse', '--non-interactive', '--json']
+        if passcode:
+            if passcode.startswith('-'):
+                raise _RPCError(-32602, 'Argument "passcode" must not start with "-".')
+            argv.append(f'--passcode={passcode}')
+        if fetch_remote:
+            argv.append('--fetch-remote')
+        argv.extend(['--', target])
+        return _run_cli_json(argv, command='pan parse')
 
     if name == 'batch_download':
         raw_urls = arguments.get('urls')

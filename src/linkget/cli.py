@@ -15,7 +15,7 @@ import time
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import accounts, agent_output, article_archive, article_image, cleanup, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
+    from . import accounts, agent_output, article_archive, article_image, cleanup, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from .runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from .output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
     from .batch import run_batch
@@ -36,7 +36,7 @@ if __package__:
     from .audio import AUDIO_FORMATS, prepare_audio
     from .live import prepare_pairs, save_pairs
 else:  # Homebrew launches this file directly.
-    import accounts, agent_output, article_archive, article_image, cleanup, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
+    import accounts, agent_output, article_archive, article_image, cleanup, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
     from batch import run_batch
@@ -1534,6 +1534,9 @@ def _main(argv=None):
     wave2_code = commands_wave2.dispatch_subcommand(tokens, sys.modules[__name__])
     if wave2_code is not None:
         return wave2_code
+    pan_code = commands_pan.dispatch_subcommand(tokens)
+    if pan_code is not None:
+        return pan_code
     parser = argparse.ArgumentParser(
         prog="linkget",
         description="Save photos, videos, and audio from supported sites to macOS Photos or a folder.",
@@ -1554,6 +1557,9 @@ def _main(argv=None):
   folders [ACTION]     Manage custom library folders (list/create/rename/delete/move)
   info ID              Inspect detailed metadata for one library item
   cloud [ACTION]       Configure or upload backups to Google Drive (setup/status/upload)
+  pan [ACTION]         Cloud drive / BT / Telegram transfer engine (providers/detect/parse/build)
+  tg parse URL         Parse read-only Telegram channel/group/bot links (refuses private DMs)
+  bt inspect TARGET    Inspect Magnet, .torrent, or thunder:// targets (no-upload policy)
   tui                  Launch the interactive dark terminal UI
   help --search QUERY  Search built-in commands and troubleshooting topics
   read URL --folder D  Read/transcribe in the background (read --help)
