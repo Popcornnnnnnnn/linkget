@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an ad-hoc signed LinkGetMenuBar.app (LSUIElement menu-bar-only) without modifying /Applications."""
+"""Build an ad-hoc signed LinkGet.app (LSUIElement dual-form menu bar + workspace app) and optional .dmg."""
 from __future__ import annotations
 
 import argparse
@@ -8,6 +8,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parent.parent
@@ -16,6 +17,129 @@ try:
     from linkget.version import VERSION
 except Exception:
     VERSION = "1.0.0"
+
+
+ICON_GENERATOR_SWIFT = r"""
+import AppKit
+import CoreGraphics
+import Foundation
+
+guard CommandLine.arguments.count == 2 else {
+    fputs("Usage: icon_gen <output_1024_png>\n", stderr)
+    exit(1)
+}
+
+let outPath = CommandLine.arguments[1]
+let size: CGFloat = 1024
+guard let ctx = CGContext(
+    data: nil,
+    width: Int(size),
+    height: Int(size),
+    bitsPerComponent: 8,
+    bytesPerRow: 0,
+    space: CGColorSpaceCreateDeviceRGB(),
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+) else {
+    exit(2)
+}
+
+ctx.setAllowsAntialiasing(true)
+ctx.setShouldAntialias(true)
+
+// macOS squircle-inspired rounded container inset for proper Dock/Finder visual scale
+let inset: CGFloat = 92
+let cardRect = CGRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
+let radius: CGFloat = 196
+let cardPath = CGPath(roundedRect: cardRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+
+// Deep Obsidian canvas (#0B0C0F -> #14161D subtle top-to-bottom tone)
+ctx.saveGState()
+ctx.addPath(cardPath)
+ctx.clip()
+let bgColors = [
+    CGColor(srgbRed: 22/255, green: 24/255, blue: 32/255, alpha: 1.0),
+    CGColor(srgbRed: 9/255, green: 10/255, blue: 12/255, alpha: 1.0),
+] as CFArray
+if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: bgColors, locations: [0.0, 1.0]) {
+    ctx.drawLinearGradient(
+        grad,
+        start: CGPoint(x: size / 2, y: size - inset),
+        end: CGPoint(x: size / 2, y: inset),
+        options: []
+    )
+}
+
+// Subtle Linear Indigo radial glow centered behind glyph (#5E6AD2)
+let glowColors = [
+    CGColor(srgbRed: 94/255, green: 106/255, blue: 210/255, alpha: 0.34),
+    CGColor(srgbRed: 94/255, green: 106/255, blue: 210/255, alpha: 0.0),
+] as CFArray
+if let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glowColors, locations: [0.0, 1.0]) {
+    ctx.drawRadialGradient(
+        glow,
+        startCenter: CGPoint(x: size * 0.5, y: size * 0.56),
+        startRadius: 20,
+        endCenter: CGPoint(x: size * 0.5, y: size * 0.56),
+        endRadius: 360,
+        options: []
+    )
+}
+ctx.restoreGState()
+
+// Crisp 1px whisper hairline outer ring
+ctx.saveGState()
+ctx.addPath(cardPath)
+ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14))
+ctx.setLineWidth(6)
+ctx.strokePath()
+ctx.restoreGState()
+
+// Indigo-violet precision badge inside obsidian tile
+let badgeSize: CGFloat = 468
+let badgeRect = CGRect(
+    x: (size - badgeSize) / 2,
+    y: (size - badgeSize) / 2,
+    width: badgeSize,
+    height: badgeSize
+)
+let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 118, cornerHeight: 118, transform: nil)
+ctx.saveGState()
+ctx.addPath(badgePath)
+ctx.setFillColor(CGColor(srgbRed: 94/255, green: 106/255, blue: 210/255, alpha: 1.0))
+ctx.fillPath()
+ctx.restoreGState()
+
+// Minimal crisp white downward precision arrow + tray bar
+ctx.saveGState()
+ctx.setStrokeColor(CGColor(srgbRed: 247/255, green: 248/255, blue: 248/255, alpha: 1.0))
+ctx.setLineWidth(44)
+ctx.setLineCap(.round)
+ctx.setLineJoin(.round)
+
+// Stem (CG y-axis points UP)
+ctx.move(to: CGPoint(x: size * 0.50, y: size * 0.64))
+ctx.addLine(to: CGPoint(x: size * 0.50, y: size * 0.43))
+ctx.strokePath()
+
+// Chevron
+ctx.move(to: CGPoint(x: size * 0.39, y: size * 0.51))
+ctx.addLine(to: CGPoint(x: size * 0.50, y: size * 0.40))
+ctx.addLine(to: CGPoint(x: size * 0.61, y: size * 0.51))
+ctx.strokePath()
+
+// Tray line
+ctx.setStrokeColor(CGColor(srgbRed: 247/255, green: 248/255, blue: 248/255, alpha: 0.86))
+ctx.setLineWidth(38)
+ctx.move(to: CGPoint(x: size * 0.37, y: size * 0.33))
+ctx.addLine(to: CGPoint(x: size * 0.63, y: size * 0.33))
+ctx.strokePath()
+ctx.restoreGState()
+
+guard let cgImage = ctx.makeImage() else { exit(3) }
+let rep = NSBitmapImageRep(cgImage: cgImage)
+guard let pngData = rep.representation(using: .png, properties: [:]) else { exit(4) }
+try pngData.write(to: URL(fileURLWithPath: outPath), options: .atomic)
+"""
 
 
 def _write_plist(path: Path, data: dict) -> None:
@@ -27,9 +151,44 @@ def _run(cmd: list[str], *, cwd: Path | None = None) -> None:
     subprocess.run(cmd, cwd=cwd, stdout=sys.stderr, check=True)
 
 
-def build_bundle(output_dir: Path) -> Path:
+def generate_app_icon(destination_icns: Path) -> None:
+    """Programmatically synthesize a Linear-grade Obsidian+Indigo .icns icon via CoreGraphics + iconutil."""
+    with tempfile.TemporaryDirectory(prefix="linkget-icon-") as tmp:
+        tmp_dir = Path(tmp)
+        script_path = tmp_dir / "icon_gen.swift"
+        master_png = tmp_dir / "icon_1024.png"
+        iconset_dir = tmp_dir / "AppIcon.iconset"
+        iconset_dir.mkdir(parents=True, exist_ok=True)
+
+        script_path.write_text(ICON_GENERATOR_SWIFT, encoding="utf-8")
+        _run(["/usr/bin/swift", str(script_path), str(master_png)])
+
+        icon_specs = [
+            ("icon_16x16.png", 16),
+            ("icon_16x16@2x.png", 32),
+            ("icon_32x32.png", 32),
+            ("icon_32x32@2x.png", 64),
+            ("icon_128x128.png", 128),
+            ("icon_128x128@2x.png", 256),
+            ("icon_256x256.png", 256),
+            ("icon_256x256@2x.png", 512),
+            ("icon_512x512.png", 512),
+            ("icon_512x512@2x.png", 1024),
+        ]
+        for filename, px in icon_specs:
+            target = iconset_dir / filename
+            if px == 1024:
+                shutil.copy2(master_png, target)
+            else:
+                _run(["/usr/bin/sips", "-z", str(px), str(px), str(master_png), "--out", str(target)])
+
+        destination_icns.parent.mkdir(parents=True, exist_ok=True)
+        _run(["/usr/bin/iconutil", "-c", "icns", str(iconset_dir), "-o", str(destination_icns)])
+
+
+def build_bundle(output_dir: Path, *, create_dmg: bool = False) -> Path:
     output_dir = output_dir.expanduser().resolve()
-    app_bundle = output_dir / "LinkGetMenuBar.app"
+    app_bundle = output_dir / "LinkGet.app"
     if app_bundle.exists():
         raise ValueError(f"Output app bundle already exists (preserving it): {app_bundle}")
 
@@ -46,18 +205,24 @@ def build_bundle(output_dir: Path) -> Path:
         raise FileNotFoundError(f"Release binary not found after swift build: {binary_src}")
 
     macos_dir = app_bundle / "Contents" / "MacOS"
+    resources_dir = app_bundle / "Contents" / "Resources"
     macos_dir.mkdir(parents=True, exist_ok=False)
+    resources_dir.mkdir(parents=True, exist_ok=True)
+
     binary_dst = macos_dir / "LinkGetMenuBar"
     shutil.copy2(binary_src, binary_dst)
     binary_dst.chmod(0o755)
 
+    generate_app_icon(resources_dir / "AppIcon.icns")
+
     info_plist = {
         "CFBundleDevelopmentRegion": "en",
-        "CFBundleDisplayName": "LinkGet Menu Bar",
+        "CFBundleDisplayName": "LinkGet",
         "CFBundleExecutable": "LinkGetMenuBar",
+        "CFBundleIconFile": "AppIcon",
         "CFBundleIdentifier": "com.popcorn.linkget.menubar",
         "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleName": "LinkGetMenuBar",
+        "CFBundleName": "LinkGet",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": VERSION,
         "CFBundleVersion": "1",
@@ -69,14 +234,35 @@ def build_bundle(output_dir: Path) -> Path:
 
     _run(["/usr/bin/codesign", "--force", "--sign", "-", str(app_bundle)])
     _run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app_bundle)])
+
+    if create_dmg:
+        dmg_path = output_dir / "LinkGet-macOS.dmg"
+        if dmg_path.exists():
+            raise ValueError(f"Output DMG already exists (preserving it): {dmg_path}")
+        with tempfile.TemporaryDirectory(prefix="linkget-dmg-stage-") as stage:
+            stage_dir = Path(stage)
+            shutil.copytree(app_bundle, stage_dir / "LinkGet.app", symlinks=True)
+            (stage_dir / "Applications").symlink_to("/Applications")
+            _run([
+                "/usr/bin/hdiutil",
+                "create",
+                "-volname", "LinkGet",
+                "-srcfolder", str(stage_dir),
+                "-ov",
+                "-format", "UDZO",
+                str(dmg_path),
+            ])
+        print(f"DMG created: {dmg_path}", file=sys.stderr)
+
     return app_bundle
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build ad-hoc signed LinkGetMenuBar.app into an empty output folder.")
-    parser.add_argument("output", type=Path, help="Output directory where LinkGetMenuBar.app will be created.")
+    parser = argparse.ArgumentParser(description="Build ad-hoc signed LinkGet.app (and optional LinkGet-macOS.dmg).")
+    parser.add_argument("output", type=Path, help="Output directory where LinkGet.app will be created.")
+    parser.add_argument("--dmg", action="store_true", help="Also package LinkGet-macOS.dmg via hdiutil.")
     args = parser.parse_args()
-    app_path = build_bundle(args.output)
+    app_path = build_bundle(args.output, create_dmg=bool(args.dmg))
     print(app_path)
 
 

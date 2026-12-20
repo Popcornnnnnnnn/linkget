@@ -3,14 +3,32 @@ import XCTest
 @testable import LinkGetMenuBarCore
 
 final class LinkGetMenuBarTests: XCTestCase {
+    // MARK: - Localization (U05)
+
+    func testLocalizationCoversEveryKeyInBothChineseAndEnglish() {
+        for key in L10nKey.allCases {
+            let zh = L10n.text(key, lang: .zh)
+            let en = L10n.text(key, lang: .en)
+            XCTAssertFalse(zh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Missing ZH for \(key)")
+            XCTAssertFalse(en.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Missing EN for \(key)")
+        }
+
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["zh-Hans-CN", "en-US"]), .zh)
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["en-US"]), .en)
+        XCTAssertEqual(AppLanguage.zh.resolved(preferredLanguages: ["en-US"]), .zh)
+        XCTAssertEqual(AppLanguage.en.resolved(preferredLanguages: ["zh-Hans-CN"]), .en)
+    }
+
     // MARK: - Link & Share Text Detection
 
-    func testDetectsSocialShareTextChannelsMagnetThunderAndPanWithPasscode() {
+    func testDetectsSocialShareTextChannelsMagnetThunderTorrentTelegramAndPanWithPasscode() {
         let bilibiliShare = "【精选教程】https://www.bilibili.com/video/BV1xx411c7mD/ 复制打开"
         let bili = LinkDetector.detect(in: bilibiliShare)
         XCTAssertEqual(bili?.kind, .socialMedia)
         XCTAssertEqual(bili?.site, "Bilibili")
         XCTAssertEqual(bili?.url, "https://www.bilibili.com/video/BV1xx411c7mD/")
+        XCTAssertEqual(bili?.localizedKindLabel(lang: .zh), "音视频平台")
+        XCTAssertEqual(bili?.localizedKindLabel(lang: .en), "Media")
 
         let channels = LinkDetector.detect(in: "看这个视频号 https://weixin.qq.com/sph/AbCdEf123456。")
         XCTAssertEqual(channels?.kind, .weixinChannels)
@@ -24,6 +42,14 @@ final class LinkGetMenuBarTests: XCTestCase {
         let thunder = LinkDetector.detect(in: "thunder://QUFodHRwOi8vZXhhbXBsZS5jb20vYS5tcDRaWg==")
         XCTAssertEqual(thunder?.kind, .thunder)
         XCTAssertEqual(thunder?.site, "Thunder")
+
+        let torrent = LinkDetector.detect(in: "/Users/test/Downloads/sample.torrent")
+        XCTAssertEqual(torrent?.kind, .torrentFile)
+        XCTAssertEqual(torrent?.site, "BitTorrent")
+
+        let tg = LinkDetector.detect(in: "https://t.me/design_engineering_archive/42")
+        XCTAssertEqual(tg?.kind, .telegram)
+        XCTAssertEqual(tg?.site, "Telegram")
 
         let baidu = LinkDetector.detect(in: "链接: https://pan.baidu.com/s/1AbCdEfGhIj 提取码: ab9x 复制这段内容")
         XCTAssertEqual(baidu?.kind, .panShare)
@@ -47,13 +73,15 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertNil(LinkDetector.detect(in: "plain note without links"))
     }
 
-    func testRedactsSensitiveQueryParamsCookiesAndCredentials() {
-        let raw = "Error fetching https://user:secretpass@api.example.com/v?SESSDATA=abc123&hy_token=tok999&ok=1 Cookie: bili_jct=csrf888"
+    func testRedactsSensitiveQueryParamsCookiesJSONAndCredentials() {
+        let raw = #"Error https://user:secretpass@api.example.com/v?SESSDATA=abc123&hy_token=tok999&ok=1 Cookie: bili_jct=csrf888 {"api_hash":"deadbeef12345678"} Bearer jwt_secret_token"#
         let redacted = LinkDetector.redactSensitive(raw)
         XCTAssertFalse(redacted.contains("secretpass"))
         XCTAssertFalse(redacted.contains("abc123"))
         XCTAssertFalse(redacted.contains("tok999"))
         XCTAssertFalse(redacted.contains("csrf888"))
+        XCTAssertFalse(redacted.contains("deadbeef12345678"))
+        XCTAssertFalse(redacted.contains("jwt_secret_token"))
         XCTAssertTrue(redacted.contains("<redacted>"))
         XCTAssertTrue(redacted.contains("ok=1"))
     }
@@ -67,6 +95,7 @@ final class LinkGetMenuBarTests: XCTestCase {
             folderPath: "/Users/test/Downloads",
             quality: .q1080p,
             codec: .size,
+            subfolder: .siteAuthor,
             allowHDR: false,
             saveCover: true,
             embedCover: true,
@@ -76,7 +105,8 @@ final class LinkGetMenuBarTests: XCTestCase {
             gif: true,
             danmaku: true,
             gdriveBackup: true,
-            proxy: "http://127.0.0.1:7890"
+            proxy: "http://127.0.0.1:7890",
+            selectedItems: "1,3-5"
         )
         let args = try CommandBuilder.buildQuickSaveArguments(
             url: "https://www.bilibili.com/video/BV1xx411c7mD",
@@ -85,6 +115,7 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(args, [
             "--as", "video",
             "--folder", "/Users/test/Downloads",
+            "--subfolder", "site-author",
             "--quality", "1080p",
             "--codec", "size",
             "--no-hdr",
@@ -96,6 +127,7 @@ final class LinkGetMenuBarTests: XCTestCase {
             "--gif",
             "--danmaku", "ass",
             "--upload-gdrive",
+            "--items", "1,3-5",
             "--proxy", "http://127.0.0.1:7890",
             "--", "https://www.bilibili.com/video/BV1xx411c7mD",
         ])
@@ -106,32 +138,44 @@ final class LinkGetMenuBarTests: XCTestCase {
         )
         XCTAssertEqual(photoPhotosArgs, ["--as", "photo", "--photos", "--", "https://x.com/user/status/1"])
 
-        let autoPhotosArgs = try CommandBuilder.buildQuickSaveArguments(
-            url: "https://x.com/user/status/2",
-            options: QuickSaveOptions(mode: .auto, destination: .photos)
+        let listArgs = try CommandBuilder.buildCollectionListArguments(
+            url: "https://www.bilibili.com/video/BV1xx411c7mD",
+            filter: "SwiftUI",
+            afterCurrent: true,
+            select: "2-4"
         )
-        XCTAssertEqual(autoPhotosArgs, ["--photos", "--", "https://x.com/user/status/2"])
+        XCTAssertEqual(listArgs, [
+            "list", "--json", "--filter", "SwiftUI", "--after-current", "--select", "2-4", "--",
+            "https://www.bilibili.com/video/BV1xx411c7mD",
+        ])
 
-        let audioArgs = try CommandBuilder.buildQuickSaveArguments(
-            url: "https://www.youtube.com/watch?v=abc",
-            options: QuickSaveOptions(mode: .audio, destination: .photos)
+        let panArgs = try CommandBuilder.buildPanListArguments(
+            url: "https://pan.baidu.com/s/1abc",
+            passcode: "ab12",
+            keyword: "design"
         )
-        XCTAssertEqual(audioArgs, ["--audio", "--", "https://www.youtube.com/watch?v=abc"])
+        XCTAssertEqual(panArgs, ["pan", "search", "--json", "--passcode", "ab12", "--", "https://pan.baidu.com/s/1abc", "design"])
 
-        let readArgs = try CommandBuilder.buildQuickSaveArguments(
-            url: "https://www.youtube.com/watch?v=abc",
-            options: QuickSaveOptions(mode: .read, danmaku: true)
+        let btArgs = try CommandBuilder.buildTorrentDownloadArguments(
+            target: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            select: "1,2",
+            folderPath: "/tmp/out"
         )
-        XCTAssertEqual(readArgs, ["read", "--json", "--danmaku", "--", "https://www.youtube.com/watch?v=abc"])
+        XCTAssertEqual(btArgs, [
+            "bt", "get", "--json", "--select", "1,2", "--folder", "/tmp/out", "--",
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+        ])
 
-        let sniffArgs = try CommandBuilder.buildSniffArguments(url: "https://example.com/watch", allowDynamic: false)
-        XCTAssertEqual(sniffArgs, ["sniff", "--json", "--no-dynamic", "--", "https://example.com/watch"])
+        let tgArgs = try CommandBuilder.buildTelegramScanArguments(
+            target: "t.me/sample_channel",
+            mediaType: .video,
+            keyword: "keynote"
+        )
+        XCTAssertEqual(tgArgs, ["tg", "scan", "--json", "--type", "video", "--keyword", "keynote", "--", "t.me/sample_channel"])
     }
 
-    func testCommandBuilderRejectsFlagInjectionAndControlChars() {
-        XCTAssertThrowsError(try CommandBuilder.buildQuickSaveArguments(url: "--exec=id")) { error in
-            XCTAssertTrue(error is CommandBuilderError)
-        }
+    func testCommandBuilderRejectsFlagInjectionAndValidatesCredentials() {
+        XCTAssertThrowsError(try CommandBuilder.buildQuickSaveArguments(url: "--exec=id"))
         XCTAssertThrowsError(try CommandBuilder.buildQuickSaveArguments(url: "file:///etc/passwd"))
         XCTAssertThrowsError(try CommandBuilder.buildQuickSaveArguments(
             url: "https://example.com/v",
@@ -146,142 +190,161 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertThrowsError(try CommandBuilder.buildQuickSaveArguments(
             url: "https://example.com/v\n--evil"
         ))
+        XCTAssertThrowsError(try CommandBuilder.buildTorrentInspectArguments(target: "--evil"))
+        XCTAssertThrowsError(try CommandBuilder.buildTelegramSetupArguments(apiID: "abc", apiHash: "short"))
 
-        // History search separates query cleanly with `--` even if query starts with `-`
-        let searchArgs = try? CommandBuilder.buildHistoryArguments(query: "-foo", site: "bilibili", limit: 25)
-        XCTAssertEqual(searchArgs, ["search", "--json", "--limit", "25", "--site", "bilibili", "--", "-foo"])
+        let validTg = try? CommandBuilder.buildTelegramSetupArguments(
+            apiID: "20401234",
+            apiHash: "0123456789abcdef0123456789abcdef"
+        )
+        XCTAssertEqual(validTg, [
+            "tg", "setup", "--api-id", "20401234", "--api-hash", "0123456789abcdef0123456789abcdef", "--json",
+        ])
 
-        let qrArgs = CommandBuilder.buildQrClipboardArguments()
-        XCTAssertEqual(qrArgs, ["qr", "--clipboard", "--json"])
+        let validGDrive = #"{"installed":{"client_id":"123.apps.googleusercontent.com"}}"#.data(using: .utf8)!
+        let invalidGDrive = #"{"foo":"bar"}"#.data(using: .utf8)!
+        XCTAssertTrue(CommandBuilder.validateGDriveClientJSON(validGDrive))
+        XCTAssertFalse(CommandBuilder.validateGDriveClientJSON(invalidGDrive))
+    }
+
+    // MARK: - 24-Code Diagnosis Engine & 20-Tool MCP Catalog
+
+    func testErrorDiagnoserCoversAll24CodesBilingually() {
+        XCTAssertEqual(ErrorDiagnoser.all24Codes.count, 24)
+        for code in ErrorDiagnoser.all24Codes {
+            let zh = ErrorDiagnoser.card(for: code, lang: .zh)
+            let en = ErrorDiagnoser.card(for: code, lang: .en)
+            XCTAssertEqual(zh.code, code)
+            XCTAssertEqual(en.code, code)
+            XCTAssertFalse(zh.title.isEmpty)
+            XCTAssertFalse(en.title.isEmpty)
+            XCTAssertFalse(zh.steps.isEmpty)
+            XCTAssertFalse(en.steps.isEmpty)
+        }
+        let weixinDiag = ErrorDiagnoser.diagnose(rawError: "weixin hy_token missing", lang: .zh)
+        XCTAssertEqual(weixinDiag.code, "weixin_hy_token_missing")
+        XCTAssertEqual(weixinDiag.fixAction, .loginWeixin)
+    }
+
+    func testMCPCatalogHasAll20ToolsAndValidClientConfigs() throws {
+        XCTAssertEqual(MCPToolCatalog.tools.count, 20)
+        for target in MCPClientTarget.allCases {
+            let cfg = MCPToolCatalog.generateConfig(for: target, binaryPath: "/opt/homebrew/bin/linkget")
+            XCTAssertTrue(cfg.contains("/opt/homebrew/bin/linkget"))
+            XCTAssertTrue(cfg.contains("mcp"))
+            if target != .codex {
+                let parsed = try JSONParsers.parseMCPConfigJSON(cfg.data(using: .utf8)!)
+                XCTAssertEqual(parsed.command, "/opt/homebrew/bin/linkget")
+                XCTAssertEqual(parsed.args, ["mcp"])
+            }
+        }
     }
 
     // MARK: - JSON Parsers
 
-    func testParsesInspectTasksHistoryDoctorQrAndProgress() throws {
+    func testParsesInspectCollectionAuthDiagnosisCloudTorrentTelegramAndProgress() throws {
         let inspectJSON = """
         {
           "url": "https://www.youtube.com/watch?v=abc",
           "site": "youtube",
           "title": "Demo Video",
           "author": "Creator",
+          "duration_seconds": 125,
           "formats": [
-            {"format_id": "137", "label": "1080p H.264", "height": 1080, "vcodec": "h264", "filesize_bytes": 12345678}
+            {"format_id": "137", "label": "1080p H.264", "height": 1080, "fps": 60, "vcodec": "h264", "filesize_bytes": 12345678}
           ]
         }
         """.data(using: .utf8)!
         let summary = try JSONParsers.parseInspectJSON(inspectJSON)
         XCTAssertEqual(summary.title, "Demo Video")
+        XCTAssertEqual(summary.durationText, "02:05")
         XCTAssertEqual(summary.formats.count, 1)
-        XCTAssertEqual(summary.formats[0].height, 1080)
+        XCTAssertEqual(summary.formats[0].fps, 60)
 
-        let tasksJSON = """
-        {"tasks": [{"id": "t1", "url": "https://x.com/a/status/1", "title": "Clip", "site": "x.com", "status": "running", "percent": 65, "speed": "4.2MB/s", "eta": "00:08"}]}
+        let collectionJSON = """
+        {"title": "Playlist", "site": "bilibili", "url": "https://www.bilibili.com/video/BV1", "current_index": 2,
+         "entries": [{"index": 1, "title": "Ep 1", "duration_seconds": 60}, {"index": 2, "title": "Ep 2", "duration_seconds": 90}]}
         """.data(using: .utf8)!
-        let tasks = try JSONParsers.parseTasksJSON(tasksJSON)
-        XCTAssertEqual(tasks.count, 1)
-        XCTAssertEqual(tasks[0].progress, 0.65, accuracy: 0.001)
-        XCTAssertEqual(tasks[0].speedText, "4.2MB/s")
+        let collection = try JSONParsers.parseCollectionJSON(collectionJSON)
+        XCTAssertEqual(collection.episodes.count, 2)
+        XCTAssertTrue(collection.episodes[1].isCurrent)
 
-        let historyJSON = """
-        {"items": [{"id": "h1", "display_title": "Saved Clip", "site": "bilibili", "url": "https://www.bilibili.com/video/BV1", "folder_name": "Courses", "status": "completed", "output_path": "/tmp/a.mp4"}]}
+        let authJSON = #"{"sites": {"weixin": {"ready": true}, "bilibili": {"connected": false}}}"#.data(using: .utf8)!
+        let authMap = try JSONParsers.parseAuthStatusJSON(authJSON)
+        XCTAssertEqual(authMap["weixin"], true)
+        XCTAssertEqual(authMap["bilibili"], false)
+
+        let authPlatformsJSON = #"{"platforms": [{"key": "weixin", "connected": true}, {"key": "telegram", "connected": false}]}"#.data(using: .utf8)!
+        let authPlatformsMap = try JSONParsers.parseAuthStatusJSON(authPlatformsJSON)
+        XCTAssertEqual(authPlatformsMap["weixin"], true)
+        XCTAssertEqual(authPlatformsMap["telegram"], false)
+        XCTAssertEqual(CommandBuilder.buildAuthStatusArguments(), ["auth", "status", "--json"])
+        XCTAssertEqual(try CommandBuilder.buildMCPConfigArguments(client: "claude"), ["mcp-config", "--client", "claude", "--json"])
+
+        let diagJSON = """
+        {"diagnosis": {"code": "bilibili_vip_or_4k_login", "title": "Need QR", "plain_reason": "4K requires sign-in", "steps": ["Scan QR"], "suggested_command": "linkget auth bilibili --qr", "retryable": true}}
         """.data(using: .utf8)!
-        let history = try JSONParsers.parseHistoryJSON(historyJSON)
-        XCTAssertEqual(history.count, 1)
-        XCTAssertEqual(history[0].title, "Saved Clip")
-        XCTAssertEqual(history[0].folder, "Courses")
+        let diag = try JSONParsers.parseDiagnosisJSON(diagJSON, lang: .en)
+        XCTAssertEqual(diag.code, "bilibili_vip_or_4k_login")
+        XCTAssertEqual(diag.fixAction, .loginBilibiliQR)
 
-        let doctorJSON = """
-        {"ok": true, "version": "1.2.0", "checks": [{"name": "ffmpeg", "ok": true, "detail": "9.1"}, {"name": "yt-dlp", "ok": true, "detail": "2026.12"}]}
+        let panJSON = """
+        {"provider": "baidu", "title": "Assets", "url": "https://pan.baidu.com/s/1", "passcode": "abcd",
+         "files": [{"index": 1, "name": "video.mp4", "path": "/video.mp4", "is_dir": false, "size": 2048}]}
         """.data(using: .utf8)!
-        let doctor = try JSONParsers.parseDoctorJSON(doctorJSON)
-        XCTAssertTrue(doctor.healthy)
-        XCTAssertEqual(doctor.checks.count, 2)
+        let tree = try JSONParsers.parsePanTreeJSON(panJSON)
+        XCTAssertEqual(tree.files.count, 1)
+        XCTAssertEqual(tree.passcode, "abcd")
 
-        let qrJSON = """
-        {"payloads": [{"raw_text": "https://weixin.qq.com/sph/xyz", "kind": "weixin_channels", "url": "https://weixin.qq.com/sph/xyz", "supported": true}], "message": "1 code decoded"}
+        let btJSON = """
+        {"torrent": {"name": "Sample", "info_hash": "abc123", "is_private": true, "no_seed": true,
+         "files": [{"index": 1, "path": "a.mkv", "size": 4096}]}}
         """.data(using: .utf8)!
-        let qr = try JSONParsers.parseQrScanJSON(qrJSON)
-        XCTAssertEqual(qr.payloads.count, 1)
-        XCTAssertEqual(qr.payloads[0].url, "https://weixin.qq.com/sph/xyz")
+        let bt = try JSONParsers.parseTorrentInspectJSON(btJSON)
+        XCTAssertTrue(bt.isPrivate)
+        XCTAssertTrue(bt.noSeedEnforced)
+        XCTAssertEqual(bt.totalBytes, 4096)
 
-        let qrSupportedJSON = """
-        {"supported": [{"raw": "https://pan.quark.cn/s/abc", "kind": "pan_share", "url": "https://pan.quark.cn/s/abc", "passcode": "9a8b"}], "summary": "1 supported"}
+        let tgJSON = """
+        {"dialog": {"title": "Dev Channel", "kind": "channel"}, "private_dm_refused": true,
+         "items": [{"index": 1, "file_name": "demo.mp4", "kind": "video", "size": 1024, "duration_seconds": 30}]}
         """.data(using: .utf8)!
-        let qrSupported = try JSONParsers.parseQrScanJSON(qrSupportedJSON)
-        XCTAssertEqual(qrSupported.payloads.count, 1)
-        XCTAssertEqual(qrSupported.payloads[0].rawText, "https://pan.quark.cn/s/abc")
-        XCTAssertEqual(qrSupported.payloads[0].passcode, "9a8b")
-        XCTAssertTrue(qrSupported.payloads[0].supported)
-
-        let progJSON = JSONParsers.parseProgressLine(#"{"percent": 42.5, "speed": "2.1MB/s", "eta": "00:15", "status": "running"}"#)
-        XCTAssertEqual(progJSON?.progress ?? 0, 0.425, accuracy: 0.001)
-        XCTAssertEqual(progJSON?.speedText, "2.1MB/s")
+        let tg = try JSONParsers.parseTelegramScanJSON(tgJSON)
+        XCTAssertEqual(tg.dialogTitle, "Dev Channel")
+        XCTAssertTrue(tg.privateDMRefused)
+        XCTAssertEqual(tg.items[0].durationText, "00:30")
 
         let progText = JSONParsers.parseProgressLine("[download] 78.0% of 12.3MiB at 3.5MB/s ETA 00:04")
         XCTAssertEqual(progText?.progress ?? 0, 0.78, accuracy: 0.001)
         XCTAssertEqual(progText?.etaText, "00:04")
     }
 
-    // MARK: - Clipboard Dedup & State Transitions
+    // MARK: - Clipboard Dedup, Compact Range & State Store
 
-    func testClipboardTrackerDeduplicatesChangeCountAndURL() {
+    func testClipboardTrackerCompactRangesAndSettingsPersistence() throws {
         var tracker = ClipboardTracker(initialChangeCount: 10)
-        // Same changeCount -> nil
         XCTAssertNil(tracker.poll(changeCount: 10, contents: "https://www.youtube.com/watch?v=1"))
-
-        // New changeCount + supported URL -> emits once
         let first = tracker.poll(changeCount: 11, contents: "https://www.youtube.com/watch?v=1")
         XCTAssertEqual(first?.site, "YouTube")
+        XCTAssertNil(tracker.poll(changeCount: 12, contents: "Watch: https://www.youtube.com/watch?v=1"))
 
-        // New changeCount with same URL -> deduplicated
-        XCTAssertNil(tracker.poll(changeCount: 12, contents: "Watch this: https://www.youtube.com/watch?v=1"))
+        XCTAssertEqual(ByteFormatting.compactIndexRange([1, 2, 4, 5, 6, 9]), "1-2,4-6,9")
 
-        // Generic web URL ignored unless includeGenericWeb=true
-        XCTAssertNil(tracker.poll(changeCount: 13, contents: "https://example.org/docs"))
-
-        // Different supported URL -> emits
-        let second = tracker.poll(changeCount: 14, contents: "https://x.com/user/status/42")
-        XCTAssertEqual(second?.site, "X")
-    }
-
-    func testMenuBarStateQueueTransitionsAndSettingsPersistence() throws {
         var state = MenuBarState()
-        let detected = DetectedLink(url: "https://www.bilibili.com/video/BV1", kind: .socialMedia, site: "Bilibili")
-        state.recordClipboardDetection(detected)
-        XCTAssertEqual(state.menuBarBadgeCount, 1)
-        state.markClipboardSeen()
-        XCTAssertEqual(state.menuBarBadgeCount, 0)
+        let task = state.enqueueTask(id: "job-1", url: "https://weixin.qq.com/sph/abc", title: "Demo", site: "WeChat Channels")
+        state.failTask(taskID: task.id, error: "weixin hy_token missing token=secret999")
+        XCTAssertEqual(state.tasks[0].diagnosisCode, "weixin_hy_token_missing")
+        XCTAssertFalse(state.tasks[0].errorMessage?.contains("secret999") ?? true)
 
-        let task = state.enqueueTask(id: "job-1", url: detected.url, title: "Demo", site: "Bilibili")
-        XCTAssertEqual(state.activeTaskCount, 1)
-        state.applyProgress(taskID: task.id, update: ProgressUpdate(progress: 0.5, speedText: "5MB/s", etaText: "00:10"))
-        XCTAssertEqual(state.tasks[0].progress, 0.5, accuracy: 0.001)
-
-        state.completeTask(taskID: task.id, outputPath: "/tmp/demo.mp4")
-        XCTAssertEqual(state.activeTaskCount, 0)
-        XCTAssertEqual(state.tasks[0].status, .completed)
-        XCTAssertEqual(state.tasks[0].progress, 1.0, accuracy: 0.001)
-
-        let failing = state.enqueueTask(id: "job-2", url: "https://x.com/u/status/2", site: "X")
-        state.failTask(taskID: failing.id, error: "bad token=supersecret123")
-        XCTAssertEqual(state.tasks[0].status, .failed)
-        XCTAssertFalse(state.tasks[0].errorMessage?.contains("supersecret123") ?? true)
-
-        let cancelled = state.enqueueTask(id: "job-3", url: "https://x.com/u/status/3", site: "X")
-        state.cancelTask(taskID: cancelled.id)
-        XCTAssertEqual(state.tasks[0].status, .cancelled)
-        // Late fail after cancel must not overwrite cancelled state
-        state.failTask(taskID: cancelled.id, error: "SIGTERM")
-        XCTAssertEqual(state.tasks[0].status, .cancelled)
-
-        // Settings JSON round-trip in temp dir
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let settingsURL = tempDir.appendingPathComponent("menubar-settings.json")
         var settings = MenuBarSettings()
-        settings.cliPathOverride = "/opt/homebrew/bin/linkget"
+        settings.language = .zh
+        settings.theme = .dark
+        settings.launchAtLogin = true
+        settings.hasCompletedOnboarding = true
         settings.hotkey = .shiftCommandL
-        settings.proxyOverride = "http://127.0.0.1:7890"
         try SettingsStorage.save(settings, to: settingsURL)
         let loaded = SettingsStorage.load(from: settingsURL)
         XCTAssertEqual(loaded, settings)

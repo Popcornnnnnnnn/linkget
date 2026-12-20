@@ -2,8 +2,8 @@ import Foundation
 
 public enum QuickSaveMode: String, CaseIterable, Codable, Sendable, Identifiable {
     case auto
-    case photo
     case video
+    case photo
     case audio
     case article
     case read
@@ -12,14 +12,18 @@ public enum QuickSaveMode: String, CaseIterable, Codable, Sendable, Identifiable
     public var id: String { rawValue }
 
     public var label: String {
+        L10n.modeLabel(self, lang: .en)
+    }
+
+    public var symbolName: String {
         switch self {
-        case .auto: return "Auto"
-        case .photo: return "Photo"
-        case .video: return "Video"
-        case .audio: return "Audio"
-        case .article: return "Article"
-        case .read: return "Read"
-        case .sniff: return "Sniff"
+        case .auto: return "sparkles"
+        case .video: return "film"
+        case .photo: return "photo.on.rectangle"
+        case .audio: return "waveform"
+        case .article: return "doc.richtext"
+        case .read: return "text.magnifyingglass"
+        case .sniff: return "antenna.radiowaves.left.and.right"
         }
     }
 }
@@ -31,10 +35,7 @@ public enum SaveDestination: String, CaseIterable, Codable, Sendable, Identifiab
     public var id: String { rawValue }
 
     public var label: String {
-        switch self {
-        case .photos: return "Photos"
-        case .folder: return "Folder"
-        }
+        L10n.destinationLabel(self, lang: .en)
     }
 }
 
@@ -50,15 +51,7 @@ public enum VideoQuality: String, CaseIterable, Codable, Sendable, Identifiable 
     public var id: String { rawValue }
 
     public var label: String {
-        switch self {
-        case .best: return "Best"
-        case .uhd4k: return "4K"
-        case .q1440p: return "1440p"
-        case .q1080p: return "1080p"
-        case .q720p: return "720p"
-        case .q480p: return "480p"
-        case .audio: return "Audio"
-        }
+        L10n.qualityLabel(self, lang: .en)
     }
 }
 
@@ -74,16 +67,75 @@ public enum VideoCodec: String, CaseIterable, Codable, Sendable, Identifiable {
     public var id: String { rawValue }
 
     public var label: String {
+        L10n.codecLabel(self, lang: .en)
+    }
+}
+
+public enum SubfolderMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case none
+    case site
+    case siteAuthor = "site-author"
+
+    public var id: String { rawValue }
+}
+
+public enum WorkspaceSection: String, CaseIterable, Codable, Sendable, Identifiable {
+    case inbox
+    case library
+    case cloud
+    case accounts
+    case mcp
+    case settings
+
+    public var id: String { rawValue }
+
+    public var symbolName: String {
         switch self {
-        case .compat: return "Compat (H.264)"
-        case .size: return "Smallest"
-        case .quality: return "Max Quality"
-        case .h264: return "H.264"
-        case .h265: return "H.265"
-        case .av1: return "AV1"
-        case .vp9: return "VP9"
+        case .inbox: return "tray.and.arrow.down"
+        case .library: return "books.vertical"
+        case .cloud: return "externaldrive.connected.to.line.below"
+        case .accounts: return "person.crop.circle.badge.checkmark"
+        case .mcp: return "cpu"
+        case .settings: return "slider.horizontal.3"
         }
     }
+
+    public func title(lang: ResolvedLanguage) -> String {
+        switch self {
+        case .inbox: return L10n.text(.navInbox, lang: lang)
+        case .library: return L10n.text(.navLibrary, lang: lang)
+        case .cloud: return L10n.text(.navCloud, lang: lang)
+        case .accounts: return L10n.text(.navAccounts, lang: lang)
+        case .mcp: return L10n.text(.navMCP, lang: lang)
+        case .settings: return L10n.text(.navSettings, lang: lang)
+        }
+    }
+}
+
+public enum CloudSubTab: String, CaseIterable, Codable, Sendable, Identifiable {
+    case pan
+    case torrent
+    case telegram
+
+    public var id: String { rawValue }
+}
+
+public enum TelegramMediaFilter: String, CaseIterable, Codable, Sendable, Identifiable {
+    case all
+    case video
+    case audio
+    case document
+
+    public var id: String { rawValue }
+}
+
+public enum MCPClientTarget: String, CaseIterable, Codable, Sendable, Identifiable {
+    case claudeDesktop = "Claude Desktop"
+    case cursor = "Cursor"
+    case codex = "Codex"
+    case t3Code = "T3 Code"
+
+    public var id: String { rawValue }
 }
 
 public struct QuickSaveOptions: Equatable, Codable, Sendable {
@@ -92,6 +144,7 @@ public struct QuickSaveOptions: Equatable, Codable, Sendable {
     public var folderPath: String
     public var quality: VideoQuality
     public var codec: VideoCodec
+    public var subfolder: SubfolderMode
     public var allowHDR: Bool
     public var saveCover: Bool
     public var embedCover: Bool
@@ -102,6 +155,8 @@ public struct QuickSaveOptions: Equatable, Codable, Sendable {
     public var danmaku: Bool
     public var gdriveBackup: Bool
     public var proxy: String
+    public var selectedItems: String
+    public var selectedFormatID: String
 
     public init(
         mode: QuickSaveMode = .auto,
@@ -109,6 +164,7 @@ public struct QuickSaveOptions: Equatable, Codable, Sendable {
         folderPath: String = "",
         quality: VideoQuality = .best,
         codec: VideoCodec = .compat,
+        subfolder: SubfolderMode = .none,
         allowHDR: Bool = true,
         saveCover: Bool = false,
         embedCover: Bool = false,
@@ -118,13 +174,16 @@ public struct QuickSaveOptions: Equatable, Codable, Sendable {
         gif: Bool = false,
         danmaku: Bool = false,
         gdriveBackup: Bool = false,
-        proxy: String = ""
+        proxy: String = "",
+        selectedItems: String = "",
+        selectedFormatID: String = ""
     ) {
         self.mode = mode
         self.destination = destination
         self.folderPath = folderPath
         self.quality = quality
         self.codec = codec
+        self.subfolder = subfolder
         self.allowHDR = allowHDR
         self.saveCover = saveCover
         self.embedCover = embedCover
@@ -135,6 +194,8 @@ public struct QuickSaveOptions: Equatable, Codable, Sendable {
         self.danmaku = danmaku
         self.gdriveBackup = gdriveBackup
         self.proxy = proxy
+        self.selectedItems = selectedItems
+        self.selectedFormatID = selectedFormatID
     }
 }
 
@@ -163,8 +224,10 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
     public var progress: Double
     public var speedText: String
     public var etaText: String
+    public var sizeText: String
     public var outputPath: String?
     public var errorMessage: String?
+    public var diagnosisCode: String?
     public let createdAt: Date
     public var updatedAt: Date
 
@@ -178,8 +241,10 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         progress: Double = 0,
         speedText: String = "",
         etaText: String = "",
+        sizeText: String = "",
         outputPath: String? = nil,
         errorMessage: String? = nil,
+        diagnosisCode: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -192,8 +257,10 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         self.progress = min(max(progress, 0), 1)
         self.speedText = speedText
         self.etaText = etaText
+        self.sizeText = sizeText
         self.outputPath = outputPath
         self.errorMessage = errorMessage
+        self.diagnosisCode = diagnosisCode
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -204,29 +271,50 @@ public struct HistoryEntry: Identifiable, Equatable, Codable, Sendable {
     public let title: String
     public let site: String
     public let url: String
+    public let author: String
+    public let mediaType: String
     public let folder: String
     public let status: String
+    public let qualitySummary: String
+    public let durationSeconds: Double?
+    public let filesizeBytes: Int64?
     public let outputPath: String?
     public let createdAt: String
+    public let previewMarkdown: String?
+    public let transcriptSummary: String?
 
     public init(
         id: String,
         title: String,
         site: String,
         url: String,
+        author: String = "",
+        mediaType: String = "video",
         folder: String = "",
         status: String = "completed",
+        qualitySummary: String = "",
+        durationSeconds: Double? = nil,
+        filesizeBytes: Int64? = nil,
         outputPath: String? = nil,
-        createdAt: String = ""
+        createdAt: String = "",
+        previewMarkdown: String? = nil,
+        transcriptSummary: String? = nil
     ) {
         self.id = id
         self.title = title
         self.site = site
         self.url = url
+        self.author = author
+        self.mediaType = mediaType
         self.folder = folder
         self.status = status
+        self.qualitySummary = qualitySummary
+        self.durationSeconds = durationSeconds
+        self.filesizeBytes = filesizeBytes
         self.outputPath = outputPath
         self.createdAt = createdAt
+        self.previewMarkdown = previewMarkdown
+        self.transcriptSummary = transcriptSummary
     }
 }
 
@@ -234,21 +322,102 @@ public struct FormatEntry: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public let label: String
     public let height: Int?
+    public let fps: Int?
     public let vcodec: String?
+    public let hdrTag: String?
     public let filesizeBytes: Int64?
+    public let isRecommended: Bool
 
     public init(
         id: String,
         label: String,
         height: Int? = nil,
+        fps: Int? = nil,
         vcodec: String? = nil,
-        filesizeBytes: Int64? = nil
+        hdrTag: String? = nil,
+        filesizeBytes: Int64? = nil,
+        isRecommended: Bool = false
     ) {
         self.id = id
         self.label = label
         self.height = height
+        self.fps = fps
         self.vcodec = vcodec
+        self.hdrTag = hdrTag
         self.filesizeBytes = filesizeBytes
+        self.isRecommended = isRecommended
+    }
+}
+
+public struct GalleryMediaItem: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public let index: Int
+    public let label: String
+    public let mediaType: String
+    public let dimensions: String
+    public let accentHex: String
+
+    public init(
+        id: String? = nil,
+        index: Int,
+        label: String,
+        mediaType: String = "photo",
+        dimensions: String = "1920×1080",
+        accentHex: String = "#5E6AD2"
+    ) {
+        self.id = id ?? "gallery-\(index)"
+        self.index = index
+        self.label = label
+        self.mediaType = mediaType
+        self.dimensions = dimensions
+        self.accentHex = accentHex
+    }
+}
+
+public struct CollectionEpisode: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public let index: Int
+    public let title: String
+    public let durationText: String
+    public let url: String
+    public let isCurrent: Bool
+
+    public init(
+        id: String? = nil,
+        index: Int,
+        title: String,
+        durationText: String = "",
+        url: String = "",
+        isCurrent: Bool = false
+    ) {
+        self.id = id ?? "ep-\(index)"
+        self.index = index
+        self.title = title
+        self.durationText = durationText
+        self.url = url
+        self.isCurrent = isCurrent
+    }
+}
+
+public struct CollectionSummary: Equatable, Codable, Sendable {
+    public let title: String
+    public let site: String
+    public let url: String
+    public let currentIndex: Int?
+    public let episodes: [CollectionEpisode]
+
+    public init(
+        title: String,
+        site: String,
+        url: String,
+        currentIndex: Int? = nil,
+        episodes: [CollectionEpisode] = []
+    ) {
+        self.title = title
+        self.site = site
+        self.url = url
+        self.currentIndex = currentIndex
+        self.episodes = episodes
     }
 }
 
@@ -257,20 +426,356 @@ public struct InspectSummary: Equatable, Codable, Sendable {
     public let site: String
     public let title: String
     public let author: String
+    public let durationText: String
     public let formats: [FormatEntry]
+    public let galleryItems: [GalleryMediaItem]
+    public let collection: CollectionSummary?
 
     public init(
         url: String,
         site: String,
         title: String,
         author: String = "",
-        formats: [FormatEntry] = []
+        durationText: String = "",
+        formats: [FormatEntry] = [],
+        galleryItems: [GalleryMediaItem] = [],
+        collection: CollectionSummary? = nil
     ) {
         self.url = url
         self.site = site
         self.title = title
         self.author = author
+        self.durationText = durationText
         self.formats = formats
+        self.galleryItems = galleryItems
+        self.collection = collection
+    }
+}
+
+public struct CloudFileEntry: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public let index: Int
+    public let name: String
+    public let path: String
+    public let isDir: Bool
+    public let sizeBytes: Int64
+    public let modifiedAt: String
+
+    public init(
+        id: String? = nil,
+        index: Int,
+        name: String,
+        path: String,
+        isDir: Bool = false,
+        sizeBytes: Int64 = 0,
+        modifiedAt: String = ""
+    ) {
+        self.id = id ?? "cf-\(index)-\(path)"
+        self.index = index
+        self.name = name
+        self.path = path
+        self.isDir = isDir
+        self.sizeBytes = sizeBytes
+        self.modifiedAt = modifiedAt
+    }
+}
+
+public struct CloudTreeResult: Equatable, Codable, Sendable {
+    public let provider: String
+    public let shareTitle: String
+    public let shareURL: String
+    public let passcode: String
+    public let files: [CloudFileEntry]
+
+    public init(
+        provider: String,
+        shareTitle: String,
+        shareURL: String,
+        passcode: String = "",
+        files: [CloudFileEntry] = []
+    ) {
+        self.provider = provider
+        self.shareTitle = shareTitle
+        self.shareURL = shareURL
+        self.passcode = passcode
+        self.files = files
+    }
+}
+
+public struct TorrentFileEntry: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public let index: Int
+    public let path: String
+    public let sizeBytes: Int64
+
+    public init(id: String? = nil, index: Int, path: String, sizeBytes: Int64) {
+        self.id = id ?? "tf-\(index)"
+        self.index = index
+        self.path = path
+        self.sizeBytes = sizeBytes
+    }
+}
+
+public struct TorrentInspectResult: Equatable, Codable, Sendable {
+    public let name: String
+    public let infoHash: String
+    public let isPrivate: Bool
+    public let noSeedEnforced: Bool
+    public let totalBytes: Int64
+    public let files: [TorrentFileEntry]
+
+    public init(
+        name: String,
+        infoHash: String,
+        isPrivate: Bool = false,
+        noSeedEnforced: Bool = true,
+        totalBytes: Int64 = 0,
+        files: [TorrentFileEntry] = []
+    ) {
+        self.name = name
+        self.infoHash = infoHash
+        self.isPrivate = isPrivate
+        self.noSeedEnforced = noSeedEnforced
+        self.totalBytes = totalBytes
+        self.files = files
+    }
+}
+
+public struct TelegramMediaItem: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public let index: Int
+    public let fileName: String
+    public let kind: String
+    public let sizeBytes: Int64
+    public let durationText: String
+    public let caption: String
+    public let dateText: String
+
+    public init(
+        id: String? = nil,
+        index: Int,
+        fileName: String,
+        kind: String,
+        sizeBytes: Int64,
+        durationText: String = "",
+        caption: String = "",
+        dateText: String = ""
+    ) {
+        self.id = id ?? "tg-\(index)"
+        self.index = index
+        self.fileName = fileName
+        self.kind = kind
+        self.sizeBytes = sizeBytes
+        self.durationText = durationText
+        self.caption = caption
+        self.dateText = dateText
+    }
+}
+
+public struct TelegramScanResult: Equatable, Codable, Sendable {
+    public let dialogTitle: String
+    public let dialogKind: String
+    public let privateDMRefused: Bool
+    public let items: [TelegramMediaItem]
+
+    public init(
+        dialogTitle: String,
+        dialogKind: String = "channel",
+        privateDMRefused: Bool = true,
+        items: [TelegramMediaItem] = []
+    ) {
+        self.dialogTitle = dialogTitle
+        self.dialogKind = dialogKind
+        self.privateDMRefused = privateDMRefused
+        self.items = items
+    }
+}
+
+public enum PlatformAuthKind: String, Codable, Sendable, Equatable {
+    case weixinZeroF12
+    case qrLogin
+    case telegramDual
+    case gdriveWizard
+}
+
+public enum AccountConnectionState: String, Codable, Sendable, Equatable {
+    case connected
+    case disconnected
+    case needsSetup
+}
+
+public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public let key: String
+    public let nameZH: String
+    public let nameEN: String
+    public let symbolName: String
+    public let authKind: PlatformAuthKind
+    public var state: AccountConnectionState
+    public var accountLabel: String
+    public var detailZH: String
+    public var detailEN: String
+    public var encryptedAtRest: Bool
+
+    public init(
+        key: String,
+        nameZH: String,
+        nameEN: String,
+        symbolName: String,
+        authKind: PlatformAuthKind,
+        state: AccountConnectionState = .disconnected,
+        accountLabel: String = "",
+        detailZH: String = "",
+        detailEN: String = "",
+        encryptedAtRest: Bool = true
+    ) {
+        self.id = key
+        self.key = key
+        self.nameZH = nameZH
+        self.nameEN = nameEN
+        self.symbolName = symbolName
+        self.authKind = authKind
+        self.state = state
+        self.accountLabel = accountLabel
+        self.detailZH = detailZH
+        self.detailEN = detailEN
+        self.encryptedAtRest = encryptedAtRest
+    }
+
+    public func displayName(lang: ResolvedLanguage) -> String {
+        lang.isChinese ? nameZH : nameEN
+    }
+
+    public func detail(lang: ResolvedLanguage) -> String {
+        lang.isChinese ? detailZH : detailEN
+    }
+
+    public static func defaultCatalog() -> [PlatformAccountStatus] {
+        [
+            PlatformAccountStatus(
+                key: "weixin",
+                nameZH: "微信视频号",
+                nameEN: "WeChat Channels",
+                symbolName: "play.rectangle.on.rectangle",
+                authKind: .weixinZeroF12,
+                state: .disconnected,
+                detailZH: "零 F12 腾讯元宝扫码自动捕获 hy_token",
+                detailEN: "Zero-F12 Tencent Yuanbao QR capture"
+            ),
+            PlatformAccountStatus(
+                key: "bilibili",
+                nameZH: "B站 (Bilibili)",
+                nameEN: "Bilibili",
+                symbolName: "tv",
+                authKind: .qrLogin,
+                state: .disconnected,
+                detailZH: "解锁 4K HDR、杜比全景声与大会员流",
+                detailEN: "Unlocks 4K HDR, Dolby Audio & VIP streams"
+            ),
+            PlatformAccountStatus(
+                key: "baidu",
+                nameZH: "百度网盘",
+                nameEN: "Baidu Pan",
+                symbolName: "cloud",
+                authKind: .qrLogin,
+                state: .disconnected,
+                detailZH: "支持分享文件树浏览与高速下载",
+                detailEN: "Share file tree browsing & fast downloads"
+            ),
+            PlatformAccountStatus(
+                key: "quark",
+                nameZH: "夸克网盘",
+                nameEN: "Quark Pan",
+                symbolName: "sparkles.rectangle.stack",
+                authKind: .qrLogin,
+                state: .disconnected,
+                detailZH: "扫码授权访问夸克分享与目录检索",
+                detailEN: "QR sign-in for Quark share trees"
+            ),
+            PlatformAccountStatus(
+                key: "pan123",
+                nameZH: "123云盘",
+                nameEN: "123Pan",
+                symbolName: "folder.badge.gearshape",
+                authKind: .qrLogin,
+                state: .disconnected,
+                detailZH: "高速免限速网盘分享下载",
+                detailEN: "High-speed cloud share transfers"
+            ),
+            PlatformAccountStatus(
+                key: "pikpak",
+                nameZH: "PikPak",
+                nameEN: "PikPak",
+                symbolName: "bolt.horizontal.circle",
+                authKind: .qrLogin,
+                state: .disconnected,
+                detailZH: "海外云盘分享解析与离线直连",
+                detailEN: "Global cloud share tree & direct transfer"
+            ),
+            PlatformAccountStatus(
+                key: "mega",
+                nameZH: "Mega",
+                nameEN: "Mega",
+                symbolName: "lock.icloud",
+                authKind: .qrLogin,
+                state: .connected,
+                accountLabel: "Public Share Ready",
+                detailZH: "支持端到端加密公开链接免登录解密",
+                detailEN: "E2E-encrypted public links work out of the box"
+            ),
+            PlatformAccountStatus(
+                key: "telegram",
+                nameZH: "Telegram",
+                nameEN: "Telegram",
+                symbolName: "paperplane",
+                authKind: .telegramDual,
+                state: .needsSetup,
+                detailZH: "只读频道/群组/收藏夹媒体扫描（拒绝 1:1 私聊）",
+                detailEN: "Read-only channels/groups/Saved (refuses 1:1 DMs)"
+            ),
+            PlatformAccountStatus(
+                key: "gdrive",
+                nameZH: "Google Drive",
+                nameEN: "Google Drive",
+                symbolName: "externaldrive.badge.icloud",
+                authKind: .gdriveWizard,
+                state: .needsSetup,
+                detailZH: "最小 drive.file PKCE 权限自动归档备份",
+                detailEN: "Minimal drive.file PKCE backup archive"
+            ),
+        ]
+    }
+}
+
+public enum QRPollingPhase: String, Codable, Sendable, Equatable {
+    case waiting
+    case scanned
+    case confirmed
+    case expired
+}
+
+public struct QRLoginSessionState: Equatable, Codable, Sendable {
+    public let platformKey: String
+    public let platformTitle: String
+    public let qrPayloadURL: String
+    public var phase: QRPollingPhase
+    public var remainingSeconds: Int
+    public var accountLabel: String
+
+    public init(
+        platformKey: String,
+        platformTitle: String,
+        qrPayloadURL: String,
+        phase: QRPollingPhase = .waiting,
+        remainingSeconds: Int = 180,
+        accountLabel: String = ""
+    ) {
+        self.platformKey = platformKey
+        self.platformTitle = platformTitle
+        self.qrPayloadURL = qrPayloadURL
+        self.phase = phase
+        self.remainingSeconds = max(0, remainingSeconds)
+        self.accountLabel = accountLabel
     }
 }
 
@@ -291,11 +796,13 @@ public struct DoctorCheck: Identifiable, Equatable, Codable, Sendable {
 public struct DoctorStatus: Equatable, Codable, Sendable {
     public let healthy: Bool
     public let version: String
+    public let proxyURL: String
     public let checks: [DoctorCheck]
 
-    public init(healthy: Bool, version: String = "", checks: [DoctorCheck] = []) {
+    public init(healthy: Bool, version: String = "", proxyURL: String = "", checks: [DoctorCheck] = []) {
         self.healthy = healthy
         self.version = version
+        self.proxyURL = proxyURL
         self.checks = checks
     }
 }
@@ -363,7 +870,7 @@ public struct HotkeyConfig: Equatable, Hashable, Codable, Sendable, Identifiable
     public let modifiers: UInt32
     public let displayLabel: String
 
-    // Carbon modifier masks: cmdKey = 256 (0x0100), shiftKey = 512 (0x0200), optionKey = 2048 (0x0800), controlKey = 4096 (0x1000)
+    // Carbon modifier masks: cmdKey = 256, shiftKey = 512, optionKey = 2048, controlKey = 4096
     public static let defaultOptionCommandL = HotkeyConfig(keyCode: 37, modifiers: 2048 | 256, displayLabel: "⌥⌘L")
     public static let controlOptionL = HotkeyConfig(keyCode: 37, modifiers: 4096 | 2048, displayLabel: "⌃⌥L")
     public static let shiftCommandL = HotkeyConfig(keyCode: 37, modifiers: 512 | 256, displayLabel: "⇧⌘L")
@@ -392,6 +899,11 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
     public var soundName: String
     public var defaultDestination: SaveDestination
     public var defaultFolderPath: String
+    public var defaultSubfolder: SubfolderMode
+    public var language: AppLanguage
+    public var theme: AppThemeMode
+    public var launchAtLogin: Bool
+    public var hasCompletedOnboarding: Bool
 
     public init(
         cliPathOverride: String = "",
@@ -403,7 +915,12 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
         completionSoundEnabled: Bool = true,
         soundName: String = "Glass",
         defaultDestination: SaveDestination = .photos,
-        defaultFolderPath: String = ""
+        defaultFolderPath: String = "",
+        defaultSubfolder: SubfolderMode = .none,
+        language: AppLanguage = .system,
+        theme: AppThemeMode = .dark,
+        launchAtLogin: Bool = false,
+        hasCompletedOnboarding: Bool = false
     ) {
         self.cliPathOverride = cliPathOverride
         self.clipboardWatchEnabled = clipboardWatchEnabled
@@ -415,5 +932,81 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
         self.soundName = soundName
         self.defaultDestination = defaultDestination
         self.defaultFolderPath = defaultFolderPath
+        self.defaultSubfolder = defaultSubfolder
+        self.language = language
+        self.theme = theme
+        self.launchAtLogin = launchAtLogin
+        self.hasCompletedOnboarding = hasCompletedOnboarding
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cliPathOverride, clipboardWatchEnabled, hotkeyEnabled, hotkey
+        case proxyOverride, notificationsEnabled, completionSoundEnabled, soundName
+        case defaultDestination, defaultFolderPath, defaultSubfolder
+        case language, theme, launchAtLogin, hasCompletedOnboarding
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.cliPathOverride = try c.decodeIfPresent(String.self, forKey: .cliPathOverride) ?? ""
+        self.clipboardWatchEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardWatchEnabled) ?? true
+        self.hotkeyEnabled = try c.decodeIfPresent(Bool.self, forKey: .hotkeyEnabled) ?? true
+        self.hotkey = try c.decodeIfPresent(HotkeyConfig.self, forKey: .hotkey) ?? .defaultOptionCommandL
+        self.proxyOverride = try c.decodeIfPresent(String.self, forKey: .proxyOverride) ?? ""
+        self.notificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
+        self.completionSoundEnabled = try c.decodeIfPresent(Bool.self, forKey: .completionSoundEnabled) ?? true
+        self.soundName = try c.decodeIfPresent(String.self, forKey: .soundName) ?? "Glass"
+        self.defaultDestination = try c.decodeIfPresent(SaveDestination.self, forKey: .defaultDestination) ?? .photos
+        self.defaultFolderPath = try c.decodeIfPresent(String.self, forKey: .defaultFolderPath) ?? ""
+        self.defaultSubfolder = try c.decodeIfPresent(SubfolderMode.self, forKey: .defaultSubfolder) ?? .none
+        self.language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        self.theme = try c.decodeIfPresent(AppThemeMode.self, forKey: .theme) ?? .dark
+        self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        self.hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
+    }
+}
+
+public enum ByteFormatting {
+    public static func formatBytes(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 B" }
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var value = Double(bytes)
+        var idx = 0
+        while value >= 1024 && idx < units.count - 1 {
+            value /= 1024
+            idx += 1
+        }
+        return idx == 0 ? "\(bytes) B" : String(format: "%.1f %@", value, units[idx])
+    }
+
+    public static func formatDuration(_ seconds: Double?) -> String {
+        guard let seconds, seconds > 0 else { return "--:--" }
+        let total = Int(seconds.rounded())
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    public static func compactIndexRange(_ indices: Set<Int>) -> String {
+        let sorted = indices.filter { $0 > 0 }.sorted()
+        guard !sorted.isEmpty else { return "" }
+        var parts: [String] = []
+        var start = sorted[0]
+        var prev = sorted[0]
+        for current in sorted.dropFirst() {
+            if current == prev + 1 {
+                prev = current
+            } else {
+                parts.append(start == prev ? "\(start)" : "\(start)-\(prev)")
+                start = current
+                prev = current
+            }
+        }
+        parts.append(start == prev ? "\(start)" : "\(start)-\(prev)")
+        return parts.joined(separator: ",")
     }
 }

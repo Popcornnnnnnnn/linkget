@@ -1,0 +1,451 @@
+import Foundation
+
+public enum DiagnosisFixAction: String, Codable, Sendable, Equatable {
+    case openProxySettings
+    case loginWeixin
+    case loginBilibiliQR
+    case openTelegramWizard
+    case openGDriveWizard
+    case openAccounts
+    case runDoctor
+    case buildPanEngine
+    case retryTask
+    case copySuggestedCommand
+}
+
+public struct DiagnosisCard: Identifiable, Equatable, Codable, Sendable {
+    public var id: String { code }
+    public let code: String
+    public let title: String
+    public let plainReason: String
+    public let steps: [String]
+    public let suggestedCommand: String
+    public let docsURL: String?
+    public let retryable: Bool
+    public let fixAction: DiagnosisFixAction
+
+    public init(
+        code: String,
+        title: String,
+        plainReason: String,
+        steps: [String],
+        suggestedCommand: String,
+        docsURL: String? = nil,
+        retryable: Bool = false,
+        fixAction: DiagnosisFixAction = .copySuggestedCommand
+    ) {
+        self.code = code
+        self.title = title
+        self.plainReason = plainReason
+        self.steps = steps
+        self.suggestedCommand = suggestedCommand
+        self.docsURL = docsURL
+        self.retryable = retryable
+        self.fixAction = fixAction
+    }
+}
+
+/// Complete 24-code bilingual Human Error Diagnosis Engine mirroring `linkget.onboarding_guide.DIAGNOSIS_CODES`.
+public enum ErrorDiagnoser {
+    public static let all24Codes: [String] = [
+        "proxy_gfw_timeout",
+        "weixin_hy_token_missing",
+        "weixin_hy_token_expired",
+        "bilibili_vip_or_4k_login",
+        "douyin_rate_limit_captcha",
+        "drm_encrypted_video",
+        "photos_copy_items_unchecked",
+        "photos_library_unavailable",
+        "telegram_flood_wait",
+        "telegram_api_credentials_missing",
+        "telegram_private_dm_refused",
+        "baidu_captcha_or_svip_slow",
+        "pan_passcode_required",
+        "ytdlp_outdated_extractor",
+        "gdrive_test_user_blocked",
+        "gdrive_auth_missing_or_expired",
+        "missing_dependency_tool",
+        "disk_space_or_permission",
+        "browser_not_found_or_permission",
+        "generic_login_required_or_expired",
+        "media_unavailable_or_deleted",
+        "generic_rate_limit",
+        "generic_network_error",
+        "unknown_error",
+    ]
+
+    public static func diagnose(rawError: String, url: String = "", lang: ResolvedLanguage) -> DiagnosisCard {
+        let lower = "\(rawError) \(url)".lowercased()
+
+        if lower.contains("hy_token") || (lower.contains("weixin") && (lower.contains("token") || lower.contains("yuanbao"))) {
+            let code = (lower.contains("expired") || lower.contains("invalid") || lower.contains("401"))
+                ? "weixin_hy_token_expired"
+                : "weixin_hy_token_missing"
+            return card(for: code, lang: lang)
+        }
+        if lower.contains("private_dm") || lower.contains("1:1") || lower.contains("private dm") {
+            return card(for: "telegram_private_dm_refused", lang: lang)
+        }
+        if lower.contains("flood_wait") || lower.contains("flood wait") {
+            return card(for: "telegram_flood_wait", lang: lang)
+        }
+        if (lower.contains("telegram") || lower.contains("t.me")) && (lower.contains("api_id") || lower.contains("api_hash") || lower.contains("credentials")) {
+            return card(for: "telegram_api_credentials_missing", lang: lang)
+        }
+        if (lower.contains("bilibili") || lower.contains("b23.tv")) && (lower.contains("vip") || lower.contains("4k") || lower.contains("login") || lower.contains("sessdata")) {
+            return card(for: "bilibili_vip_or_4k_login", lang: lang)
+        }
+        if lower.contains("douyin") && (lower.contains("captcha") || lower.contains("verify") || lower.contains("rate")) {
+            return card(for: "douyin_rate_limit_captcha", lang: lang)
+        }
+        if lower.contains("drm") || lower.contains("widevine") || lower.contains("fairplay") || lower.contains("encrypted") {
+            return card(for: "drm_encrypted_video", lang: lang)
+        }
+        if lower.contains("copy items") || lower.contains("photos_copy_items") {
+            return card(for: "photos_copy_items_unchecked", lang: lang)
+        }
+        if lower.contains("photos") && (lower.contains("library") || lower.contains("permission") || lower.contains("unavailable") || lower.contains("applescript")) {
+            return card(for: "photos_library_unavailable", lang: lang)
+        }
+        if lower.contains("baidu") && (lower.contains("captcha") || lower.contains("svip") || lower.contains("slow") || lower.contains("bduss")) {
+            return card(for: "baidu_captcha_or_svip_slow", lang: lang)
+        }
+        if lower.contains("passcode") || lower.contains("提取码") || lower.contains("pwd required") {
+            return card(for: "pan_passcode_required", lang: lang)
+        }
+        if lower.contains("extractor") || lower.contains("unable to extract") || lower.contains("yt-dlp") && lower.contains("outdated") {
+            return card(for: "ytdlp_outdated_extractor", lang: lang)
+        }
+        if lower.contains("access_denied") || lower.contains("test user") || lower.contains("unverified app") {
+            return card(for: "gdrive_test_user_blocked", lang: lang)
+        }
+        if lower.contains("gdrive") || lower.contains("google drive") || lower.contains("drive.file") {
+            return card(for: "gdrive_auth_missing_or_expired", lang: lang)
+        }
+        if lower.contains("not found") && (lower.contains("ffmpeg") || lower.contains("yt-dlp") || lower.contains("gallery-dl") || lower.contains("linkget-pan") || lower.contains("binary")) {
+            return card(for: "missing_dependency_tool", lang: lang)
+        }
+        if lower.contains("no space") || lower.contains("enospc") || lower.contains("permission denied") || lower.contains("read-only file system") {
+            return card(for: "disk_space_or_permission", lang: lang)
+        }
+        if lower.contains("browser") && (lower.contains("not found") || lower.contains("cdp") || lower.contains("permission")) {
+            return card(for: "browser_not_found_or_permission", lang: lang)
+        }
+        if lower.contains("401") || lower.contains("403") || lower.contains("login required") || lower.contains("sign in") || lower.contains("cookie") {
+            return card(for: "generic_login_required_or_expired", lang: lang)
+        }
+        if lower.contains("404") || lower.contains("deleted") || lower.contains("private video") || lower.contains("unavailable") {
+            return card(for: "media_unavailable_or_deleted", lang: lang)
+        }
+        if lower.contains("429") || lower.contains("too many requests") || lower.contains("rate limit") {
+            return card(for: "generic_rate_limit", lang: lang)
+        }
+        if (lower.contains("timed out") || lower.contains("timeout") || lower.contains("connection reset") || lower.contains("eof"))
+            && (lower.contains("youtube") || lower.contains("x.com") || lower.contains("twitter") || lower.contains("instagram") || lower.contains("t.me") || lower.contains("mega.nz")) {
+            return card(for: "proxy_gfw_timeout", lang: lang)
+        }
+        if lower.contains("network") || lower.contains("dns") || lower.contains("timed out") || lower.contains("connection") {
+            return card(for: "generic_network_error", lang: lang)
+        }
+        return card(for: "unknown_error", lang: lang)
+    }
+
+    public static func card(for code: String, lang: ResolvedLanguage) -> DiagnosisCard {
+        let zh = lang.isChinese
+        switch code {
+        case "proxy_gfw_timeout":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "海外平台连接超时，建议配置本地代理" : "Network Timeout — Proxy Recommended",
+                plainReason: zh ? "当前直连无法稳定访问 YouTube / X / Telegram 等海外平台。" : "Direct connection timed out reaching overseas platforms.",
+                steps: zh
+                    ? ["确认代理工具（Clash / Surge / Mihomo）已运行。", "在「设置与体检」中填入本地代理地址（如 http://127.0.0.1:7890）。", "保存后点击重试。"]
+                    : ["Ensure your local proxy (Clash / Surge / Mihomo) is running.", "Enter the proxy URL in Settings (e.g. http://127.0.0.1:7890).", "Save and retry the download."],
+                suggestedCommand: "linkget setup --non-interactive",
+                retryable: true,
+                fixAction: .openProxySettings
+            )
+        case "weixin_hy_token_missing":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "微信视频号需要先完成腾讯元宝一键扫码" : "WeChat Channels Sign-In Required",
+                plainReason: zh ? "解析微信视频号需要腾讯元宝登录态，无需按 F12 找 Cookie，LinkGet 会自动捕获并加密保存。" : "WeChat Channels requires a Tencent Yuanbao session. No DevTools needed—LinkGet captures and encrypts it automatically.",
+                steps: zh
+                    ? ["点击下方「一键修复」唤起独立登录窗口。", "使用手机微信扫码登录腾讯元宝并进入主界面。", "关闭窗口后重新保存该视频号链接。"]
+                    : ["Click 1-Click Fix to open the isolated Yuanbao login window.", "Scan the QR code with WeChat on your phone.", "Close the window once signed in and retry."],
+                suggestedCommand: "linkget auth weixin --browser-login",
+                docsURL: "https://yuanbao.tencent.com",
+                retryable: false,
+                fixAction: .loginWeixin
+            )
+        case "weixin_hy_token_expired":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "微信视频号登录态已过期，请重新扫码" : "WeChat Channels Session Expired",
+                plainReason: zh ? "腾讯元宝 hy_token 已失效，需要重新扫码刷新本地 Keychain 凭据。" : "Your saved Yuanbao hy_token expired and needs a quick QR refresh.",
+                steps: zh
+                    ? ["点击「一键修复」重新打开腾讯元宝扫码登录。", "完成后旧凭据会自动替换并加密保存。"]
+                    : ["Click 1-Click Fix to re-authenticate with Yuanbao QR.", "Your encrypted Keychain session will update automatically."],
+                suggestedCommand: "linkget auth weixin --browser-login",
+                docsURL: "https://yuanbao.tencent.com",
+                retryable: true,
+                fixAction: .loginWeixin
+            )
+        case "bilibili_vip_or_4k_login":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "B站高画质 / 大会员视频需要扫码登录" : "Bilibili 4K / VIP Requires QR Sign-In",
+                plainReason: zh ? "未登录状态仅能获取标清画质，扫码登录后可解锁 1080P+、4K HDR 与杜比全景声。" : "Guest sessions are capped at low quality. Scan Bilibili QR to unlock 1080p+, 4K HDR, and VIP streams.",
+                steps: zh
+                    ? ["点击「一键修复」弹出 B站高清二维码。", "使用手机哔哩哔哩 App 扫码并确认。", "返回队列点击重试即可获取最高画质。"]
+                    : ["Click 1-Click Fix to open the native Bilibili QR sheet.", "Scan and confirm inside the Bilibili mobile app.", "Retry your download for full resolution."],
+                suggestedCommand: "linkget auth bilibili --qr",
+                retryable: true,
+                fixAction: .loginBilibiliQR
+            )
+        case "douyin_rate_limit_captcha":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "抖音触发临时风控验证" : "Douyin Rate-Limit / Captcha",
+                plainReason: zh ? "短时间内请求频率过高或需要登录态验证。" : "Too many requests triggered a temporary Douyin verification challenge.",
+                steps: zh
+                    ? ["等待 30-60 秒后重试。", "在「账号与引导」中登录抖音会话可大幅降低触发概率。"]
+                    : ["Wait 30–60 seconds before retrying.", "Sign in under Accounts to reduce verification prompts."],
+                suggestedCommand: "linkget auth douyin --browser-login",
+                retryable: true,
+                fixAction: .openAccounts
+            )
+        case "drm_encrypted_video":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "该视频受 DRM 版权加密保护，无法下载" : "DRM-Protected Stream Cannot Be Saved",
+                plainReason: zh ? "目标平台使用了 Widevine / FairPlay DRM 加密，LinkGet 严格遵守版权保护不绕过 DRM。" : "This stream uses Widevine/FairPlay DRM encryption. LinkGet does not bypass DRM.",
+                steps: zh
+                    ? ["请在官方客户端内离线缓存或观看。", "如仅需提取文字摘要，可尝试切换到「文章 / AI阅读」模式。"]
+                    : ["Use the official app for offline playback.", "Try Article or AI Read mode if you only need text notes."],
+                suggestedCommand: "linkget inspect --json",
+                retryable: false,
+                fixAction: .copySuggestedCommand
+            )
+        case "photos_copy_items_unchecked":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "Apple 照片未勾选「将项目拷贝到照片图库」" : "Apple Photos 'Copy items to library' Disabled",
+                plainReason: zh ? "未开启该选项会导致照片图库仅保存引用，临时目录清理后可能失效。" : "Importing without copying leaves dangling references once staging files clean up.",
+                steps: zh
+                    ? ["打开 macOS 照片 App -> 设置 -> 通用。", "勾选「导入：将项目拷贝到照片图库」。", "或将 LinkGet 保存目的地改为「本地文件夹」。"]
+                    : ["Open Apple Photos -> Settings -> General.", "Check 'Importing: Copy items to the Photos library'.", "Or switch LinkGet destination to Local Folder."],
+                suggestedCommand: "linkget doctor --json",
+                retryable: true,
+                fixAction: .runDoctor
+            )
+        case "photos_library_unavailable":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "无法写入 Apple 照片图库" : "Apple Photos Library Unavailable",
+                plainReason: zh ? "照片 App 未授权自动化访问，或系统图库处于锁定/不可用状态。" : "Photos automation permission is missing or the system library is unavailable.",
+                steps: zh
+                    ? ["前往系统设置 -> 隐私与安全性 -> 自动化，允许 LinkGet 控制照片。", "先手动打开一次「照片」App 确认图库正常。", "也可临时切换为「本地文件夹」保存。"]
+                    : ["Grant Photos automation permission in System Settings -> Privacy & Security.", "Open Apple Photos once to verify the system library loads.", "Or switch destination to Local Folder."],
+                suggestedCommand: "linkget doctor --json",
+                retryable: true,
+                fixAction: .runDoctor
+            )
+        case "telegram_flood_wait":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "Telegram 触发频控冷却 (FloodWait)" : "Telegram FloodWait Cooldown",
+                plainReason: zh ? "Telegram 服务器要求短暂暂停请求以避免账号限流。" : "Telegram servers requested a temporary cooldown to protect your account.",
+                steps: zh
+                    ? ["请稍等片刻再继续扫描或下载。", "适当降低并发通道数（lanes）。"]
+                    : ["Wait briefly before scanning or downloading again.", "Use fewer parallel download lanes if needed."],
+                suggestedCommand: "linkget tg dialogs --json",
+                retryable: true,
+                fixAction: .retryTask
+            )
+        case "telegram_api_credentials_missing":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "需要配置 Telegram API 凭据" : "Telegram API Credentials Missing",
+                plainReason: zh ? "当前 pan-engine 未内置凭据，需要填入您自己的 api_id 与 api_hash。" : "No built-in Telegram credentials were found; configure your own api_id and api_hash.",
+                steps: zh
+                    ? ["点击「一键修复」打开可视化 Telegram 向导。", "前往 my.telegram.org/apps 创建桌面应用。", "粘贴 api_id 与 32 位 api_hash 并加密保存。"]
+                    : ["Click 1-Click Fix to launch the interactive Telegram Wizard.", "Create a Desktop app at my.telegram.org/apps.", "Paste your api_id and 32-char api_hash to store encrypted."],
+                suggestedCommand: "linkget tg setup",
+                docsURL: "https://my.telegram.org/apps",
+                retryable: false,
+                fixAction: .openTelegramWizard
+            )
+        case "telegram_private_dm_refused":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "已拒绝访问 1:1 私人私聊（隐私保护）" : "1:1 Private DM Refused (Privacy Shield)",
+                plainReason: zh ? "出于隐私安全设计，LinkGet 仅支持只读访问频道、群组、Bot 与收藏夹 (Saved Messages)。" : "By design, LinkGet refuses private 1:1 DMs and only reads channels, groups, bots, and Saved Messages.",
+                steps: zh
+                    ? ["将需要保存的媒体转发到自己的「收藏夹 (Saved Messages)」。", "在「网盘 · 磁力 · TG」中输入 saved 进行扫描下载。"]
+                    : ["Forward the media to your own Saved Messages.", "Scan `saved` in the Cloud · BT · TG workspace tab."],
+                suggestedCommand: "linkget tg scan saved --json",
+                retryable: false,
+                fixAction: .copySuggestedCommand
+            )
+        case "baidu_captcha_or_svip_slow":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "百度网盘需要重新扫码或触发限速验证" : "Baidu Pan Verification / Speed Limit",
+                plainReason: zh ? "百度网盘登录态过期或触发了安全验证，免费账号大文件也可能受到平台限速。" : "Your Baidu Pan session expired or triggered verification; non-SVIP transfers may be throttled.",
+                steps: zh
+                    ? ["点击「一键修复」在账号页重新扫码登录百度网盘。", "如链接含提取码，请确认提取码填写正确。"]
+                    : ["Click 1-Click Fix to re-authenticate Baidu Pan via QR.", "Verify the share passcode if required."],
+                suggestedCommand: "linkget pan login baidu",
+                retryable: true,
+                fixAction: .openAccounts
+            )
+        case "pan_passcode_required":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "该网盘分享需要 4 位提取码" : "Share Passcode Required",
+                plainReason: zh ? "目标网盘链接已加密，未检测到有效的提取码。" : "This cloud share is protected by an extraction passcode.",
+                steps: zh
+                    ? ["复制包含「提取码: xxxx」的完整分享文案，LinkGet 会自动提取。", "或在「网盘 · 磁力 · TG」的提取码输入框手动填入后重新解析。"]
+                    : ["Paste the full share message with passcode for automatic extraction.", "Or enter the passcode manually in the Cloud tab and re-parse."],
+                suggestedCommand: "linkget pan ls --passcode CODE",
+                retryable: true,
+                fixAction: .copySuggestedCommand
+            )
+        case "ytdlp_outdated_extractor":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "站点接口已更新，建议升级 yt-dlp 引擎" : "Extractor Outdated — Update yt-dlp",
+                plainReason: zh ? "目标视频网站调整了页面结构，当前 yt-dlp 版本暂未适配。" : "The target platform changed its API; your local yt-dlp needs an update.",
+                steps: zh
+                    ? ["运行环境体检检查当前 yt-dlp 版本。", "执行 `linkget update` 或 `brew upgrade yt-dlp` 后重试。"]
+                    : ["Run Environment Doctor to inspect your yt-dlp version.", "Run `linkget update` or `brew upgrade yt-dlp`, then retry."],
+                suggestedCommand: "linkget update",
+                retryable: true,
+                fixAction: .runDoctor
+            )
+        case "gdrive_test_user_blocked":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "Google OAuth 应用尚未将你加入测试用户" : "Google OAuth Test User Not Added",
+                plainReason: zh ? "处于 Testing 状态的 Google OAuth 应用必须将你的 Gmail 账号添加到 Test Users 列表。" : "Google OAuth apps in Testing mode block sign-in until your Gmail is listed under Test Users.",
+                steps: zh
+                    ? ["打开 Google Cloud Console -> OAuth 同意屏幕 -> Test users。", "添加你当前登录的 Google 邮箱并保存。", "重新运行 Google Drive 备份向导授权。"]
+                    : ["Open Google Cloud Console -> OAuth consent screen -> Test users.", "Add your Gmail address and save.", "Retry authorization in the Google Drive Wizard."],
+                suggestedCommand: "linkget guide gdrive",
+                docsURL: "https://console.cloud.google.com/",
+                retryable: true,
+                fixAction: .openGDriveWizard
+            )
+        case "gdrive_auth_missing_or_expired":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "Google Drive 尚未完成 OAuth 授权" : "Google Drive Authorization Missing or Expired",
+                plainReason: zh ? "未配置 client_secret.json 或访问令牌已过期。" : "Missing client_secret.json or expired OAuth2 PKCE token.",
+                steps: zh
+                    ? ["点击「一键修复」打开 Google Drive 向导。", "拖入从 Google Cloud 下载的桌面端 client_secret.json 并完成授权。"]
+                    : ["Click 1-Click Fix to open the Google Drive Wizard.", "Drop your Desktop OAuth client_secret.json and authorize."],
+                suggestedCommand: "linkget cloud status --json",
+                docsURL: "https://console.cloud.google.com/",
+                retryable: false,
+                fixAction: .openGDriveWizard
+            )
+        case "missing_dependency_tool":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "缺少必需的底层工具或 pan-engine" : "Missing Dependency or pan-engine Binary",
+                plainReason: zh ? "未检测到 ffmpeg、yt-dlp 或 Go pan-engine 可执行文件。" : "A required runtime binary (ffmpeg, yt-dlp, or linkget-pan) was not found.",
+                steps: zh
+                    ? ["点击「一键修复」运行环境体检或一键编译 pan-engine。", "确保 Homebrew 目录 `/opt/homebrew/bin` 可访问。"]
+                    : ["Click 1-Click Fix to run Environment Doctor or build pan-engine.", "Ensure `/opt/homebrew/bin` is installed and accessible."],
+                suggestedCommand: "linkget doctor --json",
+                retryable: true,
+                fixAction: .buildPanEngine
+            )
+        case "disk_space_or_permission":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "磁盘空间不足或目录无写入权限" : "Insufficient Disk Space or Permission Denied",
+                plainReason: zh ? "目标保存目录无法创建文件，可能是空间已满或 macOS 文件夹权限受限。" : "Cannot write to the destination folder due to low disk space or permissions.",
+                steps: zh
+                    ? ["检查目标磁盘剩余可用空间。", "尝试更换为「下载」等具备完整读写权限的本地目录。"]
+                    : ["Check free disk space on the target volume.", "Select a writable folder such as ~/Downloads."],
+                suggestedCommand: "linkget doctor --json",
+                retryable: true,
+                fixAction: .runDoctor
+            )
+        case "browser_not_found_or_permission":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "未找到可用浏览器或缺少辅助权限" : "Browser Not Found or CDP Blocked",
+                plainReason: zh ? "动态页面抓取或扫码登录需要本机安装 Chrome / Edge / Brave。" : "Headless sniffing or isolated login requires Chrome, Edge, or Brave.",
+                steps: zh
+                    ? ["确认已安装 Google Chrome。", "若出现权限提示，请在系统设置中放行并重试。"]
+                    : ["Ensure Google Chrome is installed in /Applications.", "Allow any macOS privacy prompt and retry."],
+                suggestedCommand: "linkget doctor --json",
+                retryable: true,
+                fixAction: .runDoctor
+            )
+        case "generic_login_required_or_expired":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "目标平台需要登录或会话已失效" : "Platform Login Required or Expired",
+                plainReason: zh ? "该内容仅限已登录账号查看，或您保存的 Cookie 已被平台登出。" : "This content requires an authenticated session or your cookie expired.",
+                steps: zh
+                    ? ["打开「账号与引导」重新连接对应平台。", "完成后返回队列点击重试。"]
+                    : ["Open Accounts & Guides and reconnect the platform.", "Return to the Queue and click Retry."],
+                suggestedCommand: "linkget auth",
+                retryable: true,
+                fixAction: .openAccounts
+            )
+        case "media_unavailable_or_deleted":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "内容已被删除、设为私密或不可访问" : "Media Unavailable, Private, or Deleted",
+                plainReason: zh ? "源链接返回 404 或提示作品已下架，请先在浏览器确认链接有效。" : "The source returned 404 or marked the post private/deleted.",
+                steps: zh
+                    ? ["在浏览器中打开原链接确认内容仍可播放。", "如为私密分享，请先登录对应账号再试。"]
+                    : ["Verify the URL still opens in your browser.", "Sign in first if the media is restricted to followers."],
+                suggestedCommand: "linkget inspect --json",
+                retryable: false,
+                fixAction: .copySuggestedCommand
+            )
+        case "generic_rate_limit":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "请求过于频繁，已被平台临时限流" : "Rate Limited by Platform (HTTP 429)",
+                plainReason: zh ? "短时间请求次数超出站点阈值，稍等片刻即可恢复。" : "Request volume exceeded platform limits; wait briefly before retrying.",
+                steps: zh
+                    ? ["等待 1-2 分钟后点击重试。", "批量下载时可适当降低并发数。"]
+                    : ["Wait 1–2 minutes and retry.", "Reduce concurrent batch jobs if downloading playlists."],
+                suggestedCommand: "linkget doctor --json",
+                retryable: true,
+                fixAction: .retryTask
+            )
+        case "generic_network_error":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "网络连接中断或 DNS 解析失败" : "Network Connection Interrupted",
+                plainReason: zh ? "下载过程中连接重置或无法解析目标主机。" : "The connection was reset or DNS failed while downloading.",
+                steps: zh
+                    ? ["检查本机 Wi-Fi 与代理节点是否在线。", "点击「重试」，LinkGet 支持断点续传无需从头开始。"]
+                    : ["Verify Wi-Fi and proxy connectivity.", "Click Retry—LinkGet resumes partial downloads automatically."],
+                suggestedCommand: "linkget doctor --json",
+                retryable: true,
+                fixAction: .retryTask
+            )
+        default:
+            return DiagnosisCard(
+                code: "unknown_error",
+                title: zh ? "保存任务未能完成" : "Download Did Not Complete",
+                plainReason: zh ? "发生未归类错误，建议先运行环境体检或复制命令在终端查看详细日志。" : "An unexpected error occurred. Run Doctor or inspect the CLI output.",
+                steps: zh
+                    ? ["点击「一键修复」运行环境体检。", "检查网络连接与目标链接是否有效后重试。"]
+                    : ["Click 1-Click Fix to run Environment Doctor.", "Verify network connectivity and retry."],
+                suggestedCommand: "linkget doctor --json",
+                retryable: true,
+                fixAction: .runDoctor
+            )
+        }
+    }
+}

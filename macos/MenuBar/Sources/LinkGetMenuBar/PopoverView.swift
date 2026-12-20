@@ -1,507 +1,633 @@
-import AppKit
 import LinkGetMenuBarCore
 import SwiftUI
+import UniformTypeIdentifiers
 
+/// Form 1 — Linear-Grade Menu Bar Popover (`400 × 540`)
 struct PopoverView: View {
+    @Environment(\.colorScheme) private var systemScheme
     @ObservedObject var model: AppModel
+    var forcedPalette: LinkGetPalette? = nil
+
+    private var palette: LinkGetPalette {
+        forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemScheme: systemScheme)
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            Divider()
-            Group {
-                switch model.selectedTab {
-                case .quickSave:
-                    quickSaveTab
-                case .queue:
-                    queueTab
-                case .history:
-                    historyTab
-                case .settings:
-                    settingsTab
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let banner = model.statusBanner, !banner.isEmpty {
-                Divider()
-                HStack(spacing: 6) {
-                    Text(banner)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                    Spacer()
-                    Button("Dismiss") {
-                        model.statusBanner = nil
+        ZStack {
+            VStack(spacing: 0) {
+                headerBar
+                LinearHairlineDivider()
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 11) {
+                        commandInputBox
+                        smartDetectionRow
+                        modeStrip
+                        destinationAndQualityRow
+                        advancedOptionsDisclosure
+                        primaryActionRow
+
+                        // Subtle drop affordance bar (keeps 400x540 balanced & discoverable)
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.doc")
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.textSubtle)
+                            Text(model.t(.dropHintSubtitle))
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.textSubtle)
+                                .lineLimit(1)
+                            Spacer()
+                            LinearKeyCap(label: model.state.settings.hotkey.displayLabel)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(palette.surface.opacity(0.65))
+                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                                .stroke(palette.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        )
+
+                        if let diag = model.activeDiagnosis {
+                            ErrorDiagnosisCardView(
+                                card: diag,
+                                lang: model.lang,
+                                compact: true,
+                                onFix: { model.executeDiagnosisFix(diag) },
+                                onCopyCommand: { model.copyToClipboard(diag.suggestedCommand) },
+                                onDismiss: { model.activeDiagnosis = nil }
+                            )
+                        }
                     }
-                    .buttonStyle(.borderless)
-                    .font(.caption2)
+                    .padding(14)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+
+                LinearHairlineDivider()
+                liveQueueFooter
+            }
+            .frame(width: 400, height: 540)
+            .background(palette.canvas)
+            .overlay {
+                if model.isDropTargeted {
+                    dropHighlightOverlay
+                }
+            }
+            .onDrop(of: [UTType.fileURL, UTType.url, UTType.plainText], isTargeted: $model.isDropTargeted) { providers in
+                model.handleDrop(providers: providers)
+            }
+            .onAppear {
+                model.onPopoverAppear()
             }
         }
-        .frame(width: 380, height: 520)
-        .onAppear {
-            model.onPopoverAppear()
-        }
+        .environment(\.lgPalette, palette)
+        .preferredColorScheme(palette.isDark ? .dark : .light)
     }
+
+    // MARK: - Compact Header
 
     private var headerBar: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Label("LinkGet", systemImage: "arrow.down.circle.fill")
-                    .font(.headline)
-                Spacer()
-                if model.isBusy {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                if model.state.activeTaskCount > 0 {
-                    Text("\(model.state.activeTaskCount) active")
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.15))
-                        .cornerRadius(6)
-                }
+        HStack(spacing: 8) {
+            LinkGetLogoGlyph(size: 20)
+            Text(model.t(.appName))
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+
+            if model.state.activeTaskCount > 0 {
+                LinearPillBadge(
+                    text: "\(model.state.activeTaskCount)",
+                    symbol: "arrow.down",
+                    tint: palette.accent,
+                    background: palette.accentSoft
+                )
             }
-            Picker("Tab", selection: $model.selectedTab) {
-                ForEach(PopoverTab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
+
+            Spacer()
+
+            Button {
+                model.openWorkspace()
+                model.isCommandPaletteOpen = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10.5))
+                    Text("⌘K")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
                 }
+                .foregroundStyle(palette.textMuted)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(palette.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .stroke(palette.border, lineWidth: 1)
+                )
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .buttonStyle(.plain)
+            .help(model.t(.commandPalette))
+
+            Button {
+                model.openWorkspace()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "macwindow")
+                        .font(.system(size: 10.5, weight: .medium))
+                    Text(model.t(.openWorkspace))
+                        .font(.system(size: 11, weight: .medium))
+                    Text("⌘⇧W")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(palette.textSubtle)
+                        .monospacedDigit()
+                }
+                .foregroundStyle(palette.textSecondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(palette.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .stroke(palette.border, lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("w", modifiers: [.command, .shift])
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(palette.surface)
     }
 
-    // MARK: - Tab 1: Quick Save
+    // MARK: - Command-Bar Input + Clipboard Badge + QR Scan
 
-    private var quickSaveTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    TextField("Paste URL, share text, magnet, or pan link...", text: $model.urlInput)
-                        .textFieldStyle(.roundedBorder)
-                    Button {
-                        model.pasteFromClipboard()
-                    } label: {
-                        Image(systemName: "doc.on.clipboard")
-                    }
-                    .help("Paste from clipboard")
-                    Button {
-                        Task { await model.scanClipboardQR() }
-                    } label: {
-                        Image(systemName: "qrcode.viewfinder")
-                    }
-                    .help("Scan Clipboard QR")
-                }
-
-                if let detected = model.detectedInputLink {
+    private var commandInputBox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let pending = model.state.pendingClipboardLink, pending.url != model.urlInput {
+                Button {
+                    model.applyPendingClipboardLink()
+                } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .foregroundColor(.green)
-                        Text(detected.site)
-                            .font(.caption.bold())
-                        if let code = detected.passcode {
-                            Text("Code: \(code)")
-                                .font(.caption2)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Color.secondary.opacity(0.15))
-                                .cornerRadius(4)
-                        }
+                        Circle()
+                            .fill(palette.accent)
+                            .frame(width: 6, height: 6)
+                        Text(model.t(.clipboardNewLinkBadge))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(palette.textPrimary)
+                        Text("· \(pending.site)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.accent)
                         Spacer()
+                        Image(systemName: "arrow.down.left")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.accent)
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(palette.accentSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                            .stroke(palette.accent.opacity(0.35), lineWidth: 1)
+                    )
                 }
-
-                HStack {
-                    Picker("Mode", selection: $model.options.mode) {
-                        ForEach(QuickSaveMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    Picker("Save to", selection: $model.options.destination) {
-                        ForEach(SaveDestination.allCases) { dest in
-                            Text(dest.label).tag(dest)
-                        }
-                    }
-                }
-                .controlSize(.small)
-
-                if model.options.destination == .folder {
-                    TextField("Folder path (e.g. ~/Downloads)", text: $model.options.folderPath)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                }
-
-                HStack {
-                    Picker("Quality", selection: $model.options.quality) {
-                        ForEach(VideoQuality.allCases) { q in
-                            Text(q.label).tag(q)
-                        }
-                    }
-                    Picker("Codec", selection: $model.options.codec) {
-                        ForEach(VideoCodec.allCases) { c in
-                            Text(c.label).tag(c)
-                        }
-                    }
-                }
-                .controlSize(.small)
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
-                    Toggle("Allow HDR", isOn: $model.options.allowHDR)
-                    Toggle("Save Cover", isOn: $model.options.saveCover)
-                    Toggle("Embed Cover", isOn: $model.options.embedCover)
-                    Toggle("Subtitles", isOn: $model.options.saveSubs)
-                    Toggle("Embed Subs", isOn: $model.options.embedSubs)
-                    Toggle("X GIF", isOn: $model.options.gif)
-                    Toggle("Danmaku", isOn: $model.options.danmaku)
-                    Toggle("Google Drive", isOn: $model.options.gdriveBackup)
-                }
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
-
-                if let summary = model.inspectSummary {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(summary.title)
-                            .font(.caption.bold())
-                            .lineLimit(2)
-                        Text("\(summary.site)\(summary.author.isEmpty ? "" : " · \(summary.author)") · \(summary.formats.count) formats")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.08))
-                    .cornerRadius(6)
-                }
-
-                HStack(spacing: 8) {
-                    Button {
-                        model.startQuickSave()
-                    } label: {
-                        Label(model.options.mode.label == "Auto" ? "Download" : model.options.mode.label, systemImage: "arrow.down.circle.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    Button("Inspect") {
-                        Task { await model.runInspect() }
-                    }
-                    .disabled(model.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    Button("Sniff") {
-                        model.startQuickSave(overrideMode: .sniff)
-                    }
-                    .disabled(model.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .padding(12)
-        }
-    }
-
-    // MARK: - Tab 2: Queue
-
-    private var queueTab: some View {
-        Group {
-            if model.state.tasks.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "tray")
-                        .font(.largeTitle)
-                        .foregroundColor(.secondary)
-                    Text("No active or recent tasks")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(model.state.tasks) { task in
-                            taskRow(task)
-                        }
-                    }
-                    .padding(12)
-                }
-            }
-        }
-    }
-
-    private func taskRow(_ task: DownloadTaskItem) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(task.title)
-                    .font(.caption.bold())
-                    .lineLimit(1)
-                Spacer()
-                Text(task.status.rawValue.capitalized)
-                    .font(.caption2)
-                    .foregroundColor(colorForStatus(task.status))
-            }
-
-            if !task.status.isTerminal {
-                ProgressView(value: task.progress)
-                    .progressViewStyle(.linear)
+                .buttonStyle(.plain)
             }
 
             HStack(spacing: 8) {
-                Text(task.site)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                if !task.speedText.isEmpty {
-                    Text(task.speedText)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                if !task.etaText.isEmpty {
-                    Text("ETA \(task.etaText)")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-                if !task.status.isTerminal {
-                    Button("Cancel") {
-                        model.cancelTask(task)
-                    }
-                    .controlSize(.mini)
-                } else {
-                    if let path = task.outputPath, !path.isEmpty {
-                        Button("Finder") {
-                            model.revealInFinder(path: path)
-                        }
-                        .controlSize(.mini)
-                    }
-                    if task.status == .failed || task.status == .cancelled {
-                        Button("Retry") {
-                            model.retryTask(task)
-                        }
-                        .controlSize(.mini)
-                    }
-                }
-            }
+                Image(systemName: model.detectedInputLink?.symbolName ?? "link")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(model.detectedInputLink != nil ? palette.accent : palette.textSubtle)
 
-            if let err = task.errorMessage, !err.isEmpty {
-                Text(err)
-                    .font(.caption2)
-                    .foregroundColor(.red)
-                    .lineLimit(2)
-            }
-        }
-        .padding(8)
-        .background(Color.secondary.opacity(0.08))
-        .cornerRadius(8)
-    }
-
-    private func colorForStatus(_ status: TaskStatus) -> Color {
-        switch status {
-        case .completed: return .green
-        case .failed: return .red
-        case .cancelled: return .orange
-        case .running, .queued: return .accentColor
-        }
-    }
-
-    // MARK: - Tab 3: History
-
-    private var historyTab: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 6) {
-                TextField("Search history...", text: $model.historyQuery)
-                    .textFieldStyle(.roundedBorder)
+                TextField(model.t(.inputPlaceholder), text: $model.urlInput)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(palette.textPrimary)
                     .onSubmit {
-                        Task { await model.refreshHistory() }
+                        model.startQuickSave()
                     }
-                Button {
-                    Task { await model.refreshHistory() }
-                } label: {
-                    Image(systemName: "magnifyingglass")
+
+                if !model.urlInput.isEmpty {
+                    Button {
+                        model.urlInput = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.textSubtle)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                LinearIconButton(
+                    symbol: "qrcode.viewfinder",
+                    help: model.t(.scanClipboardQR)
+                ) {
+                    Task { await model.scanClipboardQR() }
                 }
             }
-            .padding([.horizontal, .top], 12)
-
-            HStack(spacing: 6) {
-                TextField("Site filter", text: $model.historySiteFilter)
-                    .textFieldStyle(.roundedBorder)
-                TextField("Folder filter", text: $model.historyFolderFilter)
-                    .textFieldStyle(.roundedBorder)
-            }
-            .controlSize(.small)
-            .padding(.horizontal, 12)
-
-            let items = model.state.filteredHistory(
-                query: model.historyQuery,
-                site: model.historySiteFilter,
-                folder: model.historyFolderFilter
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(palette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                    .stroke(model.isDropTargeted ? palette.accentRing : palette.borderHover, lineWidth: 1)
             )
-            if items.isEmpty {
-                VStack(spacing: 6) {
-                    Text("No matching history entries")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    Button("Load History") {
-                        Task { await model.refreshHistory() }
-                    }
-                    .controlSize(.small)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(items) { item in
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .font(.caption.bold())
-                                        .lineLimit(1)
-                                    Text("\(item.site)\(item.folder.isEmpty ? "" : " · \(item.folder)")")
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                }
-                                Spacer()
-                                Button {
-                                    model.copyToClipboard(item.url)
-                                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                }
-                                .buttonStyle(.borderless)
-                                .help("Copy URL")
-                                if let path = item.outputPath, !path.isEmpty {
-                                    Button {
-                                        model.revealInFinder(path: path)
-                                    } label: {
-                                        Image(systemName: "folder")
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .help("Reveal in Finder")
-                                }
-                            }
-                            .padding(8)
-                            .background(Color.secondary.opacity(0.08))
-                            .cornerRadius(6)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
-                }
-            }
-        }
-        .onAppear {
-            Task { await model.refreshHistory() }
         }
     }
 
-    // MARK: - Tab 4: Settings
+    // MARK: - Smart Detection Pill
 
-    private var settingsTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                GroupBox("CLI Binary") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Circle()
-                                .fill(model.resolvedCLIPath != nil ? Color.green : Color.red)
-                                .frame(width: 8, height: 8)
-                            Text(model.resolvedCLIPath ?? "linkget not found on PATH")
-                                .font(.caption2)
+    @ViewBuilder
+    private var smartDetectionRow: some View {
+        if let detected = model.detectedInputLink {
+            HStack(spacing: 6) {
+                LinearPillBadge(
+                    text: detected.site,
+                    symbol: detected.symbolName,
+                    tint: palette.accent,
+                    background: palette.accentSoft
+                )
+
+                LinearPillBadge(
+                    text: detected.localizedKindLabel(lang: model.lang),
+                    tint: palette.textSecondary,
+                    background: palette.elevated
+                )
+
+                if let code = detected.passcode, !code.isEmpty {
+                    LinearPillBadge(
+                        text: "\(model.t(.passcodeBadge)): \(code)",
+                        symbol: "key",
+                        tint: palette.green,
+                        background: palette.greenSoft
+                    )
+                }
+
+                Spacer()
+
+                Button {
+                    Task { await model.runInspect() }
+                } label: {
+                    Text(model.t(.inspectFormats))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(palette.textMuted)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - 7-Mode Segmented Strip
+
+    private var modeStrip: some View {
+        HStack(spacing: 3) {
+            ForEach(QuickSaveMode.allCases) { mode in
+                let selected = model.options.mode == mode
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        model.options.mode = mode
+                    }
+                } label: {
+                    Text(L10n.modeLabel(mode, lang: model.lang))
+                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? palette.textPrimary : palette.textMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(selected ? palette.hover : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
+                                .stroke(selected ? palette.borderHover : Color.clear, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                .stroke(palette.border, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Destination Pill & Quality Preset
+
+    private var destinationAndQualityRow: some View {
+        HStack(spacing: 8) {
+            // Destination pill toggle
+            HStack(spacing: 2) {
+                ForEach(SaveDestination.allCases) { dest in
+                    let active = model.options.destination == dest
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            model.options.destination = dest
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: dest == .photos ? "photo" : "folder")
+                                .font(.system(size: 10))
+                            Text(L10n.destinationLabel(dest, lang: model.lang))
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
                                 .lineLimit(1)
-                                .truncationMode(.middle)
                         }
-                        TextField("Custom CLI override path (optional)", text: $model.state.settings.cliPathOverride)
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
-                            .onSubmit { model.saveSettings() }
+                        .foregroundStyle(active ? palette.textPrimary : palette.textMuted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(active ? palette.hover : Color.clear)
+                        .clipShape(Capsule())
                     }
-                    .padding(4)
+                    .buttonStyle(.plain)
                 }
+            }
+            .padding(2)
+            .background(palette.surface)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
 
-                GroupBox("Automation & Hotkey") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle("Auto-watch clipboard for supported links", isOn: $model.state.settings.clipboardWatchEnabled)
-                            .onChange(of: model.state.settings.clipboardWatchEnabled) { _ in model.saveSettings() }
-                        Toggle("Global hotkey", isOn: $model.state.settings.hotkeyEnabled)
-                            .onChange(of: model.state.settings.hotkeyEnabled) { _ in model.saveSettings() }
-                        Picker("Shortcut", selection: $model.state.settings.hotkey) {
-                            ForEach(HotkeyConfig.presets) { preset in
-                                Text(preset.displayLabel).tag(preset)
+            Spacer()
+
+            // Quality menu
+            Menu {
+                ForEach(VideoQuality.allCases) { q in
+                    Button(L10n.qualityLabel(q, lang: model.lang)) {
+                        model.options.quality = q
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles.tv")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.textMuted)
+                    Text(L10n.qualityLabel(model.options.quality, lang: model.lang))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.textSecondary)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(palette.textSubtle)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(palette.surface)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .stroke(palette.border, lineWidth: 1)
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+    }
+
+    // MARK: - Collapsible Advanced Options
+
+    private var advancedOptionsDisclosure: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    model.showAdvancedOptions.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: model.showAdvancedOptions ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.textSubtle)
+                    Text(model.t(.advancedOptions))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(palette.textMuted)
+                    Spacer()
+                    if model.options.destination == .folder {
+                        Text(model.options.folderPath.isEmpty ? "~/Downloads" : (model.options.folderPath as NSString).lastPathComponent)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(palette.textSubtle)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+
+            if model.showAdvancedOptions {
+                LinearSurfaceCard(elevated: false, padding: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text(model.t(.codecLabel))
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.textMuted)
+                            Spacer()
+                            Picker("", selection: $model.options.codec) {
+                                ForEach(VideoCodec.allCases) { codec in
+                                    Text(L10n.codecLabel(codec, lang: model.lang)).tag(codec)
+                                }
                             }
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .frame(width: 150)
                         }
-                        .onChange(of: model.state.settings.hotkey) { _ in model.saveSettings() }
-                        .disabled(!model.state.settings.hotkeyEnabled)
-                    }
-                    .controlSize(.small)
-                    .padding(4)
-                }
 
-                GroupBox("Network & Alerts") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        TextField("Proxy override (e.g. http://127.0.0.1:7890)", text: $model.state.settings.proxyOverride)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { model.saveSettings() }
-                        Toggle("Completion notifications", isOn: $model.state.settings.notificationsEnabled)
-                            .onChange(of: model.state.settings.notificationsEnabled) { _ in model.saveSettings() }
-                        Toggle("Completion sound", isOn: $model.state.settings.completionSoundEnabled)
-                            .onChange(of: model.state.settings.completionSoundEnabled) { _ in model.saveSettings() }
-                    }
-                    .controlSize(.small)
-                    .padding(4)
-                }
+                        HStack(spacing: 8) {
+                            Text(model.t(.subfolderLabel))
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.textMuted)
+                            Spacer()
+                            Picker("", selection: $model.options.subfolder) {
+                                ForEach(SubfolderMode.allCases) { mode in
+                                    Text(L10n.subfolderLabel(mode, lang: model.lang)).tag(mode)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .frame(width: 150)
+                        }
 
-                GroupBox("Health (linkget doctor)") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            if let doc = model.doctorStatus {
-                                Image(systemName: doc.healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .foregroundColor(doc.healthy ? .green : .orange)
-                                Text(doc.healthy ? "Healthy \(doc.version)" : "Issues detected")
-                                    .font(.caption.bold())
-                            } else {
-                                Text("Not checked yet")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+                            compactToggle(model.t(.allowHDR), isOn: $model.options.allowHDR)
+                            compactToggle(model.t(.saveCover), isOn: $model.options.saveCover)
+                            compactToggle(model.t(.saveSubs), isOn: $model.options.saveSubs)
+                            compactToggle(model.t(.xGifUnder1MB), isOn: $model.options.gif)
+                            compactToggle(model.t(.danmakuASS), isOn: $model.options.danmaku)
+                            compactToggle(model.t(.gdriveBackup), isOn: $model.options.gdriveBackup)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func compactToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(palette.textSecondary)
+                .lineLimit(1)
+        }
+        .toggleStyle(.checkbox)
+        .controlSize(.small)
+    }
+
+    // MARK: - Primary Indigo CTA
+
+    private var primaryActionRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                model.startQuickSave()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 13))
+                    Text(model.t(.startSave))
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    Text("⌘↵")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white.opacity(0.75))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(LinearPrimaryButtonStyle())
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(model.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    // MARK: - Compact Live Queue Footer
+
+    private var liveQueueFooter: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(model.t(.liveQueue))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.textSubtle)
+                Spacer()
+                if let banner = model.statusBanner, !banner.isEmpty {
+                    Text(banner)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+                }
+                Button {
+                    model.openWorkspace(section: .settings)
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textMuted)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let active = model.state.tasks.first {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(taskDotColor(active.status))
+                            .frame(width: 6, height: 6)
+                        Text(active.title)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+                        Spacer()
+                        if active.status == .running {
+                            Text("\(Int((active.progress * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.accent)
+                        }
+                    }
+
+                    if active.status == .running {
+                        LinearProgressBar(progress: active.progress)
+                        HStack(spacing: 8) {
+                            Text(active.speedText.isEmpty ? "--" : active.speedText)
+                                .monospacedDigit()
+                            if !active.etaText.isEmpty {
+                                Text("ETA \(active.etaText)")
+                                    .monospacedDigit()
                             }
                             Spacer()
-                            Button("Run Doctor") {
-                                Task { await model.runDoctor() }
+                            Button(model.t(.cancelAction)) {
+                                model.cancelTask(active)
                             }
-                            .controlSize(.small)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(palette.red)
                         }
-                        if let doc = model.doctorStatus {
-                            ForEach(doc.checks) { check in
-                                HStack(spacing: 6) {
-                                    Image(systemName: check.ok ? "checkmark" : "xmark")
-                                        .foregroundColor(check.ok ? .green : .red)
-                                        .font(.caption2)
-                                    Text(check.name)
-                                        .font(.caption2.bold())
-                                    Spacer()
-                                    Text(check.detail)
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(1)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.textMuted)
+                    } else {
+                        HStack(spacing: 8) {
+                            Text("\(active.site) · \(L10n.taskStatusLabel(active.status, lang: model.lang))")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(palette.textMuted)
+                            Spacer()
+                            if active.status == .completed, active.outputPath != nil {
+                                Button(model.t(.revealInFinder)) {
+                                    model.revealInFinder(path: active.outputPath)
                                 }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.accent)
+                            } else if active.status == .failed {
+                                Button(model.t(.retryAction)) {
+                                    model.retryTask(active)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.amber)
                             }
                         }
                     }
-                    .padding(4)
                 }
-
-                HStack {
-                    Button("Save Settings") {
-                        model.saveSettings()
-                        model.statusBanner = "Settings saved"
-                    }
-                    .controlSize(.small)
-                    Spacer()
-                    Button("Quit LinkGet") {
-                        model.shutdownAndQuit()
-                    }
-                    .controlSize(.small)
-                }
+                .padding(9)
+                .background(palette.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .stroke(palette.border, lineWidth: 1)
+                )
+            } else {
+                Text(model.t(.noActiveTasks))
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.textSubtle)
+                    .padding(.vertical, 4)
             }
-            .padding(12)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(palette.surface)
+    }
+
+    private var dropHighlightOverlay: some View {
+        ZStack {
+            palette.canvas.opacity(0.90)
+            VStack(spacing: 8) {
+                Image(systemName: "arrow.down.doc.fill")
+                    .font(.system(size: 26))
+                    .foregroundStyle(palette.accent)
+                Text(model.t(.dropHintTitle))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                Text(model.t(.dropHintSubtitle))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(palette.textMuted)
+            }
+            .padding(24)
+            .background(palette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous)
+                    .stroke(palette.accentRing, lineWidth: 1.5)
+            )
+        }
+    }
+
+    private func taskDotColor(_ status: TaskStatus) -> Color {
+        switch status {
+        case .running, .queued: return palette.accent
+        case .completed: return palette.green
+        case .failed: return palette.red
+        case .cancelled: return palette.textSubtle
         }
     }
 }
