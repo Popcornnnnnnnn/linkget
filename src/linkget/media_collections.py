@@ -33,9 +33,11 @@ __all__ = [
     "CollectionRateLimitError",
     "CollectionSource",
     "classify_collection_url",
+    "extract_bilibili_video_id",
     "extract_wbi_keys",
     "fetch_bilibili_favlist",
     "fetch_bilibili_multi_p",
+    "fetch_bilibili_pagelist",
     "fetch_bilibili_season_series",
     "fetch_bilibili_space_uploads",
     "fetch_bilibili_watchlater",
@@ -835,6 +837,88 @@ def fetch_bilibili_season_series(
     )
 
 
+_BILIBILI_VIDEO_ID_RE = re.compile(r"^(?:BV[A-Za-z0-9]{10}|av\d+)$", re.I)
+
+
+def extract_bilibili_video_id(url: str) -> tuple[str, int | None] | None:
+    """Return ``(bvid_or_avid, page_num)`` for a Bilibili video URL, or ``None``."""
+    if not isinstance(url, str) or not url.strip():
+        return None
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        return None
+    host = parsed.hostname.lower()
+    if host not in {"bilibili.com", "www.bilibili.com", "m.bilibili.com"}:
+        return None
+    segments = [seg for seg in parsed.path.rstrip("/").split("/") if seg]
+    if len(segments) >= 2 and segments[0] == "video":
+        vid = segments[1]
+        if _BILIBILI_VIDEO_ID_RE.fullmatch(vid):
+            query = parse_qs(parsed.query, keep_blank_values=False)
+            return vid, _parse_positive_int(_first_qs(query, "p"))
+    return None
+
+
+def fetch_bilibili_pagelist(
+    video_id: str,
+    *,
+    current_page: int | None = None,
+    cookies: str | Mapping[str, str] | None = None,
+    base_url: str | None = None,
+    opener: Callable[..., Any] | None = None,
+    timeout: float = 15.0,
+    max_retries: int = 3,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> CollectionListing:
+    """Fetch all parts of a Bilibili video via `/x/player/pagelist` (real titles & durations)."""
+    cleaned = video_id.strip()
+    if not cleaned:
+        raise ValueError("video_id cannot be empty.")
+    api_base = (base_url or BILIBILI_API_BASE).rstrip("/")
+    allow_custom = base_url is not None
+    is_bv = cleaned.upper().startswith("BV")
+    query = urlencode({"bvid": cleaned}) if is_bv else urlencode({"aid": cleaned[2:] if cleaned.lower().startswith("av") else cleaned})
+    payload = _http_get_json(
+        f"{api_base}/x/player/pagelist?{query}",
+        headers={"Referer": f"https://www.bilibili.com/video/{cleaned}"},
+        cookies=cookies,
+        opener=opener,
+        timeout=timeout,
+        max_retries=max_retries,
+        sleep_fn=sleep_fn,
+        allow_custom_base=allow_custom,
+    )
+    if payload.get("code") != 0:
+        raise CollectionError(f"Bilibili pagelist request failed (code {payload.get('code')}): {payload.get('message', '')}")
+    pages = payload.get("data")
+    if not isinstance(pages, list) or not pages:
+        raise CollectionError("Bilibili pagelist returned no episodes.")
+    entries = [
+        CollectionEntry(
+            index=int(part.get("page") or idx),
+            entry_id=f"{cleaned}_p{int(part.get('page') or idx)}",
+            title=str(part.get("part") or f"P{idx}"),
+            url=f"https://www.bilibili.com/video/{cleaned}?p={int(part.get('page') or idx)}",
+            duration_seconds=_parse_bilibili_duration(part.get("duration")),
+            uploader=None,
+            available=True,
+        )
+        for idx, part in enumerate(pages, 1)
+        if isinstance(part, dict)
+    ]
+    return CollectionListing(
+        site="bilibili",
+        kind="multi_p",
+        title=cleaned,
+        url=f"https://www.bilibili.com/video/{cleaned}",
+        entries=entries,
+        current_index=current_page,
+    )
+
+
 def fetch_bilibili_multi_p(
     bvid: str,
     *,
@@ -1074,6 +1158,15 @@ def fetch_ytdlp_flat_playlist(
     parsed = urlsplit(cleaned_url)
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
         raise ValueError(f"Playlist URL must use http(s): {cleaned_url!r}")
+
+    if runner is None:
+        bili_vid = extract_bilibili_video_id(cleaned_url)
+        if bili_vid is not None:
+            vid, page_num = bili_vid
+            try:
+                return fetch_bilibili_pagelist(vid, current_page=page_num, timeout=min(timeout, 20.0))
+            except CollectionError:
+                pass
 
     ytdlp = _resolve_ytdlp(ytdlp_bin)
     command = [

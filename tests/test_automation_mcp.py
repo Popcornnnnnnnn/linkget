@@ -700,6 +700,7 @@ class Phase3AutomationMCPTests(unittest.TestCase):
                 "pan_providers", "pan_detect", "pan_parse_share",
                 "batch_download", "read_content", "get_task",
                 "retry_task", "clean_stages", "doctor",
+                "get_setup_guide", "diagnose_error",
             ],
         )
         self.assertEqual(by_id[4]["result"]["structuredContent"]["command"], "doctor")

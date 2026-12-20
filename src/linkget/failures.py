@@ -42,10 +42,10 @@ class PhotosVerificationPending(RuntimeError):
 _URL = re.compile(r'https?://[^\s<>"\']+', re.I)
 _HEADER = re.compile(r'\b(authorization|proxy-authorization|cookies?|set-cookie)["\']?\s*[:=]\s*[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*', re.I)
 _SECRET_KEY = (
-    r'(?:access|refresh|id|auth(?:orization)?|csrf|xsec|session|bearer)[_-]?token'
+    r'(?:access|refresh|id|auth(?:orization)?|csrf|xsec|session|bearer|hy)[_-]?token'
     r'|oauth[_-]?token(?:[_-]?secret)?|token|signature|password|passwd'
-    r'|(?:api|client|consumer)[_-]?(?:key|secret)|(?:private|secret)[_-]?key'
-    r'|secret|session(?:[_-]?id)?|SESSDATA|csrf|csrftoken'
+    r'|(?:api|client|consumer)[_-]?(?:key|secret|hash)|(?:private|secret)[_-]?key'
+    r'|secret|session(?:[_-]?id)?|SESSDATA|bduss|stoken|csrf|csrftoken'
     r'|authorization|proxy[_-]?authorization|cookies?|set[_-]?cookie'
     r'|x[_-]?api[_-]?key|credentials?'
 )

@@ -347,6 +347,12 @@ def validate_sniff_url(
         for info in infos:
             resolved_ip = info[4][0]
             if not _ip_allowed(resolved_ip, allow_loopback=allow_loopback):
+                if __package__:
+                    from . import web_article
+                else:
+                    import web_article  # type: ignore[no-redef]
+                if web_article._is_fake_ip_dns_address(resolved_ip) and web_article._fake_ip_proxy_active():
+                    continue
                 raise ValueError(f"Host {host} resolved to disallowed address.")
     return url
 

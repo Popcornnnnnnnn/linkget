@@ -406,14 +406,14 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
             wants_subs = bool(getattr(args, "save_subs", False) or getattr(args, "embed_subs", False))
             wants_bili_danmaku = bool(domain == "bilibili.com" and getattr(args, "danmaku", None))
             if wants_subs:
-                sub_langs = getattr(args, "sub_langs", None) or "all"
+                sub_langs = getattr(args, "sub_langs", None) or "zh.*,en.*"
                 if wants_bili_danmaku and sub_langs.strip().lower() != "all":
                     lang_tokens = {tok.strip().lower() for tok in sub_langs.split(",") if tok.strip()}
                     if "danmaku" not in lang_tokens:
                         sub_langs = f"{sub_langs},danmaku"
-                command.extend(["--write-subs", "--write-auto-subs", "--sub-format", "srt/vtt/best", "--sub-langs", sub_langs])
+                command.extend(["--ignore-errors", "--write-subs", "--write-auto-subs", "--sub-format", "srt/vtt/best", "--sub-langs", sub_langs])
             elif wants_bili_danmaku:
-                command.extend(["--write-subs", "--sub-langs", "danmaku"])
+                command.extend(["--ignore-errors", "--write-subs", "--sub-langs", "danmaku"])
         clip_raw = getattr(args, "clip", None)
         if clip_raw and not getattr(args, "clip_accurate", False):
             clip_range = media_limits.parse_clip(clip_raw)

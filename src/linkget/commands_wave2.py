@@ -29,6 +29,7 @@ if __package__:
         media_collections,
         media_limits,
         naming,
+        onboarding_guide,
         proxy_net,
         qr_vision,
         runtime,
@@ -37,7 +38,7 @@ if __package__:
     )
     from .output import status
 else:
-    import accounts, agent_output, bilibili_auth, comments, danmaku, engine_update, gdrive_backup, isolated_browser, library_db, live_record, media_collections, media_limits, naming, proxy_net, qr_vision, runtime, secure_store, tui
+    import accounts, agent_output, bilibili_auth, comments, danmaku, engine_update, gdrive_backup, isolated_browser, library_db, live_record, media_collections, media_limits, naming, onboarding_guide, proxy_net, qr_vision, runtime, secure_store, tui
     from output import status
 
 WAVE2_COMMANDS = frozenset({
@@ -208,27 +209,41 @@ def _comment_to_dict(item: comments.CommentItem) -> dict:
 def _fetch_collection(url: str, cli_mod) -> media_collections.CollectionListing:
     classified = media_collections.classify_collection_url(url)
     if classified is not None:
+        site = classified.site
         kind = classified.kind
-        if kind == "bilibili_space":
+        if site == "bilibili" and kind in {"up_space", "bilibili_space"}:
             return media_collections.fetch_bilibili_space_uploads(classified.identifier)
-        if kind == "bilibili_favlist":
+        if site == "bilibili" and kind in {"favlist", "bilibili_favlist"}:
             return media_collections.fetch_bilibili_favlist(classified.identifier)
-        if kind in {"bilibili_season", "bilibili_series"}:
-            season_kind = "season" if kind == "bilibili_season" else "series"
+        if site == "bilibili" and kind in {"season", "series", "bilibili_season", "bilibili_series"}:
+            season_kind = "season" if "season" in kind else "series"
             return media_collections.fetch_bilibili_season_series(
-                classified.identifier,
                 classified.secondary_id or "",
+                classified.identifier or "",
                 kind=season_kind,
             )
-        if kind == "bilibili_multi_p":
-            return media_collections.fetch_bilibili_multi_p(
-                classified.identifier,
-                current_page=classified.page_num,
-            )
-        if kind == "bilibili_watchlater":
+        if site == "bilibili" and kind in {"multi_p", "bilibili_multi_p"}:
+            try:
+                return media_collections.fetch_bilibili_pagelist(
+                    classified.identifier,
+                    current_page=classified.page_num,
+                )
+            except media_collections.CollectionError:
+                return media_collections.fetch_bilibili_multi_p(
+                    classified.identifier,
+                    current_page=classified.page_num,
+                )
+        if site == "bilibili" and kind in {"watchlater", "bilibili_watchlater"}:
             return media_collections.fetch_bilibili_watchlater(cookies=None)
-        if kind == "douyin_collection":
+        if site == "douyin" and kind in {"collection", "mix", "douyin_collection"}:
             return media_collections.fetch_douyin_collection(classified.identifier)
+    bili_vid = media_collections.extract_bilibili_video_id(url)
+    if bili_vid is not None:
+        vid, page_num = bili_vid
+        try:
+            return media_collections.fetch_bilibili_pagelist(vid, current_page=page_num)
+        except media_collections.CollectionError:
+            pass
     ytdlp_bin = cli_mod.find_tool("yt-dlp") if cli_mod is not None else None
     return media_collections.fetch_ytdlp_flat_playlist(url, ytdlp_bin=ytdlp_bin)
 
@@ -580,7 +595,7 @@ def cmd_history(argv: list[str]) -> int:
         else:
             status("History", f"{len(items)} items")
             for item in items:
-                status(f"#{item.id}", f"[{item.site or 'web'}] {item.effective_title()} ({item.status})")
+                status(f"#{item.id}", f"[{item.site or 'web'}] {item.effective_title} ({item.status})")
         return 0
     except (OSError, ValueError, RuntimeError) as error:
         return _emit_or_error("history", args, error)
@@ -621,7 +636,7 @@ def cmd_search(argv: list[str]) -> int:
         else:
             status("Search", f"{len(items)} matches for {args.query!r}")
             for item in items:
-                status(f"#{item.id}", f"[{item.site or 'web'}] {item.effective_title()}")
+                status(f"#{item.id}", f"[{item.site or 'web'}] {item.effective_title}")
         return 0
     except (OSError, ValueError, RuntimeError) as error:
         return _emit_or_error("search", args, error)
@@ -861,7 +876,7 @@ def cmd_tui(argv: list[str]) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON error when non-interactive")
     args = parser.parse_args(argv)
     _setup_modes(args)
-    non_interactive = bool(args.non_interactive or args.json or not runtime.is_interactive())
+    non_interactive = bool(args.non_interactive or args.json)
     try:
         tui.run_tui(non_interactive=non_interactive)
         return 0
@@ -951,6 +966,30 @@ def run_auth_extras(args, sites: list[str]) -> int:
 
     if getattr(args, "browser_login", False):
         site_key = sites[0] if sites else "bilibili"
+        if site_key in {"weixin", "wechat"}:
+            browser_name = args.browser if args.browser not in {"auto", "none"} else "auto"
+            login_res = onboarding_guide.login_weixin_yuanbao_browser(
+                browser=browser_name,
+                on_status=(None if getattr(args, "json", False) else (lambda msg: status("Weixin", msg))),
+            )
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": login_res.ok,
+                "command": "auth",
+                "action": "browser_login",
+                "site": "weixin",
+                "domain": "yuanbao.tencent.com",
+                **login_res.to_dict(),
+            }
+            if getattr(args, "json", False):
+                agent_output.emit(payload)
+            else:
+                status(
+                    "Connected" if login_res.ok else "Weixin",
+                    login_res.message,
+                    "32" if login_res.ok else "33",
+                )
+            return 0 if login_res.ok else 1
         if site_key not in accounts.SITES:
             raise ValueError(f"Unsupported site for --browser-login: {site_key}")
         domain = accounts.SITES[site_key]

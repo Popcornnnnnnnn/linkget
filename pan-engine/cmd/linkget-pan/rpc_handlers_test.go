@@ -592,3 +592,23 @@ func TestRPCDirectDownloadStripsQueryTokensFromFilename(t *testing.T) {
 		t.Fatalf("expected clean filename archive.zip, err=%v len=%d", err, len(got))
 	}
 }
+
+func TestFormatVersionLineReflectsTelegramBuiltin(t *testing.T) {
+	origID, origHash := telegram.BuiltinAPIID, telegram.BuiltinAPIHash
+	defer func() {
+		telegram.BuiltinAPIID = origID
+		telegram.BuiltinAPIHash = origHash
+	}()
+
+	telegram.BuiltinAPIID = ""
+	telegram.BuiltinAPIHash = ""
+	if got := formatVersionLine(); !strings.Contains(got, "telegram_builtin=false") {
+		t.Fatalf("expected telegram_builtin=false when unset, got %q", got)
+	}
+
+	telegram.BuiltinAPIID = "123456"
+	telegram.BuiltinAPIHash = "0123456789abcdef0123456789abcdef"
+	if got := formatVersionLine(); !strings.Contains(got, "telegram_builtin=true") {
+		t.Fatalf("expected telegram_builtin=true when set, got %q", got)
+	}
+}

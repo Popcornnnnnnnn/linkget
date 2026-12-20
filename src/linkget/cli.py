@@ -15,7 +15,7 @@ import time
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import accounts, agent_output, article_archive, article_image, cleanup, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
+    from . import accounts, agent_output, article_archive, article_image, cleanup, commands_onboarding, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, onboarding_guide, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from .runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from .output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
     from .batch import run_batch
@@ -36,7 +36,7 @@ if __package__:
     from .audio import AUDIO_FORMATS, prepare_audio
     from .live import prepare_pairs, save_pairs
 else:  # Homebrew launches this file directly.
-    import accounts, agent_output, article_archive, article_image, cleanup, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
+    import accounts, agent_output, article_archive, article_image, cleanup, commands_onboarding, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, onboarding_guide, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
     from batch import run_batch
@@ -74,6 +74,15 @@ def report_failure(error, phase=None):
     failure = classify(error, phase=phase)
     status(failure.label, failure.message, "31", stream=sys.stderr)
     status("Next", failure.next_step, stream=sys.stderr)
+    try:
+        diag = onboarding_guide.explain_error_for_human(error)
+        if diag.code != "unknown_error":
+            hint = diag.title
+            if diag.suggested_command:
+                hint = f"{hint} · {diag.suggested_command}"
+            status("Hint", hint, "36", stream=sys.stderr)
+    except Exception:
+        pass
     return failure.category
 
 
@@ -162,12 +171,27 @@ def show_logins(args=None, detailed_site=None):
 def account_command(args, parser):
     command, *sites = args.link
     if command == "auth":
-        if len(sites) > 1 or (sites and sites[0] not in accounts.SITES):
+        if len(sites) > 1 or (sites and sites[0] not in {*accounts.SITES, "weixin", "wechat"}):
             parser.error("Use linkget auth to check all sites, or linkget auth SITE to connect one.")
         if args.profile and args.browser in {"auto", "none"}:
             parser.error("--profile requires an explicit --browser.")
         if getattr(args, "qr", False) or getattr(args, "browser_login", False) or getattr(args, "encrypt_sessions", False):
             return commands_wave2.run_auth_extras(args, sites)
+        if sites and sites[0] in {"weixin", "wechat"}:
+            msg = "Use `linkget auth weixin --browser-login` for zero-F12 WeChat Channels login (captures Yuanbao hy_token encrypted via Keychain)."
+            if getattr(args, "json", False):
+                agent_output.emit({
+                    "schema_version": agent_output.SCHEMA_VERSION,
+                    "ok": True,
+                    "command": "auth",
+                    "site": "weixin",
+                    "ready": bool(onboarding_guide.load_weixin_yuanbao_token()),
+                    "next_command": "linkget auth weixin --browser-login",
+                    "message": msg,
+                })
+            else:
+                status("Weixin", msg)
+            return 0
         states = show_logins(args, detailed_site=sites[0] if sites else None)
         if sites:
             site = sites[0]
@@ -876,6 +900,16 @@ def download_article_target(args, target, setup_results, evidence, started, *, p
             asset_msg += f" · {assets_fail} failed (kept original links)"
         status("Assets", asset_msg, "33" if assets_fail else "32")
     status("Done", f"{len(written_sorted)} files · {format_size(total_bytes)} · {time.monotonic() - started:.1f}s", "32")
+    commands_wave2.record_download_best_effort(
+        url,
+        local_paths=written_sorted,
+        media_id=str(clean.get("reference") or reference(url)),
+        site=str(clean.get("site") or target["site"]),
+        media_type="article",
+        title=str(clean.get("title") or ""),
+        author=str(clean.get("author") or ""),
+        filesize_bytes=total_bytes or None,
+    )
     return 0
 
 
@@ -1014,7 +1048,7 @@ def _run_sniff_command(args, parser):
 
 
 def _download_weixin_channels(url, media_dir, args):
-    hy_token = os.environ.get("LINKGET_YUANBAO_HY_TOKEN")
+    hy_token = os.environ.get("LINKGET_YUANBAO_HY_TOKEN") or onboarding_guide.load_weixin_yuanbao_token()
     feed = weixin_channels.extract_channels_feed(url, hy_token=hy_token)
     connections = getattr(args, "connections", None) or fastdl.DEFAULT_CONNECTIONS
     metadata = {
@@ -1534,6 +1568,9 @@ def _main(argv=None):
     wave2_code = commands_wave2.dispatch_subcommand(tokens, sys.modules[__name__])
     if wave2_code is not None:
         return wave2_code
+    onboarding_code = commands_onboarding.dispatch_subcommand(tokens)
+    if onboarding_code is not None:
+        return onboarding_code
     pan_code = commands_pan.dispatch_subcommand(tokens)
     if pan_code is not None:
         return pan_code
@@ -1557,9 +1594,12 @@ def _main(argv=None):
   folders [ACTION]     Manage custom library folders (list/create/rename/delete/move)
   info ID              Inspect detailed metadata for one library item
   cloud [ACTION]       Configure or upload backups to Google Drive (setup/status/upload)
-  pan [ACTION]         Cloud drive / BT / Telegram transfer engine (providers/detect/parse/build)
-  tg parse URL         Parse read-only Telegram channel/group/bot links (refuses private DMs)
-  bt inspect TARGET    Inspect Magnet, .torrent, or thunder:// targets (no-upload policy)
+  setup [TOPIC]        Guided first-run or per-feature setup wizard (--lang zh|en)
+  guide [TOPIC]        Show step-by-step setup guides (weixin/bilibili/telegram/gdrive/pan/menubar)
+  install-menubar      Build & bundle macOS LinkGetMenuBar.app (--dest PATH, --dry-run)
+  pan [ACTION]         Cloud drive transfers (providers/detect/parse/build/login/ls/search/get)
+  tg [ACTION]          Read-only Telegram channels/groups/Saved (setup/login/dialogs/scan/get/parse)
+  bt [ACTION]          Magnet / .torrent / thunder:// no-upload transfers (inspect/get)
   tui                  Launch the interactive dark terminal UI
   help --search QUERY  Search built-in commands and troubleshooting topics
   read URL --folder D  Read/transcribe in the background (read --help)
@@ -2017,6 +2057,18 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
                 status("Duration", f"{meta['duration']}s")
             if meta.get("subtitles_available"):
                 status("Subtitles", ", ".join(meta["subtitles_available"]))
+            fmts = payload.get("formats") or meta.get("formats") or []
+            if fmts:
+                top_labels = []
+                for fmt in fmts:
+                    lbl = fmt.get("label") if isinstance(fmt, dict) else None
+                    if lbl and lbl not in top_labels:
+                        top_labels.append(lbl)
+                    if len(top_labels) >= 4:
+                        break
+                if top_labels:
+                    suffix = f" (+{len(fmts) - len(top_labels)} more)" if len(fmts) > len(top_labels) else ""
+                    status("Formats", " | ".join(top_labels) + suffix)
         return 0 if payload.get("ok") else 1
     if args.link and args.link[0] in {"retry", "recover"}:
         command, *identifiers = args.link
@@ -2890,9 +2942,18 @@ def download(args, setup_results, records=None, media_consumer=None):
                 if result is not None and result.returncode:
                     tail = (stage / "download.log").read_text(errors="replace").splitlines()[-8:]
                     log_text = "\n".join(tail)
-                    if needs_login(log_text):
-                        raise LoginRequired(f"{site} authentication response:\n" + log_text)
-                    raise RuntimeError("Download failed.\n" + log_text)
+                    subtitle_only_err = (
+                        engine == "yt-dlp"
+                        and (save_subs_on or embed_subs_on or danmaku_mode)
+                        and "unable to download video subtitles" in log_text.lower()
+                        and any(p.is_file() and p.suffix.lower() in (MEDIA | AUDIO) for p in media_dir.iterdir())
+                    )
+                    if subtitle_only_err:
+                        status("Warning", "Some subtitle tracks could not be downloaded; keeping main media.", "33", stream=sys.stderr)
+                    else:
+                        if needs_login(log_text):
+                            raise LoginRequired(f"{site} authentication response:\n" + log_text)
+                        raise RuntimeError("Download failed.\n" + log_text)
                 if engine == "gallery-dl" and domain == "x.com" and not audio_mode and not quote_parent and x_article.is_x_status_url(url):
                     x_log_text = (stage / "download.log").read_text(errors="replace")
                     x_article_detected = "Error while processing article data" in x_log_text
@@ -3437,6 +3498,11 @@ def download(args, setup_results, records=None, media_consumer=None):
         elif folder:
             lib_paths = [str(folder / p.name) for p in files]
         lib_meta = _extract_naming_metadata(info_data, download_info, media_dir, site, media_records)
+        duration_vals = [
+            float(rec["duration"])
+            for rec in media_records
+            if isinstance(rec, dict) and isinstance(rec.get("duration"), (int, float)) and rec["duration"] >= 0
+        ]
         commands_wave2.record_download_best_effort(
             url,
             local_paths=lib_paths,
@@ -3445,6 +3511,7 @@ def download(args, setup_results, records=None, media_consumer=None):
             media_type="audio" if audio_mode else ("photo" if photo_mode else "video"),
             title=str(lib_meta.get("title") or ""),
             author=str(lib_meta.get("author") or ""),
+            duration_seconds=sum(duration_vals) if duration_vals else None,
             filesize_bytes=sum(int(rec.get("bytes") or 0) for rec in media_records) or None,
             quality_summary=quality_summary(media_records),
         )

@@ -7,10 +7,10 @@ import re
 import sys
 
 if __package__:
-    from . import accounts, agent_output, engines, media_limits, naming, quality as quality_mod, read_store, read_tasks, runtime
+    from . import accounts, agent_output, engines, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime
     from .version import VERSION
 else:
-    import accounts, agent_output, engines, media_limits, naming, quality as quality_mod, read_store, read_tasks, runtime
+    import accounts, agent_output, engines, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime
     from version import VERSION
 
 DEFAULT_PROTOCOL = '2024-11-05'
@@ -313,6 +313,46 @@ TOOLS = [
                 'probe_browser': {'type': 'string', 'enum': ['neo', 'chrome']},
                 'check_session': {'type': 'string', 'description': 'Optional saved site session to check without browser export'},
             },
+        },
+    },
+    {
+        'name': 'get_setup_guide',
+        'description': 'Return zero-jargon bilingual (zh/en) step-by-step setup guides and environment readiness for weixin, bilibili, telegram, gdrive, pan, or menubar.',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'topic': {
+                    'type': 'string',
+                    'enum': list(onboarding_guide.SETUP_TOPICS),
+                    'description': 'Optional setup topic (omit to list all guides)',
+                },
+                'lang': {
+                    'type': 'string',
+                    'enum': list(onboarding_guide.SUPPORTED_LANGS),
+                    'default': 'zh',
+                    'description': 'Preferred output language (zh or en)',
+                },
+            },
+        },
+    },
+    {
+        'name': 'diagnose_error',
+        'description': 'Translate a raw error message or category into a credential-redacted plain-language diagnosis with actionable recovery steps (zh/en).',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': False},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'error': {'type': 'string', 'description': 'Raw error message or LinkGet error category'},
+                'url': {'type': 'string', 'description': 'Optional URL associated with the failure for site-specific guidance'},
+                'lang': {
+                    'type': 'string',
+                    'enum': list(onboarding_guide.SUPPORTED_LANGS),
+                    'default': 'zh',
+                    'description': 'Preferred output language (zh or en)',
+                },
+            },
+            'required': ['error'],
         },
     },
 ]
@@ -866,6 +906,42 @@ def _call_tool(name, arguments):
         if check_session:
             argv.append(f'--check-session={check_session}')
         return _run_cli_json(argv)
+
+    if name == 'get_setup_guide':
+        topic = _optional_enum(arguments, 'topic', set(onboarding_guide.SETUP_TOPICS))
+        lang = _optional_enum(arguments, 'lang', set(onboarding_guide.SUPPORTED_LANGS)) or 'zh'
+        if topic:
+            guide = onboarding_guide.get_setup_guide(topic)
+            return {
+                'schema_version': agent_output.SCHEMA_VERSION,
+                'ok': True,
+                'command': 'get_setup_guide',
+                'lang': lang,
+                'topic': guide.topic,
+                'guide': guide.to_dict(lang=lang),
+            }
+        guides = onboarding_guide.list_setup_guides(lang=lang)
+        return {
+            'schema_version': agent_output.SCHEMA_VERSION,
+            'ok': True,
+            'command': 'get_setup_guide',
+            'lang': lang,
+            'count': len(guides),
+            'guides': guides,
+        }
+
+    if name == 'diagnose_error':
+        raw_error = _require_str(arguments, 'error')
+        url = _optional_str(arguments, 'url')
+        lang = _optional_enum(arguments, 'lang', set(onboarding_guide.SUPPORTED_LANGS)) or 'zh'
+        diag = onboarding_guide.explain_error_for_human(raw_error, url=url, lang=lang)
+        return {
+            'schema_version': agent_output.SCHEMA_VERSION,
+            'ok': True,
+            'command': 'diagnose_error',
+            'lang': lang,
+            'diagnosis': diag.to_dict(),
+        }
 
     raise _RPCError(-32602, f'Unknown tool: {name}')
 

@@ -1173,23 +1173,28 @@ def load_telegram_credentials(
         secret_store_root or default_secret_store_root(),
         key_provider=key_provider,
     )
-    raw = store.load_secret(secret_name)
-    if raw is None:
-        return None
-    try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(parsed, Mapping):
-        return None
-    try:
-        parsed_id, parsed_hash = validate_telegram_credentials(
-            parsed.get("api_id"),  # type: ignore[arg-type]
-            parsed.get("api_hash"),  # type: ignore[arg-type]
-        )
-    except ValueError:
-        return None
-    return {"api_id": parsed_id, "api_hash": parsed_hash}
+    candidate_names = [secret_name]
+    if secret_name == TELEGRAM_CREDS_SECRET_NAME:
+        candidate_names.append("pan_telegram")
+    for candidate in candidate_names:
+        raw = store.load_secret(candidate)
+        if raw is None:
+            continue
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(parsed, Mapping):
+            continue
+        try:
+            parsed_id, parsed_hash = validate_telegram_credentials(
+                parsed.get("api_id"),  # type: ignore[arg-type]
+                parsed.get("api_hash"),  # type: ignore[arg-type]
+            )
+        except ValueError:
+            continue
+        return {"api_id": parsed_id, "api_hash": parsed_hash}
+    return None
 
 
 def _parse_builtin_probe_result(raw: Mapping[str, Any] | str | None) -> bool:

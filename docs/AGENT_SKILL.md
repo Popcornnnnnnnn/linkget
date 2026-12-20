@@ -5,7 +5,7 @@ description: Non-interactive, JSON-structured media inspection, download, audio 
 
 # Using `linkget` from an AI Agent
 
-Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when running `linkget` from an agent shell. Many agent runners attach a PTY (`isatty() == True`); without `--non-interactive`, missing inputs or login prompts can wait for terminal input. `--json` automatically implies `--non-interactive` and suppresses status text and spinners on stdout/stderr so stdout holds one JSON object (`schema_version: 1`). `--json` is supported on `doctor`, `inspect`, `sniff`, `list`, `record`, `comments`, `qr`, `history`, `search`, `folders`, `info`, `cloud`, `pan`, `tg`, `bt`, `help --search`, `download`, `batch`, `retry`, `recover`, `tasks`, `clean`, `compare`, `sites`, `config`, `auth`, `logout`, `upgrade`, and `read` (`read`, `read batch`, `read retry`, `read recover`, `read status`, `read wait`, `read show`). Set `LINKGET_NON_INTERACTIVE=1` for helper subcommands without `--json` (`auth`, `read config`, `read doctor`, `read logs`, `read cancel`, `read translate`, `read summarize`). For native MCP tool integration, run `linkget mcp` over stdio.
+Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when running `linkget` from an agent shell. Many agent runners attach a PTY (`isatty() == True`); without `--non-interactive`, missing inputs or login prompts can wait for terminal input. `--json` automatically implies `--non-interactive` and suppresses status text and spinners on stdout/stderr so stdout holds one JSON object (`schema_version: 1`). `--json` is supported on `setup`, `guide`, `install-menubar`, `doctor`, `inspect`, `sniff`, `list`, `record`, `comments`, `qr`, `history`, `search`, `folders`, `info`, `cloud`, `pan`, `tg`, `bt`, `help --search`, `download`, `batch`, `retry`, `recover`, `tasks`, `clean`, `compare`, `sites`, `config`, `auth`, `logout`, `upgrade`, and `read` (`read`, `read batch`, `read retry`, `read recover`, `read status`, `read wait`, `read show`). Set `LINKGET_NON_INTERACTIVE=1` for helper subcommands without `--json` (`auth`, `read config`, `read doctor`, `read logs`, `read cancel`, `read translate`, `read summarize`). For native MCP tool integration, run `linkget mcp` over stdio.
 
 ## Standard Agent Workflow
 
@@ -96,13 +96,31 @@ Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when
    linkget upgrade --engines --channel stable --check --json
    linkget doctor --verify-integrity --json
 
+   # Onboarding, guided setup, zero-F12 WeChat Channels login, and macOS MenuBar app install:
+   linkget setup --lang zh --non-interactive --json
+   linkget guide --lang en --json
+   linkget guide telegram --lang zh --json
+   linkget tg setup --non-interactive --json
+   linkget auth weixin --browser-login --json
+   linkget install-menubar --dest ~/Applications --dry-run --json
+
    # Cloud drives (Baidu/Quark/123Pan/Mega/PikPak), BitTorrent/Magnet/Thunder, and read-only Telegram (Go pan-engine):
    linkget pan providers --json
    linkget pan detect 'SHARE_TEXT_OR_URL' --json
    linkget pan parse 'SHARE_URL_OR_TORRENT' --passcode CODE --json
    linkget pan build --json
+   linkget pan login baidu --no-poll --json
+   linkget pan ls 'SHARE_URL' --passcode CODE --json
+   linkget pan search 'SHARE_URL' 'KEYWORD' --json
+   linkget pan get 'SHARE_URL' --passcode CODE --select 1,3-5 --folder ./downloads --non-interactive --json
+   linkget tg setup --api-id 123456 --api-hash HASH --non-interactive --json
+   linkget tg login --qr --no-poll --json
+   linkget tg dialogs --limit 50 --json
+   linkget tg scan 'https://t.me/channel' --type video --limit 50 --json
+   linkget tg get 'https://t.me/channel/123' --folder ./downloads --non-interactive --json
    linkget tg parse 'https://t.me/channel/123' --json
    linkget bt inspect 'magnet:?xt=urn:btih:...' --json
+   linkget bt get 'magnet:?xt=urn:btih:...' --select 1 --folder ./downloads --non-interactive --json
 
    # Persist personal defaults for subfolder, filename-template, codec, connections, fragment-threads, cover/subs, proxy:
    linkget config --subfolder site-author --filename-template title_quality --codec compat --connections 8 --fragment-threads 8 --embed-cover --save-subs --embed-subs --proxy http://127.0.0.1:7890 --json
@@ -155,10 +173,11 @@ Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when
    linkget mcp
    ```
 
-   Exposes `inspect_url`, `download_media`, `sniff_media`, `list_collection`, `fetch_comments`, `scan_qr`, `search_library`, `get_history`, `record_live`, `pan_providers`, `pan_detect`, `pan_parse_share`, `batch_download`, `read_content`, `get_task`, `retry_task`, `clean_stages`, and `doctor` over newline-delimited JSON-RPC 2.0 or `Content-Length`-framed stdio.
+   Exposes `inspect_url`, `download_media`, `sniff_media`, `list_collection`, `fetch_comments`, `scan_qr`, `search_library`, `get_history`, `record_live`, `pan_providers`, `pan_detect`, `pan_parse_share`, `batch_download`, `read_content`, `get_task`, `retry_task`, `clean_stages`, `doctor`, `get_setup_guide`, and `diagnose_error` over newline-delimited JSON-RPC 2.0 or `Content-Length`-framed stdio.
    `download_media` accepts optional `quality`, `codec`, `allow_hdr`, `clip_accurate`, `save_cover`, `embed_cover`, `save_subs`, `embed_subs`, `gif`, `items`, `subfolder`, `filename_template`, `connections`, and `fragment_threads`.
    `sniff_media` inspects a public HTTP/HTTPS page (`url`, optional `allow_dynamic`) and returns discovered direct/HLS/DASH streams (`schema_version: 1`).
    `list_collection`, `fetch_comments`, `scan_qr`, `search_library`, `get_history`, `record_live`, `pan_providers`, `pan_detect`, and `pan_parse_share` wrap their respective CLI subcommands with strict JSON Schema validation.
+   `get_setup_guide` returns zero-jargon bilingual (`zh`/`en`) setup guides (`weixin`, `bilibili`, `telegram`, `gdrive`, `pan`, `menubar`), and `diagnose_error` translates raw errors into credential-redacted plain-language recovery steps.
    Note: `linkget tui` is interactive-only and exits with code `2` when invoked with `--non-interactive`, `LINKGET_NON_INTERACTIVE=1`, or without a TTY.
    Use `save_as` with `inspect_url`, `download_media`, or `batch_download` to choose `auto`, `photo`, `video`, or `article`. MCP video mode uses dedicated LinkGet routes. Use the CLI directly for other yt-dlp video links.
 

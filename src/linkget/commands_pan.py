@@ -12,10 +12,10 @@ import time
 from typing import Any
 
 if __package__:
-    from . import accounts, agent_output, bilibili_auth, failures, pan_client, runtime, secure_store
+    from . import accounts, agent_output, bilibili_auth, commands_onboarding, failures, onboarding_guide, pan_client, runtime, secure_store
     from .output import status
 else:
-    import accounts, agent_output, bilibili_auth, failures, pan_client, runtime, secure_store
+    import accounts, agent_output, bilibili_auth, commands_onboarding, failures, onboarding_guide, pan_client, runtime, secure_store
     from output import status
 
 PAN_COMMANDS = frozenset({"pan", "tg", "bt"})
@@ -138,7 +138,7 @@ def _pan_state_dir() -> Path:
 
 
 def _secret_store() -> secure_store.SecretStore:
-    return secure_store.SecretStore(accounts.directory().parent / "secrets")
+    return secure_store.SecretStore(onboarding_guide.default_secret_store_root())
 
 
 def _provider_secret_name(provider: str) -> str:
@@ -291,10 +291,31 @@ def _resolve_cloud_creds_for_url(url: str) -> tuple[str, dict[str, Any]]:
     return provider, _load_provider_creds(provider)
 
 
+def _load_tg_api_creds() -> dict[str, Any]:
+    try:
+        creds = onboarding_guide.load_telegram_credentials(secret_store=_secret_store())
+        return creds if isinstance(creds, dict) else {}
+    except (secure_store.SecretStoreError, OSError):
+        return {}
+
+
 def _resolve_tg_params(args) -> dict[str, Any]:
     saved = _load_provider_creds("telegram")
-    api_id = int(getattr(args, "api_id", 0) or os.environ.get("LINKGET_TG_API_ID") or saved.get("api_id") or 0)
-    api_hash = str(getattr(args, "api_hash", "") or os.environ.get("LINKGET_TG_API_HASH") or saved.get("api_hash") or "").strip()
+    shared = _load_tg_api_creds()
+    api_id = int(
+        getattr(args, "api_id", 0)
+        or os.environ.get("LINKGET_TG_API_ID")
+        or saved.get("api_id")
+        or shared.get("api_id")
+        or 0
+    )
+    api_hash = str(
+        getattr(args, "api_hash", "")
+        or os.environ.get("LINKGET_TG_API_HASH")
+        or saved.get("api_hash")
+        or shared.get("api_hash")
+        or ""
+    ).strip()
     proxy_url = str(getattr(args, "proxy", "") or os.environ.get("LINKGET_TG_PROXY") or saved.get("proxy_url") or "").strip()
     session_b64 = str(saved.get("session_b64") or "").strip()
     return {
@@ -758,6 +779,11 @@ def _handle_tg_login(args) -> int:
                 "proxy_url": proxy_url or None,
             },
         )
+        if api_id and api_hash:
+            try:
+                onboarding_guide.save_telegram_credentials(api_id, api_hash, secret_store=_secret_store())
+            except (ValueError, secure_store.SecretStoreError, OSError):
+                pass
 
     use_phone = bool(args.phone) or bool(args.code) or bool(args.password)
     if args.qr and use_phone:
@@ -967,11 +993,15 @@ def _handle_tg_login(args) -> int:
 
 
 def cmd_tg(argv: list[str]) -> int:
+    if argv and argv[0] == "setup":
+        return commands_onboarding.cmd_tg_setup(argv[1:])
     parser = argparse.ArgumentParser(
         prog="linkget tg",
         description="Read-only Telegram channel/group/bot/Saved Messages inspection & downloads (refuses private 1:1 DMs).",
     )
     sub = parser.add_subparsers(dest="subcommand")
+
+    sub.add_parser("setup", help="Configure Telegram API credentials encrypted at rest (auto-skipped if built-in)")
 
     p_parse = sub.add_parser("parse", help="Parse a Telegram t.me link and enforce privacy policy")
     p_parse.add_argument("url", help="Telegram URL (t.me/<channel>, t.me/c/<id>/<msg>, saved)")

@@ -82,10 +82,13 @@ def _summarize_ytdlp_info(info, audio_only=False):
         sizes = [item.get("filesize") or item.get("filesize_approx") for item in formats if item.get("filesize") or item.get("filesize_approx")]
         filesize = max(sizes) if sizes else None
     is_live = bool(info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming", "post_live"})
-    formats_table = (
-        quality.format_options_json(quality.normalize_formats(formats, duration=info.get("duration")))
-        if formats else []
-    )
+    formats_table = [
+        {k: v for k, v in row.items() if k != "source_url"}
+        for row in (
+            quality.format_options_json(quality.normalize_formats(formats, duration=info.get("duration")))
+            if formats else []
+        )
+    ]
     return {
         "title": audio_mod._clean_text(info.get("track") or info.get("title") or info.get("fulltitle") or "") or None,
         "artist": artist,
@@ -386,7 +389,11 @@ def inspect_target(
             return payload
 
     if result.returncode:
-        messages = "\n".join(part for part in ((result.stdout or "").strip(), (result.stderr or "").strip()) if part)
+        stdout_text = (result.stdout or "").strip()
+        if stdout_text.lower() == "null":
+            stdout_text = ""
+        stderr_text = (result.stderr or "").strip()
+        messages = "\n".join(part for part in (stdout_text, stderr_text) if part)
         if engines.needs_login(messages):
             payload["login_required"] = True
             payload["probe_status"] = "login_required"

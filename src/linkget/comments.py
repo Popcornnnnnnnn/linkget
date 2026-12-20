@@ -25,6 +25,11 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.sax.saxutils import escape as xml_escape
 import zipfile
 
+if __package__:
+    from . import proxy_net
+else:
+    import proxy_net  # type: ignore[no-redef]
+
 DEFAULT_BILIBILI_API_BASE = "https://api.bilibili.com"
 DEFAULT_YOUTUBE_API_BASE = "https://www.googleapis.com"
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -650,10 +655,18 @@ def _default_ytdlp_comments_runner(
         "--write-comments",
         "--no-warnings",
         "--extractor-args",
-        f"youtube:max_comments={limit},{limit},{reply_cap},100",
-        "--",
-        canonical_url,
+        f"youtube:max_comments=all,{limit},{reply_cap},100",
     ]
+    deno = shutil.which("deno")
+    if deno:
+        cmd.extend(["--js-runtimes", f"deno:{deno}"])
+    try:
+        resolved_proxy = proxy_net.resolve_proxy()
+        if resolved_proxy.url and resolved_proxy.source not in {"direct", "none"}:
+            cmd.extend(["--proxy", resolved_proxy.url])
+    except Exception:
+        pass
+    cmd.extend(["--", canonical_url])
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
     if proc.returncode != 0:
         raise CommentError(f"yt-dlp comment fetch failed: {proc.stderr.strip()}")

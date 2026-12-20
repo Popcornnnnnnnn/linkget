@@ -1139,6 +1139,10 @@ func defaultStateDir() string {
 	return filepath.Join(home, ".local", "state", "linkget-pan")
 }
 
+func formatVersionLine() string {
+	return fmt.Sprintf("linkget-pan %s telegram_builtin=%t", engineVersion, telegram.HasBuiltinAPICredentials())
+}
+
 func main() {
 	stateDir := flag.String("state-dir", defaultStateDir(), "directory for persistent queue and staging receipts")
 	maxConcurrent := flag.Int("max-concurrent", 3, "maximum concurrent downloads")
@@ -1147,7 +1151,7 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Printf("linkget-pan %s\n", engineVersion)
+		fmt.Println(formatVersionLine())
 		return
 	}
 

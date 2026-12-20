@@ -329,6 +329,13 @@ def _validate_media_url(url: Any, *, allow_loopback: bool = False) -> str | None
     if mapped is not None:
         addr = mapped
 
+    if __package__:
+        from . import web_article
+    else:
+        import web_article  # type: ignore[no-redef]
+    if web_article._is_fake_ip_dns_address(str(addr)) and web_article._fake_ip_proxy_active():
+        return raw
+
     if (
         addr.is_private
         or addr.is_loopback
