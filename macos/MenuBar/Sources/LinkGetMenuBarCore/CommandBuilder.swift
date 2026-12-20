@@ -5,6 +5,7 @@ public enum CommandBuilderError: Error, Equatable, LocalizedError {
     case unsafeArgument(String)
     case missingFolderPath
     case invalidCredentials(String)
+    case emptySelection(String)
 
     public var errorDescription: String? {
         switch self {
@@ -15,6 +16,8 @@ public enum CommandBuilderError: Error, Equatable, LocalizedError {
         case .missingFolderPath:
             return "Destination folder path is required when saving to Folder."
         case .invalidCredentials(let detail):
+            return detail
+        case .emptySelection(let detail):
             return detail
         }
     }
@@ -285,6 +288,7 @@ public enum CommandBuilder {
         url: String,
         passcode: String = "",
         select: String = "",
+        explicitSelection: Bool = false,
         folderPath: String = ""
     ) throws -> [String] {
         let safeURL = try validateTargetURL(url)
@@ -294,6 +298,9 @@ public enum CommandBuilder {
             args.append(contentsOf: ["--passcode", try validateFlagValue(cleanCode, field: "passcode")])
         }
         let cleanSelect = select.trimmingCharacters(in: .whitespacesAndNewlines)
+        if explicitSelection && cleanSelect.isEmpty {
+            throw CommandBuilderError.emptySelection("Explicit file selection cannot be empty.")
+        }
         if !cleanSelect.isEmpty {
             args.append(contentsOf: ["--select", try validateFlagValue(cleanSelect, field: "select")])
         }
@@ -311,18 +318,17 @@ public enum CommandBuilder {
 
     public static func buildPanLoginQRArguments(
         provider: String,
-        noPoll: Bool = true,
-        pollSessionID: String? = nil
+        stream: Bool = true,
+        noPoll: Bool = false
     ) throws -> [String] {
         let safeProvider = try validateFlagValue(provider, field: "provider")
         var args = ["pan", "login"]
-        if let pollID = pollSessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !pollID.isEmpty {
-            args.append(contentsOf: ["--poll", try validateFlagValue(pollID, field: "sessionID"), "--json"])
+        if noPoll {
+            args.append(contentsOf: ["--no-poll", "--json"])
+        } else if stream {
+            args.append(contentsOf: ["--qr-stream", "--json"])
         } else {
             args.append("--json")
-            if noPoll {
-                args.append("--no-poll")
-            }
         }
         args.append(contentsOf: ["--", safeProvider])
         return args
@@ -348,6 +354,7 @@ public enum CommandBuilder {
     public static func buildTorrentDownloadArguments(
         target: String,
         select: String = "",
+        explicitSelection: Bool = false,
         folderPath: String = ""
     ) throws -> [String] {
         let trimmed = try validateNoControlChars(target, field: "target")
@@ -356,6 +363,9 @@ public enum CommandBuilder {
         }
         var args = ["bt", "get", "--json"]
         let cleanSelect = select.trimmingCharacters(in: .whitespacesAndNewlines)
+        if explicitSelection && cleanSelect.isEmpty {
+            throw CommandBuilderError.emptySelection("Explicit torrent file selection cannot be empty.")
+        }
         if !cleanSelect.isEmpty {
             args.append(contentsOf: ["--select", try validateFlagValue(cleanSelect, field: "select")])
         }
@@ -418,16 +428,14 @@ public enum CommandBuilder {
     }
 
     public static func buildTelegramLoginQRArguments(
-        noPoll: Bool = true,
-        pollSessionID: String? = nil
-    ) throws -> [String] {
+        stream: Bool = true,
+        noPoll: Bool = false
+    ) -> [String] {
         var args = ["tg", "login", "--qr"]
-        if let pollID = pollSessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !pollID.isEmpty {
-            args.append(contentsOf: ["--poll", try validateFlagValue(pollID, field: "sessionID"), "--json"])
-            return args
-        }
         if noPoll {
             args.append("--no-poll")
+        } else if stream {
+            args.append("--qr-stream")
         }
         args.append("--json")
         return args
@@ -454,7 +462,8 @@ public enum CommandBuilder {
     }
 
     public static func buildBilibiliQRLoginArguments(
-        noPoll: Bool = true,
+        stream: Bool = true,
+        noPoll: Bool = false,
         pollSessionID: String? = nil
     ) throws -> [String] {
         var args = ["auth", "bilibili", "--qr"]
@@ -464,6 +473,8 @@ public enum CommandBuilder {
         }
         if noPoll {
             args.append("--no-poll")
+        } else if stream {
+            args.append("--qr-stream")
         }
         args.append("--json")
         return args

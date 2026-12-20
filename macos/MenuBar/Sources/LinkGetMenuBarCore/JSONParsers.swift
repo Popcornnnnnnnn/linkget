@@ -65,6 +65,7 @@ public enum JSONParsers {
 
     public struct QRInitPayload: Equatable, Sendable {
         public let qrURL: String
+        public let qrIsImage: Bool
         public let sessionID: String
         public let expiresIn: Int
         public let userCode: String
@@ -73,6 +74,7 @@ public enum JSONParsers {
 
         public init(
             qrURL: String,
+            qrIsImage: Bool = false,
             sessionID: String = "",
             expiresIn: Int = 180,
             userCode: String = "",
@@ -80,6 +82,7 @@ public enum JSONParsers {
             accountLabel: String = ""
         ) {
             self.qrURL = qrURL
+            self.qrIsImage = qrIsImage
             self.sessionID = sessionID
             self.expiresIn = expiresIn
             self.userCode = userCode
@@ -100,6 +103,101 @@ public enum JSONParsers {
         }
     }
 
+    public enum QRStreamEvent: Equatable, Sendable {
+        case qr(qrURL: String, qrIsImage: Bool, sessionID: String, expiresIn: Int, userCode: String)
+        case status(phase: QRPollingPhase, accountLabel: String, message: String)
+        case error(message: String)
+    }
+
+    public static func parseQRStreamLine(_ line: String) -> QRStreamEvent? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{"),
+              let data = trimmed.data(using: .utf8),
+              let dict = try? jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        let eventType = stringValue(dict["event"]).lowercased()
+        let accountDict = dict["account"] as? [String: Any]
+        let accountLabel = firstNonEmpty(
+            stringValue(dict["account_label"]),
+            stringValue(dict["uname"]),
+            stringValue(accountDict?["name"]),
+            stringValue(accountDict?["nickname"]),
+            stringValue(accountDict?["account_id"]),
+            stringValue(dict["mid"])
+        )
+        let message = LinkDetector.redactSensitive(firstNonEmpty(
+            stringValue(dict["error"]),
+            stringValue(dict["message"])
+        ))
+
+        switch eventType {
+        case "qr":
+            let qrURL = firstNonEmpty(
+                stringValue(dict["qr_url"]),
+                stringValue(dict["login_url"]),
+                stringValue(dict["url"])
+            )
+            let qrIsImage = boolValue(dict["qr_is_image"], default: false)
+            let sessionID = firstNonEmpty(
+                stringValue(dict["session_id"]),
+                stringValue(dict["qrcode_key"]),
+                stringValue(dict["auth_code"])
+            )
+            let expiresIn = intValue(dict["expires_in"]) ?? 180
+            let userCode = stringValue(dict["user_code"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return .qr(qrURL: qrURL, qrIsImage: qrIsImage, sessionID: sessionID, expiresIn: expiresIn, userCode: userCode)
+
+        case "status":
+            let rawStatus = stringValue(dict["status"]).lowercased()
+            let authenticated = boolValue(dict["authenticated"], default: false)
+            let phase: QRPollingPhase
+            if authenticated || rawStatus == "confirmed" || rawStatus == "authorized" || rawStatus == "connected" || rawStatus == "success" {
+                phase = .confirmed
+            } else if rawStatus == "scanned" || rawStatus == "confirming" {
+                phase = .scanned
+            } else if rawStatus == "expired" || rawStatus == "timeout" {
+                phase = .expired
+            } else if rawStatus == "failed" || rawStatus == "error" || rawStatus == "needs_2fa" || (dict["ok"] != nil && !boolValue(dict["ok"], default: true)) {
+                phase = .failed
+            } else {
+                phase = .waiting
+            }
+            return .status(phase: phase, accountLabel: accountLabel, message: message)
+
+        case "error":
+            return .error(message: message.isEmpty ? "QR login error" : message)
+
+        default:
+            let qrURL = firstNonEmpty(
+                stringValue(dict["qr_url"]),
+                stringValue(dict["login_url"]),
+                stringValue(dict["url"])
+            )
+            if !qrURL.isEmpty {
+                let qrIsImage = boolValue(dict["qr_is_image"], default: false)
+                let sessionID = firstNonEmpty(
+                    stringValue(dict["session_id"]),
+                    stringValue(dict["qrcode_key"]),
+                    stringValue(dict["auth_code"])
+                )
+                let expiresIn = intValue(dict["expires_in"]) ?? 180
+                let userCode = stringValue(dict["user_code"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                return .qr(qrURL: qrURL, qrIsImage: qrIsImage, sessionID: sessionID, expiresIn: expiresIn, userCode: userCode)
+            }
+            if dict["status"] != nil || dict["authenticated"] != nil {
+                if let poll = try? parseQRPollJSON(data) {
+                    return .status(phase: poll.phase, accountLabel: poll.accountLabel.isEmpty ? accountLabel : poll.accountLabel, message: poll.message)
+                }
+            }
+            if !message.isEmpty || (dict["ok"] != nil && !boolValue(dict["ok"], default: true)) {
+                return .error(message: message.isEmpty ? "QR login failed" : message)
+            }
+            return nil
+        }
+    }
+
     public static func parseQRInitJSON(_ data: Data) throws -> QRInitPayload {
         guard let dict = try jsonObject(with: data) as? [String: Any] else {
             throw JSONParseError.unexpectedShape("qr init payload must be an object")
@@ -109,6 +207,7 @@ public enum JSONParsers {
             stringValue(dict["login_url"]),
             stringValue(dict["url"])
         ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let qrIsImage = boolValue(dict["qr_is_image"], default: false)
         let sessionID = firstNonEmpty(
             stringValue(dict["session_id"]),
             stringValue(dict["qrcode_key"]),
@@ -119,6 +218,7 @@ public enum JSONParsers {
         let status = stringValue(dict["status"]).lowercased()
         let accountDict = dict["account"] as? [String: Any]
         let accountLabel = firstNonEmpty(
+            stringValue(dict["account_label"]),
             stringValue(dict["uname"]),
             stringValue(accountDict?["name"]),
             stringValue(accountDict?["nickname"]),
@@ -126,6 +226,7 @@ public enum JSONParsers {
         )
         return QRInitPayload(
             qrURL: qrURL,
+            qrIsImage: qrIsImage,
             sessionID: sessionID,
             expiresIn: expiresIn,
             userCode: userCode,
@@ -600,14 +701,28 @@ public enum JSONParsers {
         let passcode = parsedPasscode.isEmpty ? sourcePasscode.trimmingCharacters(in: .whitespacesAndNewlines) : parsedPasscode
         let shareTitle = firstNonEmpty(rawTitle, shareID, shareURL)
         let rawFiles = (dict["files"] ?? dict["entries"] ?? dict["items"]) as? [[String: Any]] ?? []
-        let files = rawFiles.enumerated().map { idx, row in
+        var nextFileSelectIndex = 1
+        let files = rawFiles.enumerated().map { idx, row -> CloudFileEntry in
             let name = stringValue(row["name"] ?? row["file_name"])
             let path = stringValue(row["path"] ?? row["full_path"])
+            let isDir = boolValue(row["is_dir"] ?? row["isdir"])
+            let rawIndex = intValue(row["index"]) ?? idx
+            let selectIdx: Int?
+            if isDir {
+                selectIdx = nil
+            } else if let explicit = intValue(row["select_index"]), explicit > 0 {
+                selectIdx = explicit
+                nextFileSelectIndex = max(nextFileSelectIndex + 1, explicit + 1)
+            } else {
+                selectIdx = nextFileSelectIndex
+                nextFileSelectIndex += 1
+            }
             return CloudFileEntry(
-                index: intValue(row["index"]) ?? (idx + 1),
+                index: rawIndex,
+                selectIndex: selectIdx,
                 name: name.isEmpty ? path : name,
                 path: path.isEmpty ? "/\(name)" : path,
-                isDir: boolValue(row["is_dir"] ?? row["isdir"]),
+                isDir: isDir,
                 sizeBytes: int64Value(row["size"] ?? row["size_bytes"]) ?? 0,
                 modifiedAt: stringValue(row["modified_at"] ?? row["mtime"])
             )
@@ -621,6 +736,10 @@ public enum JSONParsers {
         )
     }
 
+    public static func parseTorrentJSON(_ data: Data) throws -> TorrentInspectResult {
+        try parseTorrentInspectJSON(data)
+    }
+
     public static func parseTorrentInspectJSON(_ data: Data) throws -> TorrentInspectResult {
         guard let dict = try jsonObject(with: data) as? [String: Any] else {
             throw JSONParseError.unexpectedShape("torrent payload must be an object")
@@ -632,13 +751,24 @@ public enum JSONParsers {
         let noSeed = boolValue(inner["no_seed"] ?? inner["no_upload"], default: true)
         let rawFiles = (inner["files"] as? [[String: Any]]) ?? []
         var computedTotal: Int64 = 0
+        var nextFileSelectIndex = 1
         let files = rawFiles.enumerated().map { idx, row -> TorrentFileEntry in
             let size = int64Value(row["size"] ?? row["length"] ?? row["size_bytes"]) ?? 0
             computedTotal += size
             let path = stringValue(row["path"] ?? row["name"])
+            let rawIndex = intValue(row["index"]) ?? idx
+            let selectIdx: Int
+            if let explicit = intValue(row["select_index"]), explicit > 0 {
+                selectIdx = explicit
+                nextFileSelectIndex = max(nextFileSelectIndex + 1, explicit + 1)
+            } else {
+                selectIdx = nextFileSelectIndex
+                nextFileSelectIndex += 1
+            }
             return TorrentFileEntry(
-                index: intValue(row["index"]) ?? (idx + 1),
-                path: path.isEmpty ? "file-\(idx + 1)" : path,
+                index: rawIndex,
+                selectIndex: selectIdx,
+                path: path.isEmpty ? "file-\(selectIdx)" : path,
                 sizeBytes: size
             )
         }

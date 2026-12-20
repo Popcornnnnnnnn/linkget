@@ -208,25 +208,33 @@ struct CloudBtTgView: View {
 
                         VStack(spacing: 4) {
                             ForEach(filteredFiles) { file in
-                                let checked = model.selectedCloudFileIndices.contains(file.index)
+                                let selIdx = file.selectIndex
+                                let checked = selIdx.map { model.selectedCloudFileIndices.contains($0) } ?? false
                                 let expanded = model.expandedCloudFolders.contains(file.path)
                                 HStack(spacing: 10) {
-                                    // Checkbox click: select / deselect independently
-                                    Button {
-                                        if checked {
-                                            model.selectedCloudFileIndices.remove(file.index)
-                                        } else {
-                                            model.selectedCloudFileIndices.insert(file.index)
+                                    // Downloadable files toggle by 1-based `selectIndex`; directories cannot be selected directly
+                                    if let selIdx, !file.isDir {
+                                        Button {
+                                            if checked {
+                                                model.selectedCloudFileIndices.remove(selIdx)
+                                            } else {
+                                                model.selectedCloudFileIndices.insert(selIdx)
+                                            }
+                                        } label: {
+                                            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                                .font(.system(size: 12.5))
+                                                .foregroundStyle(checked ? palette.accent : palette.textSecondary)
+                                                .frame(width: 18, height: 18)
                                         }
-                                    } label: {
-                                        Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(checked ? palette.accent : palette.textSecondary)
+                                        .buttonStyle(.plain)
+                                    } else {
+                                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(palette.textTertiary)
                                             .frame(width: 18, height: 18)
                                     }
-                                    .buttonStyle(.plain)
 
-                                    // Row body: for folders, chevron/body enters or toggles folder; for files, toggles selection
+                                    // Row body: for folders, toggles folder disclosure; for files, toggles 1-based `selectIndex`
                                     Button {
                                         if file.isDir {
                                             if expanded {
@@ -234,11 +242,11 @@ struct CloudBtTgView: View {
                                             } else {
                                                 model.expandedCloudFolders.insert(file.path)
                                             }
-                                        } else {
+                                        } else if let selIdx {
                                             if checked {
-                                                model.selectedCloudFileIndices.remove(file.index)
+                                                model.selectedCloudFileIndices.remove(selIdx)
                                             } else {
-                                                model.selectedCloudFileIndices.insert(file.index)
+                                                model.selectedCloudFileIndices.insert(selIdx)
                                             }
                                         }
                                     } label: {
@@ -262,14 +270,9 @@ struct CloudBtTgView: View {
                                             }
                                             Spacer()
                                             if file.isDir {
-                                                HStack(spacing: 4) {
-                                                    Text(model.t(.dirLabel))
-                                                        .font(.system(size: 11))
-                                                        .foregroundStyle(palette.textSecondary)
-                                                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                                        .font(.system(size: 9.5, weight: .semibold))
-                                                        .foregroundStyle(palette.textSecondary)
-                                                }
+                                                Text(model.t(.dirLabel))
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(palette.textSecondary)
                                             } else {
                                                 Text(ByteFormatting.formatBytes(file.sizeBytes))
                                                     .font(.system(size: 11))
@@ -370,12 +373,14 @@ struct CloudBtTgView: View {
 
                         VStack(spacing: 4) {
                             ForEach(torrent.files) { file in
-                                let checked = model.selectedTorrentIndices.contains(file.index)
+                                let selIdx = file.selectIndex
+                                let checked = selIdx.map { model.selectedTorrentIndices.contains($0) } ?? false
                                 Button {
+                                    guard let selIdx else { return }
                                     if checked {
-                                        model.selectedTorrentIndices.remove(file.index)
+                                        model.selectedTorrentIndices.remove(selIdx)
                                     } else {
-                                        model.selectedTorrentIndices.insert(file.index)
+                                        model.selectedTorrentIndices.insert(selIdx)
                                     }
                                 } label: {
                                     HStack(spacing: 10) {

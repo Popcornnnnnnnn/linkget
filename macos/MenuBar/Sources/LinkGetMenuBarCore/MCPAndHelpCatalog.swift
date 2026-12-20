@@ -176,7 +176,7 @@ public enum HelpCatalog {
             categoryEN: "Accounts",
             titleZH: "微信视频号一键扫码登录",
             titleEN: "One-Click WeChat Channels QR Login",
-            summaryZH: "在「账号与引导」中微信扫码一次即可解析视频号，免抓包，凭据安全保存在本机钥匙串。",
+            summaryZH: "在「账号」中微信扫码一次即可解析视频号，无需额外工具，凭据安全保存在本机钥匙串。",
             summaryEN: "Scan once with WeChat in Accounts to save Channels videos without any browser DevTools.",
             commandExample: "linkget auth weixin --browser-login"
         ),

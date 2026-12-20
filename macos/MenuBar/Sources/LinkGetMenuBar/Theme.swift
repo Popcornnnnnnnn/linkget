@@ -73,7 +73,7 @@ struct LinkGetPalette: Equatable {
         sidebar: Color(hex: 0x0C0D10),
         sidebarActiveFill: Color.white.opacity(0.08),
         segmentedThumb: Color(hex: 0x2A2D38),
-        segmentedThumbBorder: Color.white.opacity(0.14),
+        segmentedThumbBorder: Color(hex: 0x5C6170),
         selectedCardFill: Color(hex: 0x5E6AD2).opacity(0.16),
         secondaryControlFill: Color(hex: 0x17191E),
         secondaryControlBorder: Color.white.opacity(0.10),
@@ -109,7 +109,7 @@ struct LinkGetPalette: Equatable {
         sidebar: Color(hex: 0xEFF1F5),
         sidebarActiveFill: Color.black.opacity(0.06),
         segmentedThumb: Color(hex: 0xFFFFFF),
-        segmentedThumbBorder: Color(hex: 0xCBD2DC),
+        segmentedThumbBorder: Color(hex: 0x9BA5B8),
         selectedCardFill: Color(hex: 0x5E6AD2).opacity(0.05),
         secondaryControlFill: Color(hex: 0xFFFFFF),
         secondaryControlBorder: Color(hex: 0xD5DAE2),
@@ -217,6 +217,54 @@ enum QRCodeRenderer {
         let transformed = outputImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         guard let cgImage = context.createCGImage(transformed, from: transformed.extent) else { return nil }
         return NSImage(cgImage: cgImage, size: NSSize(width: size, height: size))
+    }
+}
+
+struct RemoteQRImageView: View {
+    @Environment(\.displayScale) private var displayScale
+    let urlString: String
+    var size: CGFloat = 172
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
+
+    var body: some View {
+        Group {
+            if let url = URL(string: urlString),
+               let scheme = url.scheme?.lowercased(),
+               scheme == "https" || scheme == "http" {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .empty:
+                        ProgressView()
+                            .controlSize(.regular)
+                    case .success(let image):
+                        image
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                    case .failure:
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: size * 0.28))
+                            .foregroundStyle(Color.black.opacity(0.45))
+                    @unknown default:
+                        ProgressView()
+                            .controlSize(.regular)
+                    }
+                }
+            } else {
+                Image(systemName: "qrcode")
+                    .font(.system(size: size * 0.45))
+                    .foregroundStyle(Color.black.opacity(0.4))
+            }
+        }
+        .frame(width: size, height: size)
+        .padding(12)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                .strokeBorder(Color.black.opacity(0.10), lineWidth: hairline)
+        )
     }
 }
 
@@ -720,6 +768,7 @@ struct LinearEmptyState: View {
     @Environment(\.lgPalette) private var palette
     let symbol: String
     let message: String
+    var subtitle: String? = nil
 
     var body: some View {
         VStack(spacing: 8) {
@@ -727,9 +776,15 @@ struct LinearEmptyState: View {
                 .font(.system(size: 20, weight: .light))
                 .foregroundStyle(palette.textTertiary)
             Text(message)
-                .font(.system(size: 12))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(palette.textSecondary)
                 .multilineTextAlignment(.center)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(palette.textTertiary)
+                    .multilineTextAlignment(.center)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)

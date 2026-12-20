@@ -82,6 +82,7 @@ struct SettingsDoctorView: View {
                                 set: { model.setLaunchAtLogin($0) }
                             ))
                             .labelsHidden()
+                            .accessibilityLabel(model.t(.settingsLaunchAtLogin))
                             .toggleStyle(LinearSwitchToggleStyle(lang: model.lang))
                         }
 
@@ -112,6 +113,7 @@ struct SettingsDoctorView: View {
                                     }
                                 ))
                                 .labelsHidden()
+                                .accessibilityLabel(model.t(.settingsGlobalHotkey))
                                 .toggleStyle(LinearSwitchToggleStyle(lang: model.lang))
                             }
                         }
@@ -157,6 +159,7 @@ struct SettingsDoctorView: View {
                                 set: { model.state.settings.clipboardWatchEnabled = $0; model.saveSettings() }
                             ))
                             .labelsHidden()
+                            .accessibilityLabel(model.t(.settingsClipboardWatch))
                             .toggleStyle(LinearSwitchToggleStyle(lang: model.lang))
                         }
 
@@ -168,6 +171,7 @@ struct SettingsDoctorView: View {
                                 set: { model.state.settings.notificationsEnabled = $0; model.saveSettings() }
                             ))
                             .labelsHidden()
+                            .accessibilityLabel(model.t(.settingsNotifications))
                             .toggleStyle(LinearSwitchToggleStyle(lang: model.lang))
                         }
 
@@ -179,6 +183,7 @@ struct SettingsDoctorView: View {
                                 set: { model.state.settings.completionSoundEnabled = $0; model.saveSettings() }
                             ))
                             .labelsHidden()
+                            .accessibilityLabel(model.t(.settingsCompletionSound))
                             .toggleStyle(LinearSwitchToggleStyle(lang: model.lang))
                         }
                     }
@@ -254,6 +259,30 @@ struct SettingsDoctorView: View {
                                     .help(check.detail)
                                 }
                             }
+                        } else if model.cliLoadState == .failed && model.resolvedCLIPath == nil {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(palette.amberText)
+                                    .padding(.top, 1)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(model.t(.doctorEngineMissing))
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(palette.textPrimary)
+                                    Text(model.t(.doctorEngineMissingHint))
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(palette.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(11)
+                            .background(palette.amberSoft)
+                            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                                    .strokeBorder(palette.amber.opacity(0.35), lineWidth: hairline)
+                            )
                         } else {
                             HStack(spacing: 10) {
                                 Image(systemName: "stethoscope")
@@ -424,35 +453,44 @@ struct SettingsDoctorView: View {
 
     @ViewBuilder
     private var doctorStateBadge: some View {
-        switch model.doctorLoadState {
-        case .ready where model.doctorStatus?.healthy == true:
+        if model.doctorLoadState == .unknown && model.cliLoadState == .failed && model.resolvedCLIPath == nil {
             LinearPillBadge(
-                text: model.t(.doctorHealthy),
-                symbol: "checkmark.circle.fill",
-                tint: palette.greenText,
-                background: palette.greenSoft
-            )
-        case .checking:
-            LinearPillBadge(
-                text: model.t(.doctorChecking),
-                symbol: "clock",
-                tint: palette.accentText,
-                background: palette.accentSoft
-            )
-        case .failed, .ready:
-            LinearPillBadge(
-                text: model.t(.doctorNeedsAttention),
+                text: model.t(.doctorEngineMissing),
                 symbol: "exclamationmark.triangle.fill",
                 tint: palette.amberText,
                 background: palette.amberSoft
             )
-        case .unknown:
-            LinearPillBadge(
-                text: model.t(.doctorUnchecked),
-                symbol: "circle.dashed",
-                tint: palette.textSecondary,
-                background: palette.elevated
-            )
+        } else {
+            switch model.doctorLoadState {
+            case .ready where model.doctorStatus?.healthy == true:
+                LinearPillBadge(
+                    text: model.t(.doctorHealthy),
+                    symbol: "checkmark.circle.fill",
+                    tint: palette.greenText,
+                    background: palette.greenSoft
+                )
+            case .checking:
+                LinearPillBadge(
+                    text: model.t(.doctorChecking),
+                    symbol: "clock",
+                    tint: palette.accentText,
+                    background: palette.accentSoft
+                )
+            case .failed, .ready:
+                LinearPillBadge(
+                    text: model.t(.doctorNeedsAttention),
+                    symbol: "exclamationmark.triangle.fill",
+                    tint: palette.amberText,
+                    background: palette.amberSoft
+                )
+            case .unknown:
+                LinearPillBadge(
+                    text: model.t(.doctorUnchecked),
+                    symbol: "circle.dashed",
+                    tint: palette.textSecondary,
+                    background: palette.elevated
+                )
+            }
         }
     }
 

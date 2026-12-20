@@ -311,6 +311,17 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case mcpStdioReady
     case dropHintOneLine
     case networkProxySettings
+
+    // Round 4 Final Polish Keys
+    case libraryEmptyTitle
+    case libraryEmptySubtitle
+    case libraryGoToInbox
+    case inboxEmptyHint
+    case doneAction
+    case qrExpiredShort
+    case qrConfirmedShort
+    case doctorEngineMissing
+    case doctorEngineMissingHint
 }
 
 public enum L10n {
@@ -643,6 +654,16 @@ public enum L10n {
         .mcpStdioReady: "stdio 就绪",
         .dropHintOneLine: "支持拖入 .torrent 种子或二维码截图",
         .networkProxySettings: "网络代理设置",
+
+        .libraryEmptyTitle: "媒体库为空",
+        .libraryEmptySubtitle: "在收件箱粘贴链接即可保存媒体与离线文章",
+        .libraryGoToInbox: "前往收件箱",
+        .inboxEmptyHint: "复制链接后按 ⌥⌘L，或直接粘贴到上方",
+        .doneAction: "完成",
+        .qrExpiredShort: "已过期",
+        .qrConfirmedShort: "已授权",
+        .doctorEngineMissing: "缺少下载组件",
+        .doctorEngineMissingHint: "未检测到 linkget 下载组件。请先安装 linkget CLI，或在下方「高级与开发者工具」中指定路径后重新体检。",
     ]
 
     private static let enTable: [L10nKey: String] = [
@@ -906,5 +927,15 @@ public enum L10n {
         .mcpStdioReady: "stdio Ready",
         .dropHintOneLine: "Drop .torrent files or QR screenshots here",
         .networkProxySettings: "Network Proxy Settings",
+
+        .libraryEmptyTitle: "Your library is empty",
+        .libraryEmptySubtitle: "Paste a link in Inbox to save videos, articles, or AI notes",
+        .libraryGoToInbox: "Go to Inbox",
+        .inboxEmptyHint: "Copy any link and press ⌥⌘L, or paste above",
+        .doneAction: "Done",
+        .qrExpiredShort: "Expired",
+        .qrConfirmedShort: "Authorized",
+        .doctorEngineMissing: "Downloader Missing",
+        .doctorEngineMissingHint: "LinkGet CLI binary not found. Install it or set a custom path under Advanced & Developer Tools below, then click Run Check.",
     ]
 }

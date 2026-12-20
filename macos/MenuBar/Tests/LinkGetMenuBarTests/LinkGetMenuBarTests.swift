@@ -269,12 +269,16 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(weixinDiag.primaryActionSubtitle(lang: .zh), "通过腾讯元宝授权通道")
         XCTAssertEqual(weixinDiag.primaryActionSymbol, "qrcode")
         XCTAssertEqual(weixinDiag.badgeTitle(lang: .zh), "需要处理")
+        XCTAssertFalse(weixinDiag.plainReason.contains("免抓包"))
+        XCTAssertTrue(weixinDiag.plainReason.contains("无需额外工具"))
 
         let proxyDiag = ErrorDiagnoser.diagnose(rawError: "connection timed out", url: "https://www.youtube.com/watch?v=1", lang: .zh)
         XCTAssertEqual(proxyDiag.code, "proxy_overseas_timeout")
         XCTAssertEqual(proxyDiag.primaryActionLabel(lang: .zh), "打开代理设置")
         XCTAssertEqual(proxyDiag.primaryActionSymbol, "network")
         XCTAssertEqual(proxyDiag.badgeTitle(lang: .zh), "连接问题")
+        XCTAssertTrue(proxyDiag.steps.joined().contains("「设置」"))
+        XCTAssertFalse(proxyDiag.steps.joined().contains("设置与体检"))
         XCTAssertTrue(ErrorDiagnoser.all24Codes.contains("proxy_overseas_timeout"))
         XCTAssertFalse(ErrorDiagnoser.all24Codes.contains("proxy_gfw_timeout"))
 
@@ -557,44 +561,215 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertNil(session.summary)
     }
 
-    func testTwoStepQRLoginArgumentsParsersAndAuthLogoutArguments() throws {
-        // 2-step --no-poll + --poll <session_id> CLI commands
-        XCTAssertEqual(try CommandBuilder.buildBilibiliQRLoginArguments(noPoll: true), ["auth", "bilibili", "--qr", "--no-poll", "--json"])
-        XCTAssertEqual(try CommandBuilder.buildBilibiliQRLoginArguments(noPoll: false, pollSessionID: "bili_key_1"), ["auth", "bilibili", "--qr", "--poll", "bili_key_1", "--json"])
-        XCTAssertEqual(try CommandBuilder.buildPanLoginQRArguments(provider: "baidu", noPoll: true), ["pan", "login", "--json", "--no-poll", "--", "baidu"])
-        XCTAssertEqual(try CommandBuilder.buildPanLoginQRArguments(provider: "baidu", noPoll: false, pollSessionID: "sess_9"), ["pan", "login", "--poll", "sess_9", "--json", "--", "baidu"])
-        XCTAssertEqual(try CommandBuilder.buildTelegramLoginQRArguments(noPoll: true), ["tg", "login", "--qr", "--no-poll", "--json"])
-        XCTAssertEqual(try CommandBuilder.buildTelegramLoginQRArguments(noPoll: false, pollSessionID: "tg_s1"), ["tg", "login", "--qr", "--poll", "tg_s1", "--json"])
+    func testStreamingQRLoginArgumentsNDJSONParserAndAuthLogoutArguments() throws {
+        // Exact single-process streaming `--qr-stream --json` commands
+        XCTAssertEqual(try CommandBuilder.buildBilibiliQRLoginArguments(), ["auth", "bilibili", "--qr", "--qr-stream", "--json"])
+        XCTAssertEqual(try CommandBuilder.buildPanLoginQRArguments(provider: "baidu"), ["pan", "login", "--qr-stream", "--json", "--", "baidu"])
+        XCTAssertEqual(try CommandBuilder.buildPanLoginQRArguments(provider: "quark"), ["pan", "login", "--qr-stream", "--json", "--", "quark"])
+        XCTAssertEqual(CommandBuilder.buildTelegramLoginQRArguments(), ["tg", "login", "--qr", "--qr-stream", "--json"])
+
+        // Backwards-compatible non-streaming flags still valid
+        XCTAssertEqual(try CommandBuilder.buildBilibiliQRLoginArguments(stream: false, noPoll: true), ["auth", "bilibili", "--qr", "--no-poll", "--json"])
+        XCTAssertEqual(try CommandBuilder.buildBilibiliQRLoginArguments(stream: false, noPoll: false, pollSessionID: "bili_key_1"), ["auth", "bilibili", "--qr", "--poll", "bili_key_1", "--json"])
+        XCTAssertEqual(try CommandBuilder.buildPanLoginQRArguments(provider: "baidu", stream: false, noPoll: true), ["pan", "login", "--no-poll", "--json", "--", "baidu"])
+        XCTAssertEqual(CommandBuilder.buildTelegramLoginQRArguments(stream: false, noPoll: true), ["tg", "login", "--qr", "--no-poll", "--json"])
 
         // Real Sign Out command
         XCTAssertEqual(try CommandBuilder.buildAuthLogoutArguments(platform: "bilibili"), ["auth", "logout", "bilibili", "--json"])
         XCTAssertThrowsError(try CommandBuilder.buildAuthLogoutArguments(platform: "--all"))
 
-        // Parse Telegram `login_url` + `session_id`
-        let tgInitJSON = #"{"ok":true,"status":"waiting","session_id":"tg_123","login_url":"tg://login?token=abc","expires_in":60}"#.data(using: .utf8)!
-        let tgInit = try JSONParsers.parseQRInitJSON(tgInitJSON)
-        XCTAssertEqual(tgInit.qrURL, "tg://login?token=abc")
-        XCTAssertEqual(tgInit.sessionID, "tg_123")
-        XCTAssertEqual(tgInit.expiresIn, 60)
+        // Parse NDJSON stream events: Baidu image QR (`qr_is_image: true`) -> scanned -> confirmed
+        let baiduQRLine = #"{"event":"qr","provider":"baidu","status":"waiting","qr_url":"https://passport.baidu.com/v2/api/qrcode?sign=demo123","qr_is_image":true,"session_id":"bd_sess_1","expires_in":120}"#
+        let baiduEvent = JSONParsers.parseQRStreamLine(baiduQRLine)
+        XCTAssertEqual(baiduEvent, .qr(
+            qrURL: "https://passport.baidu.com/v2/api/qrcode?sign=demo123",
+            qrIsImage: true,
+            sessionID: "bd_sess_1",
+            expiresIn: 120,
+            userCode: ""
+        ))
+        let baiduSession = QRLoginSessionState(
+            platformKey: "baidu",
+            platformTitle: "Baidu Pan",
+            qrPayloadURL: "https://passport.baidu.com/v2/api/qrcode?sign=demo123",
+            qrIsImage: true,
+            sessionID: "bd_sess_1",
+            phase: .waiting,
+            remainingSeconds: 120
+        )
+        XCTAssertTrue(baiduSession.qrIsImage)
+        XCTAssertTrue(baiduSession.hasValidPayload)
 
-        // Parse Bilibili `url` + `qrcode_key`
+        // Parse NDJSON stream events: Telegram / Bilibili vector QR (`qr_is_image: false`)
+        let tgQRLine = #"{"event":"qr","provider":"telegram","status":"waiting","qr_url":"tg://login?token=abc","qr_is_image":false,"session_id":"tg_123","expires_in":60}"#
+        XCTAssertEqual(JSONParsers.parseQRStreamLine(tgQRLine), .qr(
+            qrURL: "tg://login?token=abc",
+            qrIsImage: false,
+            sessionID: "tg_123",
+            expiresIn: 60,
+            userCode: ""
+        ))
+
+        // Status transitions: scanned -> confirmed -> expired -> error
+        XCTAssertEqual(
+            JSONParsers.parseQRStreamLine(#"{"event":"status","provider":"bilibili","status":"scanned"}"#),
+            .status(phase: .scanned, accountLabel: "", message: "")
+        )
+        XCTAssertEqual(
+            JSONParsers.parseQRStreamLine(#"{"event":"status","provider":"bilibili","status":"confirmed","ok":true,"account_label":"CreatorVIP"}"#),
+            .status(phase: .confirmed, accountLabel: "CreatorVIP", message: "")
+        )
+        XCTAssertEqual(
+            JSONParsers.parseQRStreamLine(#"{"event":"status","provider":"baidu","status":"expired","ok":false}"#),
+            .status(phase: .expired, accountLabel: "", message: "")
+        )
+        let errEvent = JSONParsers.parseQRStreamLine(#"{"event":"error","provider":"telegram","status":"failed","ok":false,"error":"session failed SESSDATA=secret123"}"#)
+        if case .error(let msg) = errEvent {
+            XCTAssertFalse(msg.contains("secret123"))
+            XCTAssertTrue(msg.contains("<redacted>"))
+        } else {
+            XCTFail("Expected .error QRStreamEvent")
+        }
+
+        // Legacy QR init/poll parsers still work
         let biliInitJSON = #"{"ok":true,"url":"https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=qk77","qrcode_key":"qk77"}"#.data(using: .utf8)!
         let biliInit = try JSONParsers.parseQRInitJSON(biliInitJSON)
         XCTAssertEqual(biliInit.sessionID, "qk77")
-        XCTAssertTrue(biliInit.qrURL.contains("qrcode_key=qk77"))
-
-        // Parse QR poll transitions: waiting -> scanned -> confirmed / authorized
-        let pollScanned = try JSONParsers.parseQRPollJSON(#"{"ok":true,"status":"scanned"}"#.data(using: .utf8)!)
-        XCTAssertEqual(pollScanned.phase, .scanned)
-
-        let pollConfirmed = try JSONParsers.parseQRPollJSON(#"{"ok":true,"status":"authorized","authenticated":true,"uname":"CreatorVIP"}"#.data(using: .utf8)!)
-        XCTAssertEqual(pollConfirmed.phase, .confirmed)
-        XCTAssertEqual(pollConfirmed.accountLabel, "CreatorVIP")
+        XCTAssertFalse(biliInit.qrIsImage)
 
         // PikPak & Mega auth kinds must NEVER be fake QR
         let catalog = PlatformAccountStatus.defaultCatalog()
         XCTAssertEqual(catalog.first(where: { $0.key == "pikpak" })?.authKind, .accountSignIn)
         XCTAssertEqual(catalog.first(where: { $0.key == "mega" })?.authKind, .noLoginNeeded)
+    }
+
+    func testZeroBasedPanAndTorrentSelectionMappingAndExplicitSelectionGuard() throws {
+        // 1. Real 0-based Go `pan ls --json` fixture WITHOUT `select_index`:
+        //    index 0 = first file, index 1 = directory, index 2 = second file
+        let goZeroBasedPanJSON = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "command": "pan ls",
+          "provider": "baidu",
+          "share_id": "1ZeroBased",
+          "count": 3,
+          "items": [
+            {"index": 0, "name": "first.mp4", "path": "/first.mp4", "is_dir": false, "size": 1000},
+            {"index": 1, "name": "Subfolder", "path": "/Subfolder", "is_dir": true, "size": 0},
+            {"index": 2, "name": "second.pdf", "path": "/second.pdf", "is_dir": false, "size": 2000}
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let parsedPan = try JSONParsers.parsePanListJSON(
+            goZeroBasedPanJSON,
+            sourceURL: "https://pan.baidu.com/s/1ZeroBased",
+            sourcePasscode: "ab12"
+        )
+        XCTAssertEqual(parsedPan.files.count, 3)
+        XCTAssertEqual(parsedPan.files[0].index, 0)
+        XCTAssertEqual(parsedPan.files[0].selectIndex, 1)
+        XCTAssertNil(parsedPan.files[1].selectIndex) // Directory has nil selectIndex!
+        XCTAssertEqual(parsedPan.files[2].index, 2)
+        XCTAssertEqual(parsedPan.files[2].selectIndex, 2)
+
+        // Selecting file 0 -> `--select 1`
+        let file0Sel = Set([parsedPan.files[0].selectIndex].compactMap { $0 })
+        let panFile0Args = try CommandBuilder.buildPanDownloadArguments(
+            url: parsedPan.shareURL,
+            passcode: parsedPan.passcode,
+            select: ByteFormatting.compactIndexRange(file0Sel),
+            explicitSelection: true
+        )
+        XCTAssertEqual(panFile0Args, [
+            "pan", "get", "--json", "--passcode", "ab12", "--select", "1", "--", "https://pan.baidu.com/s/1ZeroBased",
+        ])
+
+        // Selecting files 0 & 1 (index 0 and index 2) -> `--select 1-2`
+        let bothFilesSel = Set([parsedPan.files[0].selectIndex, parsedPan.files[2].selectIndex].compactMap { $0 })
+        let panBothArgs = try CommandBuilder.buildPanDownloadArguments(
+            url: parsedPan.shareURL,
+            select: ByteFormatting.compactIndexRange(bothFilesSel),
+            explicitSelection: true
+        )
+        XCTAssertEqual(panBothArgs, [
+            "pan", "get", "--json", "--select", "1-2", "--", "https://pan.baidu.com/s/1ZeroBased",
+        ])
+
+        // Selecting file 1 (second file) -> `--select 2`
+        let file1Sel = Set([parsedPan.files[2].selectIndex].compactMap { $0 })
+        let panFile1Args = try CommandBuilder.buildPanDownloadArguments(
+            url: parsedPan.shareURL,
+            select: ByteFormatting.compactIndexRange(file1Sel),
+            explicitSelection: true
+        )
+        XCTAssertEqual(panFile1Args, [
+            "pan", "get", "--json", "--select", "2", "--", "https://pan.baidu.com/s/1ZeroBased",
+        ])
+
+        // Explicit `select_index` from Python JSON is preferred when present
+        let explicitPanJSON = """
+        {
+          "provider": "quark",
+          "items": [
+            {"index": 0, "name": "DirFirst", "path": "/DirFirst", "is_dir": true, "size": 0},
+            {"index": 1, "select_index": 1, "name": "alpha.mkv", "path": "/alpha.mkv", "is_dir": false, "size": 5000},
+            {"index": 2, "select_index": 2, "name": "beta.srt", "path": "/beta.srt", "is_dir": false, "size": 300}
+          ]
+        }
+        """.data(using: .utf8)!
+        let explicitPan = try JSONParsers.parsePanListJSON(explicitPanJSON, sourceURL: "https://pan.quark.cn/s/demo")
+        XCTAssertNil(explicitPan.files[0].selectIndex)
+        XCTAssertEqual(explicitPan.files[1].selectIndex, 1)
+        XCTAssertEqual(explicitPan.files[2].selectIndex, 2)
+
+        // 2. Real 0-based Go `bt inspect --json` fixture
+        let goZeroBasedBTJSON = """
+        {
+          "torrent": {
+            "name": "LinuxISO",
+            "info_hash": "deadbeef",
+            "files": [
+              {"index": 0, "path": "distro.iso", "size": 4096},
+              {"index": 1, "path": "SHA256SUMS", "size": 256}
+            ]
+          }
+        }
+        """.data(using: .utf8)!
+        let bt = try JSONParsers.parseTorrentJSON(goZeroBasedBTJSON)
+        XCTAssertEqual(bt.files[0].index, 0)
+        XCTAssertEqual(bt.files[0].selectIndex, 1)
+        XCTAssertEqual(bt.files[1].index, 1)
+        XCTAssertEqual(bt.files[1].selectIndex, 2)
+
+        let btFile0Args = try CommandBuilder.buildTorrentDownloadArguments(
+            target: "magnet:?xt=urn:btih:deadbeef",
+            select: ByteFormatting.compactIndexRange(Set([bt.files[0].selectIndex].compactMap { $0 })),
+            explicitSelection: true
+        )
+        XCTAssertEqual(btFile0Args, [
+            "bt", "get", "--json", "--select", "1", "--", "magnet:?xt=urn:btih:deadbeef",
+        ])
+
+        // 3. Empty explicit selection MUST throw (never silently omit --select and download ALL files!)
+        XCTAssertThrowsError(try CommandBuilder.buildPanDownloadArguments(
+            url: "https://pan.baidu.com/s/1ZeroBased",
+            select: ByteFormatting.compactIndexRange([0]),
+            explicitSelection: true
+        )) { error in
+            if case CommandBuilderError.emptySelection = error { return }
+            XCTFail("Expected emptySelection, got \(error)")
+        }
+
+        XCTAssertThrowsError(try CommandBuilder.buildTorrentDownloadArguments(
+            target: "magnet:?xt=urn:btih:deadbeef",
+            select: "",
+            explicitSelection: true
+        )) { error in
+            if case CommandBuilderError.emptySelection = error { return }
+            XCTFail("Expected emptySelection, got \(error)")
+        }
     }
 
     func testPanListPreservesSourceURLTaskReplaySnapshotCancelGuardAndRealHistoryFixture() throws {

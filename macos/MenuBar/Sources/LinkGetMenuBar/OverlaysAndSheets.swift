@@ -90,21 +90,25 @@ struct ErrorDiagnosisCardView: View {
                 .padding(.top, 2)
             }
 
-            // Consumer-first action row: concrete primary CTA + optional muted channel subtitle + quiet Dismiss
-            HStack(alignment: .center, spacing: 8) {
-                Button(action: onFix) {
-                    HStack(spacing: 5) {
-                        Image(systemName: card.primaryActionSymbol)
-                            .font(.system(size: 11))
-                        Text(card.primaryActionLabel(lang: lang))
-                            .lineLimit(1)
+            // Consumer-first action row: concrete primary CTA + quiet Dismiss, with channel caption subtly below
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .center, spacing: 8) {
+                    Button(action: onFix) {
+                        HStack(spacing: 5) {
+                            Image(systemName: card.primaryActionSymbol)
+                                .font(.system(size: 11))
+                            Text(card.primaryActionLabel(lang: lang))
+                                .lineLimit(1)
+                        }
                     }
-                }
-                .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+                    .buttonStyle(LinearPrimaryButtonStyle(compact: true))
 
-                if let onDismiss {
-                    Button(L10n.text(.dismissLater, lang: lang), action: onDismiss)
-                        .buttonStyle(LinearGhostButtonStyle(compact: true))
+                    if let onDismiss {
+                        Button(L10n.text(.dismissLater, lang: lang), action: onDismiss)
+                            .buttonStyle(LinearGhostButtonStyle(compact: true))
+                    }
+
+                    Spacer(minLength: 0)
                 }
 
                 if let sub = card.primaryActionSubtitle(lang: lang) {
@@ -113,8 +117,6 @@ struct ErrorDiagnosisCardView: View {
                         .foregroundStyle(palette.textTertiary)
                         .lineLimit(1)
                 }
-
-                Spacer(minLength: 0)
             }
 
             // Technical details + Copy Command neatly tucked inside DisclosureGroup
@@ -950,8 +952,8 @@ struct QRLoginSheetView: View {
                         .foregroundStyle(palette.textSecondary)
                 }
                 Spacer()
-                // Hide green "Keychain" pill during .loading & .failed so it never looks "already authenticated"
-                if session.phase == .waiting || session.phase == .scanned || session.phase == .confirmed {
+                // Show green Keychain pill ONLY on `.confirmed` (never mislead during `.waiting`/`.loading`/`.expired`/`.failed`)
+                if session.phase == .confirmed {
                     LinearPillBadge(
                         text: lang.isChinese ? "钥匙串加密" : "Keychain",
                         symbol: "lock.shield",
@@ -960,9 +962,7 @@ struct QRLoginSheetView: View {
                     )
                 } else {
                     LinearPillBadge(
-                        text: session.phase == .loading
-                            ? (lang.isChinese ? "连接中" : "Connecting")
-                            : (lang.isChinese ? "未连接" : "Not Connected"),
+                        text: headerNeutralBadgeText,
                         tint: palette.textSecondary,
                         background: palette.elevated
                     )
@@ -991,7 +991,7 @@ struct QRLoginSheetView: View {
                         .foregroundStyle(palette.textSecondary)
                 } else if session.phase == .confirmed, !session.accountLabel.isEmpty {
                     Text(session.accountLabel)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(palette.greenText)
                 } else if session.phase == .failed, !session.errorMessage.isEmpty {
                     Text(session.errorMessage)
@@ -1008,20 +1008,27 @@ struct QRLoginSheetView: View {
             .frame(minHeight: 34)
 
             HStack(spacing: 10) {
-                if session.phase == .expired || session.phase == .failed {
-                    Button(session.phase == .failed ? L10n.text(.retryAction, lang: lang) : L10n.text(.qrSimulateConfirm, lang: lang), action: onRefresh)
+                if session.phase == .confirmed {
+                    Spacer()
+                    Button(L10n.text(.doneAction, lang: lang), action: onClose)
                         .buttonStyle(LinearPrimaryButtonStyle(compact: true))
-                } else if session.phase == .waiting || session.phase == .scanned {
-                    Button(L10n.text(.qrSimulateConfirm, lang: lang), action: onRefresh)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    if session.phase == .expired || session.phase == .failed {
+                        Button(session.phase == .failed ? L10n.text(.retryAction, lang: lang) : L10n.text(.qrSimulateConfirm, lang: lang), action: onRefresh)
+                            .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+                    } else if session.phase == .waiting || session.phase == .scanned {
+                        Button(L10n.text(.qrSimulateConfirm, lang: lang), action: onRefresh)
+                            .buttonStyle(LinearGhostButtonStyle(compact: true))
+                    }
+
+                    Spacer()
+
+                    // Close is ALWAYS a quiet secondary button with cancelAction shortcut
+                    Button(L10n.text(.closeAction, lang: lang), action: onClose)
                         .buttonStyle(LinearGhostButtonStyle(compact: true))
+                        .keyboardShortcut(.cancelAction)
                 }
-
-                Spacer()
-
-                // Close is ALWAYS a quiet secondary button with cancelAction shortcut
-                Button(L10n.text(.closeAction, lang: lang), action: onClose)
-                    .buttonStyle(LinearGhostButtonStyle(compact: true))
-                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(isCompactCard ? 14 : 18)
@@ -1032,6 +1039,17 @@ struct QRLoginSheetView: View {
             RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous)
                 .strokeBorder(palette.borderHover, lineWidth: hairline)
         )
+    }
+
+    private var headerNeutralBadgeText: String {
+        switch session.phase {
+        case .loading: return lang.isChinese ? "连接中" : "Connecting"
+        case .waiting: return lang.isChinese ? "等待扫码" : "Waiting"
+        case .scanned: return lang.isChinese ? "已扫码" : "Scanned"
+        case .expired: return L10n.text(.qrExpiredShort, lang: lang)
+        case .failed: return lang.isChinese ? "未连接" : "Not Connected"
+        case .confirmed: return lang.isChinese ? "钥匙串加密" : "Keychain"
+        }
     }
 
     @ViewBuilder
@@ -1048,7 +1066,11 @@ struct QRLoginSheetView: View {
             }
         case .waiting, .scanned:
             if session.hasValidPayload {
-                QRCodeImageView(payload: session.qrPayloadURL, size: boxSide - 24)
+                if session.qrIsImage {
+                    RemoteQRImageView(urlString: session.qrPayloadURL, size: boxSide - 24)
+                } else {
+                    QRCodeImageView(payload: session.qrPayloadURL, size: boxSide - 24)
+                }
             } else {
                 qrPlaceholderBox(side: boxSide) {
                     Image(systemName: "exclamationmark.triangle")
@@ -1064,8 +1086,8 @@ struct QRLoginSheetView: View {
                 Image(systemName: "clock.badge.exclamationmark")
                     .font(.system(size: 28, weight: .light))
                     .foregroundStyle(palette.amberText)
-                Text(L10n.text(.qrStateExpired, lang: lang))
-                    .font(.system(size: 11.5, weight: .medium))
+                Text(L10n.text(.qrExpiredShort, lang: lang))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(palette.textPrimary)
                     .multilineTextAlignment(.center)
             }
@@ -1083,7 +1105,7 @@ struct QRLoginSheetView: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 36))
                     .foregroundStyle(palette.green)
-                Text(L10n.text(.qrStateConfirmed, lang: lang))
+                Text(L10n.text(.qrConfirmedShort, lang: lang))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(palette.textPrimary)
             }
