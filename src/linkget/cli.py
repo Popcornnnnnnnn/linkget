@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -3498,11 +3499,19 @@ def download(args, setup_results, records=None, media_consumer=None):
         elif folder:
             lib_paths = [str(folder / p.name) for p in files]
         lib_meta = _extract_naming_metadata(info_data, download_info, media_dir, site, media_records)
-        duration_vals = [
-            float(rec["duration"])
-            for rec in media_records
-            if isinstance(rec, dict) and isinstance(rec.get("duration"), (int, float)) and rec["duration"] >= 0
-        ]
+        duration_vals = []
+        for rec in media_records:
+            if not isinstance(rec, dict):
+                continue
+            raw_dur = rec.get("duration")
+            if isinstance(raw_dur, bool) or not isinstance(raw_dur, (int, float, str)):
+                continue
+            try:
+                val = float(raw_dur)
+            except ValueError:
+                continue
+            if math.isfinite(val) and val >= 0:
+                duration_vals.append(val)
         commands_wave2.record_download_best_effort(
             url,
             local_paths=lib_paths,

@@ -162,7 +162,7 @@ class LiveQaFixesTests(unittest.TestCase):
                 patch.object(cli, "find_tool", side_effect=lambda name: f"/fake/{name}"), \
                 patch.object(cli, "prepare_video", side_effect=fake_prepare_video), \
                 patch.object(cli, "run_process", side_effect=fake_run_process), \
-                patch.object(cli, "inspect_files", return_value=[{"file": "youtube_jNQXAC9IVRw.mp4", "kind": "video", "source": "primary", "bytes": 80, "duration": 19.0, "width": 320, "height": 240, "vcodec": "h264", "acodec": "aac"}]):
+                patch.object(cli, "inspect_files", return_value=[{"file": "youtube_jNQXAC9IVRw.mp4", "kind": "video", "source": "primary", "bytes": 80, "duration": "18.947483", "width": 320, "height": 240, "vcodec": "h264", "acodec": "aac"}]):
             code, out, err = _run_cli(
                 "https://www.youtube.com/watch?v=jNQXAC9IVRw",
                 "--folder", str(out_dir),
@@ -175,12 +175,12 @@ class LiveQaFixesTests(unittest.TestCase):
         payload = json.loads(out)
         self.assertTrue(payload["ok"])
         self.assertEqual(len(payload["saved_files"]), 1)
-        # Bug #5 check too: duration_seconds was recorded into LibraryDB!
+        # Bug #5 check too: numeric string duration from live ffprobe was parsed into LibraryDB!
         db = commands_wave2.open_library_db()
         try:
             items = db.search("", limit=10)
             self.assertEqual(len(items), 1)
-            self.assertEqual(items[0].duration_seconds, 19.0)
+            self.assertAlmostEqual(items[0].duration_seconds, 18.947483, places=5)
         finally:
             db.close()
 
