@@ -2888,14 +2888,18 @@ def download(args, setup_results, records=None, media_consumer=None):
                 if engine == "yt-dlp" and (save_cover_on or embed_cover_on):
                     video_stems = {p.stem for p in all_media_paths if p.suffix.lower() in VIDEO}
                     if video_stems:
-                        cover_sidecars = [
-                            p for p in all_media_paths
-                            if p.suffix.lower() in _COVER_IMAGE_EXTS and p.stem in video_stems
-                        ]
+                        cover_sidecars = sorted(
+                            p for p in media_dir.iterdir()
+                            if p.is_file() and p.suffix.lower() in _COVER_IMAGE_EXTS and p.stem in video_stems
+                        )
                         cover_set = set(cover_sidecars)
                         all_media_paths = [p for p in all_media_paths if p not in cover_set]
                 files = ownership.FileList(all_media_paths, transfers.proofs_for(all_media_paths))
-                allowed_extra_exts = {".json"} | (_SUBTITLE_EXTS if (save_subs_on or embed_subs_on) else set())
+                allowed_extra_exts = (
+                    {".json"}
+                    | (_SUBTITLE_EXTS if (save_subs_on or embed_subs_on) else set())
+                    | (_COVER_IMAGE_EXTS if (save_cover_on or embed_cover_on) else set())
+                )
                 unfinished = [path for path in media_dir.iterdir() if path.suffix.lower() not in accepted | allowed_extra_exts]
                 if unfinished:
                     raise RuntimeError("The download contains unsupported or incomplete files. Files have been kept for review.")
@@ -3046,10 +3050,21 @@ def download(args, setup_results, records=None, media_consumer=None):
                         updated_proofs.append(files.proof(path))
                 files = ownership.FileList(updated_paths, updated_proofs)
             if embed_subs_on and selected_sub_tracks:
+                subs_stage_dir = stage / "subs"
+                subs_stage_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
                 updated_paths, updated_proofs = [], []
                 for path in files:
                     if path.suffix.lower() in media_extras.SUBTITLE_CODEC_BY_CONTAINER:
-                        media_extras.embed_subtitles_into_video(path, selected_sub_tracks, ffmpeg_bin=tools.get("ffmpeg"))
+                        srt_paths = media_extras.save_subtitle_files(
+                            subs_stage_dir / path.name,
+                            selected_sub_tracks,
+                            overwrite=True,
+                        )
+                        embed_entries = [
+                            (srt_path, trk.lang, trk.name)
+                            for srt_path, trk in zip(srt_paths, selected_sub_tracks)
+                        ]
+                        media_extras.embed_subtitles_into_video(path, embed_entries, ffmpeg_bin=tools.get("ffmpeg"))
                         updated_paths.append(path)
                         updated_proofs.append(ownership.FileProof.observe(path))
                     else:

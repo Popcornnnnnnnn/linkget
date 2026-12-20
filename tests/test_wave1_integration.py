@@ -586,6 +586,89 @@ class Wave1IntegrationTests(unittest.TestCase):
                 mcp_server._call_tool(tool_name, tool_args)
             self.assertEqual(err.exception.code, -32602)
 
+    def test_embed_subs_normalizes_vtt_and_ttml_to_srt_and_accepts_avif_cover(self):
+        out_dir = self.root / "yt-subs-cover-out"
+        embedded_tracks_seen = []
+        embedded_covers_seen = []
+        saved_covers_seen = []
+
+        def fake_prepare(command, info_path, log, domain):
+            info_path.write_text(json.dumps({
+                "id": "dQw4w9WgXcQ",
+                "title": "Subtitled Demo",
+                "language": "en",
+                "duration": 10,
+                "width": 1280,
+                "height": 720,
+                "vcodec": "avc1.640028",
+                "acodec": "mp4a.40.2",
+            }))
+            return command
+
+        def fake_run_process(command, **kwargs):
+            out_template = Path(command[command.index("-o") + 1])
+            media_dir = out_template.parent
+            stem = "youtube_dQw4w9WgXcQ"
+            (media_dir / f"{stem}.mp4").write_bytes(b"video-bytes")
+            (media_dir / f"{stem}.avif").write_bytes(b"\x00\x00\x00\x1cftypavif")
+            (media_dir / f"{stem}.en.vtt").write_text(
+                "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<b>Hello VTT</b>\n",
+                encoding="utf-8",
+            )
+            (media_dir / f"{stem}.zh-Hans.ttml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+                '<p begin="00:00:01.000" end="00:00:03.500">你好字幕</p>'
+                '</div></body></tt>',
+                encoding="utf-8",
+            )
+            return CompletedProcess(command, 0, "", "")
+
+        def fake_embed_subs(video_path, srt_tracks, ffmpeg_bin=None):
+            for entry in srt_tracks:
+                srt_path, lang, _ = entry
+                self.assertEqual(Path(srt_path).suffix, ".srt")
+                self.assertTrue(Path(srt_path).is_file())
+                text = Path(srt_path).read_text(encoding="utf-8")
+                self.assertNotIn("WEBVTT", text)
+                self.assertNotIn("<tt", text)
+                self.assertIn("-->", text)
+                embedded_tracks_seen.append((lang, text))
+            return Path(video_path)
+
+        def fake_embed_cover(video_path, cover_path, ffmpeg_bin=None):
+            embedded_covers_seen.append(Path(cover_path).name)
+            return Path(video_path)
+
+        def fake_save_cover(cover_path, video_path, overwrite=False):
+            saved_covers_seen.append((Path(cover_path).name, Path(video_path).name))
+            return Path(video_path).with_suffix(".avif")
+
+        with patch.object(cli, "find_tool", side_effect=lambda name: f"/bin/{name}"), \
+                patch.object(cli, "prepare_video", side_effect=fake_prepare), \
+                patch.object(cli, "run_process", side_effect=fake_run_process), \
+                patch.object(cli.media_extras, "embed_subtitles_into_video", side_effect=fake_embed_subs), \
+                patch.object(cli.media_extras, "embed_cover_into_video", side_effect=fake_embed_cover), \
+                patch.object(cli.media_extras, "save_cover_image", side_effect=fake_save_cover), \
+                patch.object(cli, "inspect_files", side_effect=uninspected):
+            code, out, err = self.run_cli(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "--browser", "none",
+                "--folder", str(out_dir),
+                "--save-cover",
+                "--embed-cover",
+                "--embed-subs",
+                "--sub-langs", "zh,en",
+                "--json",
+            )
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual({lang for lang, _ in embedded_tracks_seen}, {"zh-Hans", "en"})
+        texts = dict(embedded_tracks_seen)
+        self.assertIn("Hello VTT", texts["en"])
+        self.assertIn("你好字幕", texts["zh-Hans"])
+        self.assertEqual(embedded_covers_seen, ["youtube_dQw4w9WgXcQ.avif"])
+        self.assertEqual(saved_covers_seen, [("youtube_dQw4w9WgXcQ.avif", "youtube_dQw4w9WgXcQ.mp4")])
+
 
 if __name__ == "__main__":
     unittest.main()
