@@ -242,6 +242,65 @@ def _annotate_pan_select_indices(items: list[dict[str, Any]]) -> list[dict[str, 
     return annotated
 
 
+def _annotate_pan_search_select_indices(
+    search_items: list[dict[str, Any]],
+    full_items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Map `pan search` matches to their true 1-based `select_index` in the full share list."""
+    full_files = [
+        item for item in _annotate_pan_select_indices(full_items)
+        if not item.get("is_dir") and isinstance(item.get("select_index"), int)
+    ]
+    full_has_ids = any(str(f.get("id") or "") for f in full_files)
+    full_has_paths = any(str(f.get("path") or "") for f in full_files)
+    used_positions: set[int] = set()
+
+    def _find_select_index(item: dict[str, Any]) -> int | None:
+        item_id = str(item.get("id") or "")
+        if item_id and full_has_ids:
+            for pos, cand in enumerate(full_files):
+                if pos not in used_positions and str(cand.get("id") or "") == item_id:
+                    used_positions.add(pos)
+                    return int(cand["select_index"])
+            return None
+
+        item_path = str(item.get("path") or "")
+        if item_path and full_has_paths:
+            for pos, cand in enumerate(full_files):
+                if pos not in used_positions and str(cand.get("path") or "") == item_path:
+                    used_positions.add(pos)
+                    return int(cand["select_index"])
+            return None
+
+        item_name = str(item.get("name") or "")
+        item_size = item.get("size")
+        if item_name:
+            if item_size is not None:
+                for pos, cand in enumerate(full_files):
+                    if pos not in used_positions and str(cand.get("name") or "") == item_name and cand.get("size") == item_size:
+                        used_positions.add(pos)
+                        return int(cand["select_index"])
+            for pos, cand in enumerate(full_files):
+                if pos not in used_positions and str(cand.get("name") or "") == item_name:
+                    used_positions.add(pos)
+                    return int(cand["select_index"])
+        return None
+
+    annotated: list[dict[str, Any]] = []
+    for raw in search_items:
+        item = dict(raw) if isinstance(raw, dict) else {}
+        if item.get("is_dir"):
+            item["select_index"] = None
+        else:
+            explicit = item.get("select_index")
+            if isinstance(explicit, int) and not isinstance(explicit, bool) and explicit > 0:
+                item["select_index"] = explicit
+            else:
+                item["select_index"] = _find_select_index(item)
+        annotated.append(item)
+    return annotated
+
+
 def _annotate_torrent_files(files: list[Any]) -> tuple[list[Any], dict[str, int]]:
     annotated: list[Any] = []
     path_map: dict[str, int] = {}
@@ -713,14 +772,24 @@ def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
             access_token=str(creds.get("access_token") or ""),
             account_id=str(creds.get("account_id") or ""),
         )
+        full_items: list[dict[str, Any]] = []
         if is_search:
             res = client.pan_search_files(args.url, args.keyword, **common)
             cmd_name = "pan search"
+            if res.get("items"):
+                try:
+                    full_res = client.pan_list_files(args.url, **common)
+                    full_items = list(full_res.get("items") or [])
+                except (pan_client.PanEngineError, RuntimeError):
+                    full_items = []
         else:
             res = client.pan_list_files(args.url, **common)
             cmd_name = "pan ls"
 
-    items = _annotate_pan_select_indices(list(res.get("items") or []))
+    if is_search:
+        items = _annotate_pan_search_select_indices(list(res.get("items") or []), full_items)
+    else:
+        items = _annotate_pan_select_indices(list(res.get("items") or []))
     payload = {
         "schema_version": agent_output.SCHEMA_VERSION,
         "ok": True,
@@ -738,7 +807,12 @@ def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
     else:
         for item in items:
             kind = "DIR " if item.get("is_dir") else "FILE"
-            label = "[DIR]" if item.get("is_dir") else f"[{item.get('select_index')}]"
+            if item.get("is_dir"):
+                label = "[DIR]"
+            elif item.get("select_index") is not None:
+                label = f"[{item['select_index']}]"
+            else:
+                label = "[-]"
             status(label, f"{kind} {item.get('name', '')} ({_format_size(item.get('size', 0))})")
     return 0
 

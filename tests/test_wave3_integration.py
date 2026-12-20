@@ -556,6 +556,52 @@ class Wave3PanIntegrationTests(unittest.TestCase):
                 self.assertEqual(code, 1, f"expected bt get failure for --select {bad_spec!r}")
                 self.assertFalse(json.loads(out)["ok"])
 
+    def test_pan_search_preserves_original_share_select_index(self):
+        mem_store = secure_store.SecretStore(
+            self.root / "settings" / "secrets",
+            key_provider=secure_store.MemoryKeyProvider(),
+            force_stdlib_crypto=True,
+        )
+
+        class FakeSearchClient:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return None
+
+            def pan_list_files(self, url, **kw):
+                return {
+                    "provider": "baidu",
+                    "share_id": "1ab",
+                    "items": [
+                        {"index": 0, "id": "101", "name": "A.mp4", "path": "/A.mp4", "size": 100, "is_dir": False},
+                        {"index": 1, "id": "102", "name": "B.mp4", "path": "/B.mp4", "size": 200, "is_dir": False},
+                    ],
+                }
+
+            def pan_search_files(self, url, keyword, **kw):
+                # Go handlePanSearchFiles renumbers matched subset starting from index=0.
+                return {
+                    "provider": "baidu",
+                    "share_id": "1ab",
+                    "keyword": keyword,
+                    "items": [
+                        {"index": 0, "id": "102", "name": "B.mp4", "path": "/B.mp4", "size": 200, "is_dir": False},
+                        {"index": 1, "id": "999", "name": "B.mp4", "path": "/sub/B.mp4", "size": 200, "is_dir": False},
+                    ],
+                }
+
+        with patch.object(commands_pan, "_open_pan_client", return_value=FakeSearchClient()), \
+                patch.object(commands_pan, "_secret_store", return_value=mem_store):
+            code, out, err = self.run_cli("pan", "search", "https://pan.baidu.com/s/1ab", "B", "--json")
+            self.assertEqual(code, 0, out + err)
+            items = json.loads(out)["items"]
+            self.assertEqual(len(items), 2)
+            self.assertEqual(items[0]["name"], "B.mp4")
+            self.assertEqual(items[0]["select_index"], 2)
+            self.assertIsNone(items[1]["select_index"])
+
 
 if __name__ == "__main__":
     unittest.main()

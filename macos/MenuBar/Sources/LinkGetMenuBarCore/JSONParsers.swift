@@ -744,12 +744,17 @@ public enum JSONParsers {
         guard let dict = try jsonObject(with: data) as? [String: Any] else {
             throw JSONParseError.unexpectedShape("torrent payload must be an object")
         }
-        let inner = (dict["torrent"] as? [String: Any]) ?? dict
-        let name = stringValue(inner["name"] ?? inner["title"])
-        let infoHash = stringValue(inner["info_hash"] ?? inner["infohash"])
-        let isPrivate = boolValue(inner["is_private"] ?? inner["private"])
-        let noSeed = boolValue(inner["no_seed"] ?? inner["no_upload"], default: true)
-        let rawFiles = (inner["files"] as? [[String: Any]]) ?? []
+        let outer = (dict["torrent"] as? [String: Any]) ?? dict
+        let inner = (outer["torrent"] as? [String: Any]) ?? outer
+        let policy = (outer["policy"] as? [String: Any]) ?? (dict["policy"] as? [String: Any])
+        let name = stringValue(inner["name"] ?? inner["title"] ?? outer["name"] ?? outer["title"] ?? dict["name"] ?? dict["title"])
+        let infoHash = stringValue(inner["info_hash"] ?? inner["infohash"] ?? outer["info_hash"] ?? outer["infohash"] ?? dict["info_hash"] ?? dict["infohash"])
+        let isPrivate = boolValue(inner["is_private"] ?? inner["private"] ?? outer["is_private"] ?? outer["private"] ?? policy?["private"] ?? dict["is_private"] ?? dict["private"])
+        let noSeed = boolValue(inner["no_seed"] ?? inner["no_upload"] ?? policy?["no_upload"] ?? outer["no_seed"] ?? outer["no_upload"] ?? dict["no_seed"] ?? dict["no_upload"], default: true)
+        let rawFiles = (inner["files"] as? [[String: Any]])
+            ?? (outer["files"] as? [[String: Any]])
+            ?? (dict["files"] as? [[String: Any]])
+            ?? []
         var computedTotal: Int64 = 0
         var nextFileSelectIndex = 1
         let files = rawFiles.enumerated().map { idx, row -> TorrentFileEntry in
@@ -772,7 +777,11 @@ public enum JSONParsers {
                 sizeBytes: size
             )
         }
-        let totalBytes = int64Value(inner["total_bytes"] ?? inner["total_size"]) ?? computedTotal
+        let totalBytes = int64Value(
+            inner["total_bytes"] ?? inner["total_size"] ?? inner["total_length"]
+                ?? outer["total_bytes"] ?? outer["total_size"] ?? outer["total_length"]
+                ?? dict["total_bytes"] ?? dict["total_size"] ?? dict["total_length"]
+        ) ?? computedTotal
         return TorrentInspectResult(
             name: name.isEmpty ? infoHash : name,
             infoHash: infoHash,
