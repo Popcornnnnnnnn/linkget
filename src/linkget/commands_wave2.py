@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 from dataclasses import asdict
+import io
 import json
 import os
 from pathlib import Path
@@ -146,6 +148,36 @@ def _setup_modes(args) -> None:
         runtime.set_json_mode(True)
 
 
+def _run_nested_cli(cli_mod, argv: list[str], *, capture_json: bool) -> tuple[int, dict | None]:
+    if not capture_json:
+        return cli_mod.main(argv), None
+    nested_argv = list(argv)
+    if "--json" not in nested_argv:
+        nested_argv.append("--json")
+    if "--non-interactive" not in nested_argv:
+        nested_argv.append("--non-interactive")
+    saved_modes = runtime.snapshot_modes()
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+            code = cli_mod.main(nested_argv)
+    finally:
+        runtime.restore_modes(saved_modes)
+    parsed = None
+    for line in reversed(out_buf.getvalue().splitlines()):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            candidate = json.loads(stripped)
+            if isinstance(candidate, dict):
+                parsed = candidate
+                break
+        except ValueError:
+            continue
+    return code, parsed
+
+
 def _entry_to_dict(entry: media_collections.CollectionEntry) -> dict:
     return {
         "index": entry.index,
@@ -226,13 +258,14 @@ def cmd_list(argv: list[str], cli_mod) -> int:
             keyword=args.keyword,
         )
         download_exit = None
+        download_result = None
         if args.download and filtered:
             batch_argv = ["batch", *[entry.url for entry in filtered]]
             if args.folder is not None:
                 batch_argv.extend(["--folder", str(args.folder)])
             if args.non_interactive or args.json:
                 batch_argv.append("--non-interactive")
-            download_exit = cli_mod.main(batch_argv)
+            download_exit, download_result = _run_nested_cli(cli_mod, batch_argv, capture_json=bool(args.json))
         payload = {
             "schema_version": agent_output.SCHEMA_VERSION,
             "ok": download_exit in (None, 0),
@@ -249,6 +282,8 @@ def cmd_list(argv: list[str], cli_mod) -> int:
         }
         if download_exit is not None:
             payload["download_exit_code"] = download_exit
+        if download_result is not None:
+            payload["download_result"] = download_result
         if args.json:
             agent_output.emit(payload)
         else:
@@ -476,6 +511,7 @@ def cmd_qr(argv: list[str], cli_mod) -> int:
         summary = qr_vision.summarize_qr_scan(payloads)
         supported = qr_vision.extract_supported_links(payloads)
         download_exit = None
+        download_result = None
         if args.download and supported:
             urls = [item.url for item in supported if item.url]
             if urls:
@@ -484,7 +520,7 @@ def cmd_qr(argv: list[str], cli_mod) -> int:
                     dl_argv.extend(["--folder", str(args.folder)])
                 if args.non_interactive or args.json:
                     dl_argv.append("--non-interactive")
-                download_exit = cli_mod.main(dl_argv)
+                download_exit, download_result = _run_nested_cli(cli_mod, dl_argv, capture_json=bool(args.json))
         payload = {
             "schema_version": agent_output.SCHEMA_VERSION,
             "ok": download_exit in (None, 0),
@@ -494,6 +530,8 @@ def cmd_qr(argv: list[str], cli_mod) -> int:
         }
         if download_exit is not None:
             payload["download_exit_code"] = download_exit
+        if download_result is not None:
+            payload["download_result"] = download_result
         if args.json:
             agent_output.emit(payload)
         else:
@@ -515,7 +553,7 @@ def cmd_history(argv: list[str]) -> int:
         description="List parsed and downloaded media items recorded in the local SQLite library.",
     )
     parser.add_argument("--site", help="Filter by site name")
-    parser.add_argument("--folder-name", dest="folder_name", help="Filter by custom folder name")
+    parser.add_argument("--folder-name", "--folder", dest="folder_name", help="Filter by custom folder name")
     parser.add_argument("--status", help="Filter by status (e.g. completed, parsed)")
     parser.add_argument("--limit", type=int, default=50, help="Maximum items to return (1-500)")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output on stdout")
@@ -555,7 +593,7 @@ def cmd_search(argv: list[str]) -> int:
     )
     parser.add_argument("query", help="Search query text")
     parser.add_argument("--site", help="Filter by site name")
-    parser.add_argument("--folder-name", dest="folder_name", help="Filter by custom folder name")
+    parser.add_argument("--folder-name", "--folder", dest="folder_name", help="Filter by custom folder name")
     parser.add_argument("--status", help="Filter by status")
     parser.add_argument("--limit", type=int, default=50, help="Maximum items to return (1-500)")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output on stdout")

@@ -1841,6 +1841,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
         parser.error("--danmaku-area, --danmaku-fps, and --keep-original require --danmaku ass|burn.")
     if args.trash_after_upload and not args.upload_gdrive:
         parser.error("--trash-after-upload requires --upload-gdrive.")
+    if args.trash_after_upload and args.photos:
+        parser.error("--trash-after-upload applies to folder downloads only, not --photos.")
     if args.clear_proxy and args.link != ["config"]:
         parser.error("--clear-proxy applies to linkget config only.")
     if args.proxy is not None and args.proxy.lower() not in {"direct", "none"}:
@@ -2703,6 +2705,8 @@ def download(args, setup_results, records=None, media_consumer=None):
         provided_item = load_douyin_page(page_data, url) if page_data else None
         if not audio_mode and not args.folder and sys.platform != "darwin":
             raise ValueError("Photos is available on macOS only. Use --folder to choose a destination.")
+        if not audio_mode and not args.folder and getattr(args, "trash_after_upload", False):
+            raise ValueError("--trash-after-upload applies to folder downloads only, not Photos imports.")
         save_cover_on = (media_consumer is None) and bool(getattr(args, "save_cover", False))
         embed_cover_on = (media_consumer is None) and bool(getattr(args, "embed_cover", False))
         save_subs_on = (media_consumer is None) and bool(getattr(args, "save_subs", False))
@@ -3370,7 +3374,19 @@ def download(args, setup_results, records=None, media_consumer=None):
                             media_extras.save_subtitle_files(dest_video, selected_sub_tracks)
                         if danmaku_mode == "ass" and danmaku_items:
                             danmaku_mod.save_danmaku_ass(danmaku_items, dest_video, options=danmaku_opts)
-                if getattr(args, "upload_gdrive", False):
+                if prepared:
+                    live_saved, live_skipped = save_pairs(prepared, folder / "Live Photos")
+                    evidence['paired_exports'] = len(live_saved) // 2
+                    status("Live exports", f"{len(live_saved) // 2} saved · {live_skipped // 2} duplicates")
+            else:
+                if prepared:
+                    saved, skipped = import_photos(files, args.date_now, dict(zip(download_info.live_pairs, prepared)))
+                else:
+                    saved, skipped = import_photos(files, args.date_now)
+            transfers.verify(files)
+            transfers.verify_outputs()
+            if getattr(args, "upload_gdrive", False):
+                if folder:
                     upload_targets = []
                     if current:
                         upload_targets = [
@@ -3386,17 +3402,14 @@ def download(args, setup_results, records=None, media_consumer=None):
                             site=site,
                             trash_after_upload=bool(getattr(args, "trash_after_upload", False)),
                         )
-                if prepared:
-                    live_saved, live_skipped = save_pairs(prepared, folder / "Live Photos")
-                    evidence['paired_exports'] = len(live_saved) // 2
-                    status("Live exports", f"{len(live_saved) // 2} saved · {live_skipped // 2} duplicates")
-            else:
-                if prepared:
-                    saved, skipped = import_photos(files, args.date_now, dict(zip(download_info.live_pairs, prepared)))
                 else:
-                    saved, skipped = import_photos(files, args.date_now)
-            transfers.verify(files)
-            transfers.verify_outputs()
+                    staged_targets = [Path(p) for p in files if Path(p).is_file()]
+                    if staged_targets:
+                        evidence["gdrive_uploads"] = commands_wave2.upload_files_to_gdrive(
+                            staged_targets,
+                            site=site,
+                            trash_after_upload=False,
+                        )
             if saved:
                 summary = f"{saved_description(saved)} · {format_size(sum(path.stat().st_size for path in saved))}"
             else:

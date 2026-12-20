@@ -508,6 +508,112 @@ class Wave2IntegrationTests(unittest.TestCase):
                 mcp_server._call_tool(tool_name, tool_args)
             self.assertEqual(err.exception.code, -32602)
 
+    def test_review_fixes_bili_subs_danmaku_photos_gdrive_folder_alias_and_single_json(self):
+        # 1) Bilibili --save-subs --sub-langs zh + --danmaku ass appends danmaku without duplicating
+        tools = {"yt-dlp": "/bin/yt-dlp", "ffmpeg": "/bin/ffmpeg", "deno": "/bin/deno"}
+        cmd = engines.command_for(
+            type("A", (), {"save_subs": True, "sub_langs": "zh", "danmaku": "ass"})(),
+            "https://www.bilibili.com/video/BV1xx",
+            "yt-dlp",
+            "bilibili.com",
+            self.root,
+            tools,
+        )
+        self.assertEqual(cmd[cmd.index("--sub-langs") + 1], "zh,danmaku")
+        cmd_dedup = engines.command_for(
+            type("A", (), {"save_subs": True, "sub_langs": "zh,danmaku", "danmaku": "ass"})(),
+            "https://www.bilibili.com/video/BV1xx",
+            "yt-dlp",
+            "bilibili.com",
+            self.root,
+            tools,
+        )
+        self.assertEqual(cmd_dedup[cmd_dedup.index("--sub-langs") + 1], "zh,danmaku")
+
+        # 2) --photos --upload-gdrive uploads staged files after Photos import; --trash-after-upload with --photos rejected
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            cli.main(["https://www.douyin.com/video/123456", "--photos", "--upload-gdrive", "--trash-after-upload"])
+        self.assertEqual(ctx.exception.code, 2)
+
+        def fake_douyin(url, media_dir, cookies, **kwargs):
+            (media_dir / "photo_vid.mp4").write_bytes(b"video-bytes")
+            return DownloadResult(expected_count=1, metadata={"title": "Photos GDrive"})
+
+        uploaded_calls = []
+
+        def fake_upload(paths, *, site="other", category="Media", trash_after_upload=False):
+            uploaded_calls.append(([Path(p).name for p in paths], site, trash_after_upload))
+            return [{"file_id": "gd-photo-1", "status": "uploaded"}]
+
+        with patch.object(cli.sys, "platform", "darwin"), \
+                patch.object(cli, "download_douyin", side_effect=fake_douyin), \
+                patch.object(cli, "import_photos", side_effect=lambda files, date: (list(files), 0)), \
+                patch.object(cli, "inspect_files", side_effect=uninspected), \
+                patch.object(commands_wave2, "upload_files_to_gdrive", side_effect=fake_upload):
+            code, out, err = self.run_cli(
+                "https://www.douyin.com/video/123456",
+                "--browser", "none",
+                "--photos",
+                "--upload-gdrive",
+                "--json",
+            )
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(uploaded_calls, [(["photo_vid.mp4"], "Douyin", False)])
+
+        # 3) history --folder and search --folder alias
+        code, out, err = self.run_cli("folders", "create", "MyTrips", "--json")
+        self.assertEqual(code, 0, out + err)
+        db = commands_wave2.open_library_db()
+        try:
+            item = db.record_download("https://example.com/trip", site="Douyin", title="Kyoto Autumn", folder="MyTrips")
+        finally:
+            db.close()
+        code, out, err = self.run_cli("history", "--folder", "MyTrips", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads(out)["items"][0]["id"], item.id)
+        code, out, err = self.run_cli("search", "Kyoto", "--folder", "MyTrips", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(json.loads(out)["items"][0]["id"], item.id)
+
+        # 4) list --download --json and qr --download --json emit strictly ONE valid JSON object on stdout
+        dl_dir = self.root / "nested-dl"
+        listing = media_collections.CollectionListing(
+            site="douyin",
+            kind="douyin_collection",
+            title="Nested List",
+            url="https://www.douyin.com/collection/1",
+            entries=[
+                media_collections.CollectionEntry(1, "v1", "Clip 1", "https://www.douyin.com/video/111", 10, "A"),
+            ],
+        )
+        with patch.object(commands_wave2, "_fetch_collection", return_value=listing), \
+                patch.object(cli, "download_douyin", side_effect=fake_douyin), \
+                patch.object(cli, "inspect_files", side_effect=uninspected):
+            code, out, err = self.run_cli(
+                "list", "https://www.douyin.com/collection/1",
+                "--download", "--folder", str(dl_dir), "--json",
+            )
+        self.assertEqual(code, 0, out + err)
+        list_payload = json.loads(out)  # Must parse as a single JSON document (no trailing second JSON!)
+        self.assertEqual(list_payload["command"], "list")
+        self.assertEqual(list_payload["download_exit_code"], 0)
+        self.assertEqual(list_payload["download_result"]["command"], "batch")
+
+        qr_img = self.root / "dl-qr.png"
+        qr_img.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        qr_payloads = [qr_vision.classify_qr_payload("https://www.douyin.com/video/222")]
+        with patch.object(qr_vision, "scan_qr_image", return_value=qr_payloads), \
+                patch.object(cli, "download_douyin", side_effect=fake_douyin), \
+                patch.object(cli, "inspect_files", side_effect=uninspected):
+            code, out, err = self.run_cli(
+                "qr", str(qr_img), "--download", "--folder", str(dl_dir), "--json",
+            )
+        self.assertEqual(code, 0, out + err)
+        qr_json = json.loads(out)  # Strictly ONE JSON document!
+        self.assertEqual(qr_json["command"], "qr")
+        self.assertEqual(qr_json["download_exit_code"], 0)
+        self.assertEqual(qr_json["download_result"]["command"], "download")
+
 
 if __name__ == "__main__":
     unittest.main()
