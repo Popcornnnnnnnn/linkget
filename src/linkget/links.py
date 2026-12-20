@@ -9,8 +9,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 if __package__:
     from .runtime import _batch, check_batch_cancelled
+    from . import weixin_channels
 else:
     from runtime import _batch, check_batch_cancelled
+    import weixin_channels
 
 MOBILE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"
 DOUYIN_HOSTS = {"douyin.com", "www.douyin.com", "v.douyin.com", "iesdouyin.com", "www.iesdouyin.com"}
@@ -190,6 +192,8 @@ def canonical_post(url):
         match = re.fullmatch(r"/i/article/(\d+)/?", parsed.path)
         if match:
             return f"https://x.com/i/article/{match[1]}"
+    elif weixin_channels.is_weixin_channels_url(url):
+        return weixin_channels.parse_channels_url(url).canonical_url
     video = single_video_target(parsed)
     return video[2] if video else None
 

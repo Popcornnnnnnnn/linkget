@@ -15,7 +15,7 @@ import time
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import accounts, agent_output, article_archive, article_image, cleanup, inspect_url, jobs, destinations, mcp_server, media_limits, preflight, recovery, staging, transfers, ownership, rendered_page, runtime, web_article, x_article
+    from . import accounts, agent_output, article_archive, article_image, cleanup, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from .runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from .output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
     from .batch import run_batch
@@ -36,7 +36,7 @@ if __package__:
     from .audio import AUDIO_FORMATS, prepare_audio
     from .live import prepare_pairs, save_pairs
 else:  # Homebrew launches this file directly.
-    import accounts, agent_output, article_archive, article_image, cleanup, inspect_url, jobs, destinations, mcp_server, media_limits, preflight, recovery, staging, transfers, ownership, rendered_page, runtime, web_article, x_article
+    import accounts, agent_output, article_archive, article_image, cleanup, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, preflight, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
     from batch import run_batch
@@ -877,10 +877,356 @@ def download_article_target(args, target, setup_results, evidence, started, *, p
     return 0
 
 
+_SUBTITLE_EXTS = {".srt", ".vtt", ".ttml", ".srv3", ".ass", ".lrc"}
+_COVER_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
+
+
+def _validate_filename_template(template):
+    if not isinstance(template, str) or not template.strip():
+        raise ValueError("--filename-template must be a non-empty template or preset name.")
+    cleaned = template.strip()
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("--filename-template must not contain control characters.")
+    if cleaned.startswith("-"):
+        raise ValueError("--filename-template must not start with '-'.")
+    resolved = naming.FILENAME_TEMPLATES.get(cleaned, cleaned)
+    naming.render_filename(
+        resolved,
+        {"title": "sample", "author": "author", "site": "site", "quality": "1080p", "date": "20260101", "id": "1"},
+        "mp4",
+    )
+    return cleaned
+
+
+def _validate_codec_value(codec):
+    return quality_mod.QualityPreference(codec=codec).codec
+
+
+def _validate_bounded_int(value, flag_name, low=1, high=32):
+    if isinstance(value, bool) or not isinstance(value, int) or not (low <= value <= high):
+        raise ValueError(f"{flag_name} must be an integer between {low} and {high}.")
+    return value
+
+
+def _parse_sub_langs_list(raw):
+    if not raw:
+        return ("zh", "orig")
+    parts = tuple(part.strip() for part in str(raw).split(",") if part.strip())
+    return parts or ("zh", "orig")
+
+
+def _apply_download_config_defaults(args):
+    """Apply persisted personal defaults only when a CLI flag was omitted."""
+    prefs = accounts.preferences()
+    if getattr(args, "subfolder", None) is None and isinstance(prefs.get("subfolder"), str):
+        args.subfolder = prefs["subfolder"]
+    if getattr(args, "filename_template", None) is None and isinstance(prefs.get("filename_template"), str):
+        args.filename_template = prefs["filename_template"]
+    if getattr(args, "codec", None) is None and isinstance(prefs.get("codec"), str):
+        args.codec = prefs["codec"]
+    if getattr(args, "connections", None) is None and isinstance(prefs.get("connections"), int):
+        args.connections = prefs["connections"]
+    if getattr(args, "fragment_threads", None) is None and isinstance(prefs.get("fragment_threads"), int):
+        args.fragment_threads = prefs["fragment_threads"]
+    if getattr(args, "embed_cover", None) is None:
+        args.embed_cover = bool(prefs.get("embed_cover", False))
+    if getattr(args, "save_subs", None) is None:
+        args.save_subs = bool(prefs.get("save_subs", False))
+    if getattr(args, "embed_subs", None) is None:
+        args.embed_subs = bool(prefs.get("embed_subs", False))
+
+
+def _has_download_extra_flags(args):
+    return bool(
+        args.connections is not None or args.fragment_threads is not None or args.no_pcdn
+        or args.quality is not None or args.codec is not None or args.no_hdr
+        or args.clip_accurate or args.save_cover or args.embed_cover is not None
+        or args.save_subs is not None or args.sub_langs is not None or args.embed_subs is not None
+        or args.gif or args.gif_max_size is not None or args.gif_original
+        or args.items is not None or args.subfolder is not None or args.filename_template is not None
+        or args.sniff
+    )
+
+
+def _run_sniff_command(args, parser):
+    target = " ".join(args.link[1:]).strip()
+    if not target:
+        parser.error("Use linkget sniff URL [--no-dynamic] [--json].")
+    if (args.photos or args.date_now or args.live_photos or args.report
+            or args.jobs is not None or args.verify or args.item is not None
+            or args.redownload or args.folder is not None or args.page_data is not None
+            or args.audio or args.article or args.no_assets or args.video
+            or args.save_as is not None or args.browser != "auto" or args.profile is not None
+            or args.rendered_backend is not None or _has_download_extra_flags(args)):
+        parser.error("Use --no-dynamic, --json, or --non-interactive with linkget sniff.")
+    try:
+        target_url = single_url(target)
+        result = sniffer.sniff_page(target_url, allow_dynamic=not bool(getattr(args, "no_dynamic", False)))
+        payload = {
+            "schema_version": agent_output.SCHEMA_VERSION,
+            "ok": True,
+            "command": "sniff",
+            **result.to_dict(),
+        }
+        if args.json:
+            agent_output.emit(payload)
+        else:
+            status("Page", sniffer.redact_url(result.page_url))
+            status("Streams", str(len(result.media)))
+            if result.drm_detected:
+                status("DRM", result.drm_reason or "DRM-protected stream detected", "33")
+            for idx, item in enumerate(result.media, 1):
+                detail_parts = [item.kind.upper()]
+                if item.resolution:
+                    detail_parts.append(item.resolution)
+                if item.codec:
+                    detail_parts.append(item.codec)
+                if item.is_ad_or_preview:
+                    detail_parts.append("preview/ad")
+                detail_parts.append(sniffer.redact_url(item.url))
+                status(f"Media {idx}", " · ".join(detail_parts))
+            for err in result.errors:
+                status("Warning", err, "33", stream=sys.stderr)
+        return 0
+    except (OSError, ValueError, RuntimeError) as error:
+        if args.json:
+            agent_output.emit(agent_output.error_payload("sniff", error))
+        else:
+            report_failure(error)
+        return 1
+
+
+def _download_weixin_channels(url, media_dir, args):
+    hy_token = os.environ.get("LINKGET_YUANBAO_HY_TOKEN")
+    feed = weixin_channels.extract_channels_feed(url, hy_token=hy_token)
+    connections = getattr(args, "connections", None) or fastdl.DEFAULT_CONNECTIONS
+    metadata = {
+        "title": feed.title or feed.description or feed.feed_id,
+        "author": feed.author,
+        "uploader": feed.author,
+        "id": feed.feed_id,
+        "dedup_id": feed.dedup_id,
+        "cover_url": feed.cover_url,
+    }
+    if feed.created_at is not None:
+        metadata["timestamp"] = feed.created_at
+    if feed.media_type == "gallery" and feed.photos:
+        selected = naming.select_gallery_items(feed.photos, getattr(args, "items", None))
+        for idx, photo in selected:
+            ext = Path(urlsplit(photo.url).path).suffix.lower()
+            if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic"}:
+                ext = ".jpg"
+            dest = media_dir / f"channels_{feed.feed_id}_{idx:03d}{ext}"
+            fastdl.download_file(photo.url, dest, connections=connections, register_ownership=True)
+        return DownloadResult(expected_count=len(selected), metadata=metadata)
+    if not feed.video_formats:
+        raise RuntimeError("WeChat Channels returned no downloadable video or photo formats.")
+    chosen = feed.video_formats[0]
+    req_quality = getattr(args, "quality", None)
+    req_codec = getattr(args, "codec", None)
+    no_hdr = bool(getattr(args, "no_hdr", False))
+    if req_quality is not None or req_codec is not None or no_hdr:
+        raw_fmts = [
+            {
+                "format_id": fmt.format_id,
+                "url": fmt.url,
+                "vcodec": fmt.codec if fmt.codec != "unknown" else "avc1",
+                "acodec": "mp4a",
+                "width": fmt.width,
+                "height": fmt.height,
+                "tbr": fmt.bitrate_kbps,
+                "filesize": fmt.filesize_bytes,
+                "ext": "mp4",
+            }
+            for fmt in feed.video_formats
+        ]
+        options = quality_mod.normalize_formats(raw_fmts)
+        pref = quality_mod.QualityPreference(
+            quality=req_quality or "best",
+            codec=req_codec or "compat",
+            allow_hdr=not no_hdr,
+        )
+        selected_opt = quality_mod.select_format(options, pref)
+        if selected_opt is not None:
+            chosen = next((fmt for fmt in feed.video_formats if fmt.format_id == selected_opt.format_id), chosen)
+    dest = media_dir / f"channels_{feed.feed_id}.mp4"
+    fastdl.download_file(chosen.url, dest, connections=connections, register_ownership=True)
+    return DownloadResult(expected_count=1, metadata=metadata)
+
+
+def _download_sniffed_media(url, media_dir, args):
+    result = sniffer.sniff_page(url, allow_dynamic=not bool(getattr(args, "no_dynamic", False)))
+    candidates = [item for item in result.media if not item.is_drm and not item.is_ad_or_preview]
+    if not candidates:
+        candidates = [item for item in result.media if not item.is_drm]
+    if not candidates:
+        if result.drm_detected:
+            raise ValueError(result.drm_reason or "DRM-protected media is not supported.")
+        raise RuntimeError("No downloadable media streams were detected on this page.")
+    kind_priority = {"video": 0, "hls": 1, "audio": 2, "dash": 3}
+    chosen = min(candidates, key=lambda item: kind_priority.get(item.kind, 9))
+    connections = getattr(args, "connections", None) or fastdl.DEFAULT_CONNECTIONS
+    fragment_threads = getattr(args, "fragment_threads", None) or 8
+    stem = naming.sanitize_path_component(urlsplit(url).hostname or "sniffed")
+    if chosen.kind == "hls":
+        dest = media_dir / f"{stem}_sniffed.ts"
+        hls_fix.fetch_hls_segments(
+            chosen.url,
+            output_path=dest,
+            threads=fragment_threads,
+            headers=chosen.headers,
+            register_ownership=True,
+        )
+        return DownloadResult(expected_count=1, metadata={"title": stem})
+    if chosen.kind == "dash":
+        raise ValueError("DASH manifest detected; retry with --video to let yt-dlp assemble DASH streams.")
+    ext = f".{chosen.ext.lstrip('.')}" if chosen.ext else (".m4a" if chosen.kind == "audio" else ".mp4")
+    dest = media_dir / f"{stem}_sniffed{ext}"
+    fastdl.download_file(
+        chosen.url,
+        dest,
+        connections=connections,
+        headers=chosen.headers,
+        register_ownership=True,
+    )
+    return DownloadResult(expected_count=1, metadata={"title": stem})
+
+
+def _clip_accurate_files(files, live_pairs, output_dir, *, clip, ffmpeg, ffprobe):
+    if not ffmpeg:
+        raise RuntimeError("Frame-accurate clipping requires ffmpeg.")
+    start, end = clip
+    transfers.verify(files)
+    motion = {name for _, name in (live_pairs or [])}
+    av_extensions = VIDEO | AUDIO
+    has_av = any(Path(path).suffix.lower() in av_extensions and Path(path).name not in motion for path in files)
+    if not has_av:
+        raise ValueError("--clip applies to audio and video media, not image-only posts.")
+    dest_dir = Path(output_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    out_paths, out_proofs, used_names = [], [], set()
+    for path in files:
+        src = Path(path)
+        if src.name in motion or src.suffix.lower() not in av_extensions:
+            if src.name not in motion:
+                out_paths.append(src)
+                out_proofs.append(files.proof(src) if isinstance(files, ownership.FileList) else ownership.FileProof.observe(src))
+            continue
+        candidate_name = src.name
+        suffix_idx = 1
+        while candidate_name in used_names or (dest_dir / candidate_name).exists():
+            candidate_name = f"{src.stem}-{suffix_idx}{src.suffix}"
+            suffix_idx += 1
+        used_names.add(candidate_name)
+        dest = dest_dir / candidate_name
+        quality_mod.run_ffmpeg_clip(
+            ffmpeg,
+            src,
+            dest,
+            start,
+            end,
+            accurate=True,
+            ffprobe_bin=ffprobe,
+        )
+        dest.chmod(0o600)
+        out_paths.append(dest)
+        out_proofs.append(ownership.FileProof.observe(dest))
+    transfers.verify(files)
+    return ownership.FileList(out_paths, out_proofs)
+
+
+def _collect_subtitle_tracks(sub_files, info_data, args):
+    if not sub_files:
+        return []
+    tracks = []
+    for sub_path in sorted(sub_files):
+        ext = sub_path.suffix.lower().lstrip(".")
+        stem = sub_path.stem
+        lang = stem.rsplit(".", 1)[-1] if "." in stem else "und"
+        try:
+            content = sub_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        tracks.append(media_extras.SubtitleTrack(lang=lang, content=content, path=sub_path, ext=ext))
+    if not tracks:
+        return []
+    cfg = media_extras.SubtitleConfig(
+        save_subs=bool(getattr(args, "save_subs", False)),
+        langs=_parse_sub_langs_list(getattr(args, "sub_langs", None)),
+        embed_subs=bool(getattr(args, "embed_subs", False)),
+    )
+    orig_lang = info_data.get("language") if isinstance(info_data, dict) else None
+    selected = media_extras.select_subtitle_tracks(tracks, cfg, original_lang=orig_lang)
+    return selected or tracks
+
+
+def _extract_naming_metadata(info_data, download_info, media_dir, site, media_records):
+    meta = {}
+    if isinstance(download_info.metadata, dict):
+        meta.update(download_info.metadata)
+    if isinstance(info_data, dict):
+        meta.update(info_data)
+    if not meta.get("title") or not meta.get("author"):
+        for sidecar in sorted(media_dir.glob("*.json")):
+            try:
+                parsed = json.loads(sidecar.read_text(errors="replace"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(parsed, dict):
+                for key in ("title", "author", "uploader", "channel", "artist", "id", "upload_date", "date"):
+                    if not meta.get(key) and parsed.get(key):
+                        meta[key] = parsed[key]
+    author = (
+        meta.get("author")
+        or meta.get("uploader")
+        or meta.get("channel")
+        or meta.get("artist")
+        or (meta.get("user", {}).get("name") if isinstance(meta.get("user"), dict) else None)
+    )
+    quality_label = None
+    for rec in media_records or ():
+        if rec.get("height"):
+            quality_label = f"{rec['height']}p"
+            break
+    return {
+        "title": meta.get("title") or meta.get("fulltitle") or meta.get("description") or site,
+        "author": author,
+        "site": site,
+        "quality": quality_label,
+        "date": meta.get("upload_date") or meta.get("date"),
+        "id": meta.get("id") or meta.get("tweet_id"),
+    }
+
+
+def _apply_filename_template(files, template_spec, stage_dir, metadata):
+    tpl = naming.FILENAME_TEMPLATES.get(template_spec, template_spec)
+    stage_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    total = len(files)
+    new_paths, new_proofs = [], []
+    for idx, src in enumerate(files, 1):
+        source_proof = files.proof(src) if isinstance(files, ownership.FileList) else ownership.FileProof.observe(src)
+        ext = src.suffix.lstrip(".") or "bin"
+        rendered = naming.render_filename(
+            tpl,
+            metadata,
+            ext,
+            index=idx if total > 1 else None,
+            total=total if total > 1 else None,
+        )
+        target = naming.allocate_unique_path(stage_dir, rendered)
+        copied = ownership.copy(source_proof, target, copier=shutil.copyfileobj)
+        new_paths.append(copied.path)
+        new_proofs.append(copied)
+    return ownership.FileList(new_paths, new_proofs)
+
+
 def configure(args, parser):
     if (args.link != ["config"] or args.browser != "auto" or args.profile or args.date_now
-            or args.rendered_backend or args.live_photos or args.report or args.article or args.no_assets):
-        parser.error("Use linkget config, linkget config --photos, linkget config --folder [PATH], linkget config --audio-folder [PATH], or linkget config --article-folder [PATH].")
+            or args.rendered_backend or args.live_photos or args.report or args.article or args.no_assets
+            or args.quality is not None or args.no_hdr or args.clip_accurate or args.save_cover
+            or args.sub_langs is not None or args.gif or args.gif_max_size is not None or args.gif_original
+            or args.items is not None or args.no_pcdn or args.sniff or args.no_dynamic):
+        parser.error("Use linkget config with --photos, --folder, --audio-folder, --article-folder, --reader-browser, --subfolder, --filename-template, --codec, --connections, --fragment-threads, --embed-cover, --save-subs, or --embed-subs.")
     if args.photos:
         setting = {"mode": "photos"}
     elif args.folder is True:
@@ -928,6 +1274,22 @@ def configure(args, parser):
         changes["reader_browser"] = args.reader_browser
     if args.x_article_photos is not None:
         changes["x_article_photos"] = args.x_article_photos
+    if args.subfolder is not None:
+        changes["subfolder"] = args.subfolder
+    if args.filename_template is not None:
+        changes["filename_template"] = _validate_filename_template(args.filename_template)
+    if args.codec is not None:
+        changes["codec"] = _validate_codec_value(args.codec)
+    if args.connections is not None:
+        changes["connections"] = _validate_bounded_int(args.connections, "--connections")
+    if args.fragment_threads is not None:
+        changes["fragment_threads"] = _validate_bounded_int(args.fragment_threads, "--fragment-threads")
+    if args.embed_cover is not None:
+        changes["embed_cover"] = args.embed_cover
+    if args.save_subs is not None:
+        changes["save_subs"] = args.save_subs
+    if args.embed_subs is not None:
+        changes["embed_subs"] = args.embed_subs
     if changes:
         accounts.set_preferences(**changes)
     description = {"photos": "Photos", "cwd": "Current folder (where you run linkget)", "folder": setting.get("path")}[setting["mode"]]
@@ -946,6 +1308,14 @@ def configure(args, parser):
     status("Article default", article_description)
     preferences = accounts.preferences()
     x_article_photos = preferences.get("x_article_photos") is True
+    subfolder_pref = preferences.get("subfolder", "none")
+    filename_template_pref = preferences.get("filename_template")
+    codec_pref = preferences.get("codec")
+    connections_pref = preferences.get("connections")
+    fragment_threads_pref = preferences.get("fragment_threads")
+    embed_cover_pref = preferences.get("embed_cover") is True
+    save_subs_pref = preferences.get("save_subs") is True
+    embed_subs_pref = preferences.get("embed_subs") is True
     choice = rendered_page.selection()
     sources = preferences.get('sources', {})
     names = sorted({value.split('/', 1)[0].split(':', 1)[0] for value in sources.values() if isinstance(value, str)})
@@ -960,6 +1330,14 @@ def configure(args, parser):
             "article_destination": article_setting,
             "x_article_photos": x_article_photos,
             "reader_browser": preferences.get("reader_browser", "auto"),
+            "subfolder": subfolder_pref,
+            "filename_template": filename_template_pref,
+            "codec": codec_pref,
+            "connections": connections_pref,
+            "fragment_threads": fragment_threads_pref,
+            "embed_cover": embed_cover_pref,
+            "save_subs": save_subs_pref,
+            "embed_subs": embed_subs_pref,
             "page_controller": choice,
             "login_browsers": names,
             "saved_browser": preferences.get("browser"),
@@ -968,12 +1346,24 @@ def configure(args, parser):
         return 0
     status("Page preference", preferences.get("reader_browser", "auto"))
     status("X Article PNG to Photos", "On" if x_article_photos else "Off")
+    status("Subfolder layout", subfolder_pref)
+    if filename_template_pref:
+        status("Filename template", filename_template_pref)
+    if codec_pref:
+        status("Codec preference", codec_pref)
+    if connections_pref is not None:
+        status("Connections", str(connections_pref))
+    if fragment_threads_pref is not None:
+        status("Fragment threads", str(fragment_threads_pref))
+    status("Embed cover", "On" if embed_cover_pref else "Off")
+    status("Save subtitles", "On" if save_subs_pref else "Off")
+    status("Embed subtitles", "On" if embed_subs_pref else "Off")
     status("Effective reader", choice['browser'] + " · " + choice['source'] + ("" if choice['supported'] else " · controller unavailable"))
     status("Login browser sources", ", ".join(names) if names else preferences.get('browser') or "None configured")
     status("Selection", "Page option > browser option > environment > personal reader > saved browser > system default")
     status("Privacy", "Login refresh sources and page controller are separate; saved login validity was not checked.")
-    if changed_dest or changed_audio or changed_article or args.x_article_photos is not None:
-        status("Saved", "Used when no --folder or --photos is specified.")
+    if changes:
+        status("Saved", "Used when no per-run override is specified.")
     else:
         print("\n  Change default:\n")
         examples = [
@@ -986,6 +1376,8 @@ def configure(args, parser):
             ("linkget config --clear-audio-folder", "Clear the saved default audio folder"),
             ("linkget config --article-folder ~/Articles", "Default folder for article downloads"),
             ("linkget config --clear-article-folder", "Clear the saved default article folder"),
+            ("linkget config --subfolder site-author", "Organize folder saves by site/author"),
+            ("linkget config --codec compat", "Prefer H.264/MP4 compatibility (or size, quality, h264, h265, av1, vp9)"),
             ("linkget config --x-article-photos", "Render X Articles as PNGs for Photos (disable: --no-x-article-photos)"),
         ]
         label_width = max(cell_width(command) for command, _ in examples)
@@ -1004,6 +1396,7 @@ SUPPORTED_SITES = (
     ("Kuaishou", "Post videos; image galleries not supported"),
     ("Xiaohongshu", "Note photos and videos; xhslink shares"),
     ("Weibo", "Post photos and videos; t.cn shares"),
+    ("WeChat Channels", "Video Account videos and photo galleries (weixin.qq.com/sph/... and channels.weixin.qq.com/...)"),
     ("YouTube", "Videos and Shorts; youtu.be links"),
     ("YouTube Music", "Single music.youtube.com tracks (audio)"),
     ("Vimeo", "Single publicly embeddable videos"),
@@ -1114,6 +1507,7 @@ def _main(argv=None):
   upgrade              Check for updates and upgrade linkget (--check, --json)
   sites                List supported sites and media
   inspect URL          Inspect one URL or local file without downloading
+  sniff URL            Sniff direct video, audio, HLS, and DASH streams from a page
   read URL --folder D  Read/transcribe in the background (read --help)
   read status [TASK]   Show background reading progress and results
   read wait [TASK]     Wait for a background read task to finish
@@ -1235,6 +1629,46 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
                         help="clean only: preview eligible temporary stages without deleting (default)")
     parser.add_argument("--apply", action="store_true",
                         help="clean only: delete eligible old temporary stages")
+    parser.add_argument("--connections", type=int, metavar="N",
+                        help="concurrent HTTP range connections (1-32)")
+    parser.add_argument("--fragment-threads", type=int, metavar="N",
+                        help="concurrent HLS/DASH fragment download threads (1-32)")
+    parser.add_argument("--no-pcdn", action="store_true",
+                        help="deprioritize Bilibili PCDN nodes in favor of official CDN")
+    parser.add_argument("--quality", metavar="QUALITY",
+                        help="target quality preset or format ID (for example best, 4k, 1080p, 720p, audio)")
+    parser.add_argument("--codec", metavar="CODEC",
+                        help="codec preference (compat, size, quality, h264, h265, av1, vp9)")
+    parser.add_argument("--no-hdr", action="store_true",
+                        help="exclude HDR and Dolby Vision video streams")
+    parser.add_argument("--clip-accurate", action="store_true",
+                        help="use frame-accurate re-encoding when clipping with --clip")
+    parser.add_argument("--save-cover", action="store_true",
+                        help="save the video cover thumbnail alongside the downloaded file")
+    parser.add_argument("--embed-cover", action=argparse.BooleanOptionalAction, default=None,
+                        help="embed cover artwork into downloaded videos (disable: --no-embed-cover)")
+    parser.add_argument("--save-subs", action=argparse.BooleanOptionalAction, default=None,
+                        help="save selected subtitle .srt files alongside downloaded videos")
+    parser.add_argument("--sub-langs", metavar="LANGS",
+                        help="comma-separated subtitle language preferences (default: zh,orig)")
+    parser.add_argument("--embed-subs", action=argparse.BooleanOptionalAction, default=None,
+                        help="embed selected subtitle tracks into downloaded videos")
+    parser.add_argument("--gif", action="store_true",
+                        help="convert downloaded video into an animated GIF")
+    parser.add_argument("--gif-max-size", metavar="SIZE",
+                        help="target maximum GIF file size (default: 1MB)")
+    parser.add_argument("--gif-original", action="store_true",
+                        help="keep original GIF quality without size-cap compression")
+    parser.add_argument("--items", metavar="SPEC",
+                        help="select 1-based gallery items to save (for example 1,3-5)")
+    parser.add_argument("--subfolder", choices=list(naming.SUBFOLDER_MODES), default=None,
+                        help="organize folder saves into subfolders (none, site, site-author)")
+    parser.add_argument("--filename-template", metavar="TEMPLATE", default=None,
+                        help="filename template or preset (default, title_quality, author_title, date_title)")
+    parser.add_argument("--sniff", action="store_true",
+                        help="sniff and download direct/HLS media streams from a web page")
+    parser.add_argument("--no-dynamic", action="store_true",
+                        help="sniff only: disable headless browser CDP fallback and use static HTML sniffing only")
     tokens = list(sys.argv[1:] if argv is None else argv)
     # An HTTP URL immediately after a bare folder option is the post.
     for index in range(len(tokens) - 2, -1, -1):
@@ -1247,7 +1681,7 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
     if command_help.show(parser, tokens):
         return 0
     for action in parser._actions:
-        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply'}:
+        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply', 'no_dynamic'}:
             action.help = argparse.SUPPRESS
     args = parser.parse_intermixed_args(tokens)
     if args.non_interactive or args.json:
@@ -1280,6 +1714,47 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             media_limits.parse_size(args.max_size)
         except ValueError as error:
             parser.error(str(error))
+    if args.connections is not None:
+        try:
+            _validate_bounded_int(args.connections, "--connections")
+        except ValueError as error:
+            parser.error(str(error))
+    if args.fragment_threads is not None:
+        try:
+            _validate_bounded_int(args.fragment_threads, "--fragment-threads")
+        except ValueError as error:
+            parser.error(str(error))
+    if args.codec is not None:
+        try:
+            args.codec = _validate_codec_value(args.codec)
+        except ValueError as error:
+            parser.error(str(error))
+    if args.quality is not None:
+        try:
+            args.quality = quality_mod.QualityPreference(quality=args.quality).quality
+        except ValueError as error:
+            parser.error(str(error))
+    if args.items is not None:
+        try:
+            naming.parse_item_selection(args.items)
+        except ValueError as error:
+            parser.error(str(error))
+    if args.filename_template is not None:
+        try:
+            args.filename_template = _validate_filename_template(args.filename_template)
+        except ValueError as error:
+            parser.error(str(error))
+    if args.gif_max_size is not None:
+        try:
+            media_limits.parse_size(args.gif_max_size)
+        except ValueError as error:
+            parser.error(str(error))
+    if args.clip_accurate and args.clip is None:
+        parser.error("--clip-accurate requires --clip START-END.")
+    if (args.gif_max_size is not None or args.gif_original) and not args.gif:
+        parser.error("--gif-max-size and --gif-original require --gif.")
+    if args.no_dynamic and not (args.sniff or (args.link and args.link[0] == "sniff")):
+        parser.error("--no-dynamic applies to linkget sniff or --sniff downloads only.")
     if args.no_network and (not args.link or args.link[0] != "inspect"):
         parser.error("--no-network applies to linkget inspect only.")
     if (args.probe_browser or args.check_session) and args.link != ["doctor"]:
@@ -1373,6 +1848,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
         parser.error("--redownload applies to linkget retry only.")
     if (args.verify or args.item is not None) and (not args.link or args.link[0] != "recover"):
         parser.error("--verify and --item apply to linkget recover TASK only.")
+    if args.link and args.link[0] == "sniff":
+        return _run_sniff_command(args, parser)
     if args.link and args.link[0] == "inspect":
         target = " ".join(args.link[1:]).strip()
         if not target:
@@ -1380,7 +1857,7 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
         if (args.photos or args.date_now or args.live_photos or args.report
                 or args.jobs is not None or args.verify or args.item is not None
                 or args.redownload or args.folder is not None or args.page_data is not None
-                or args.no_assets):
+                or args.no_assets or _has_download_extra_flags(args)):
             parser.error("Use --as, --video, --audio, --article, --browser, --no-network, --json, or --non-interactive with linkget inspect.")
         payload = inspect_url.inspect_target(
             target,
@@ -1588,7 +2065,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             parser.error("Use linkget clean [--dry-run | --apply] [--older-than AGE] [--json].")
         if (args.photos or args.date_now or args.live_photos or args.audio or args.article or args.no_assets
                 or args.folder is not None or args.report is not None or args.page_data is not None or args.jobs is not None
-                or args.browser != "auto" or args.profile is not None or args.rendered_backend is not None):
+                or args.browser != "auto" or args.profile is not None or args.rendered_backend is not None
+                or _has_download_extra_flags(args)):
             parser.error("Use --dry-run, --apply, --older-than, --json, or --non-interactive with linkget clean.")
         try:
             age_spec = args.older_than if args.older_than is not None else cleanup.DEFAULT_OLDER_THAN
@@ -1628,7 +2106,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
         if (args.json or args.photos or args.date_now or args.live_photos or args.audio or args.article or args.no_assets
                 or args.folder is not None or args.report is not None or args.page_data is not None
                 or args.jobs is not None or args.browser != "auto"
-                or args.profile is not None or args.rendered_backend is not None):
+                or args.profile is not None or args.rendered_backend is not None
+                or _has_download_extra_flags(args)):
             parser.error("linkget mcp takes no download flags; configure tool options per JSON-RPC call.")
         return mcp_server.serve()
     is_batch = bool(args.link and args.link[0] == "batch")
@@ -1720,7 +2199,7 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
         args._explicit_photos = bool(args.photos)
         args.folder_from_default = False
         is_article_run = bool(getattr(args, "article", False)) or (
-            not (args.audio or args.video or args.photo_only) and (
+            not (args.audio or args.video or args.photo_only or args.sniff) and (
                 (not is_batch and args.link and _is_article_link_text(args.link))
                 or (is_batch and batch_links and all(_is_article_link_text(link) for link in batch_links))
             )
@@ -2064,9 +2543,16 @@ def download(args, setup_results, records=None, media_consumer=None):
             start_updates["receipt"] = None
         jobs.record(**start_updates)
         started = time.monotonic()
+        if media_consumer is None:
+            _apply_download_config_defaults(args)
         video_mode = getattr(args, "video", False)
         photo_mode = getattr(args, "photo_only", False)
-        if video_mode:
+        sniff_mode = (media_consumer is None) and bool(getattr(args, "sniff", False))
+        if sniff_mode:
+            url = single_url(url)
+            site = urlsplit(url).hostname or "Web"
+            engine, domain = "sniff", urlsplit(url).hostname
+        elif video_mode:
             url, site, domain = route_video(single_url(url))
             engine = "yt-dlp"
         else:
@@ -2108,8 +2594,17 @@ def download(args, setup_results, records=None, media_consumer=None):
         provided_item = load_douyin_page(page_data, url) if page_data else None
         if not audio_mode and not args.folder and sys.platform != "darwin":
             raise ValueError("Photos is available on macOS only. Use --folder to choose a destination.")
-        required = ([] if engine in {"douyin", "xiaohongshu", "kuaishou", "pixiv"} else [engine]) + (
-            ["ffmpeg", "ffprobe"] if (engine == "yt-dlp" or audio_mode or clip_range is not None)
+        save_cover_on = (media_consumer is None) and bool(getattr(args, "save_cover", False))
+        embed_cover_on = (media_consumer is None) and bool(getattr(args, "embed_cover", False))
+        save_subs_on = (media_consumer is None) and bool(getattr(args, "save_subs", False))
+        embed_subs_on = (media_consumer is None) and bool(getattr(args, "embed_subs", False))
+        gif_on = (media_consumer is None) and bool(getattr(args, "gif", False))
+        needs_ffmpeg = (
+            engine == "yt-dlp" or audio_mode or clip_range is not None
+            or embed_cover_on or embed_subs_on or gif_on
+        )
+        required = ([] if engine in {"douyin", "xiaohongshu", "kuaishou", "pixiv", "weixin_channels", "sniff"} else [engine]) + (
+            ["ffmpeg", "ffprobe"] if needs_ffmpeg
             else (["ffprobe"] if max_dur_s is not None else [])
         )
         if domain == "reddit.com" and engine == "gallery-dl":
@@ -2199,7 +2694,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                 with log_writer as log:
                     log.write(f"Source: {url}\n")
                     command = None
-                    if engine not in {"douyin", "xiaohongshu", "kuaishou", "pixiv"}:
+                    if engine not in {"douyin", "xiaohongshu", "kuaishou", "pixiv", "weixin_channels", "sniff"}:
                         command = (command_for(args, url, engine, domain, media_dir, tools, cookie_path, audio_only=True)
                                    if audio_mode else
                                    command_for(args, url, engine, domain, media_dir, tools, cookie_path))
@@ -2212,7 +2707,10 @@ def download(args, setup_results, records=None, media_consumer=None):
                         if info_path.exists() and metadata_proof is not None:
                             metadata_proof.remove()
                         with activity("Preparing"):
-                            command = prepare_video(command, info_path, log, domain)
+                            if getattr(args, "no_pcdn", False):
+                                command = prepare_video(command, info_path, log, domain, no_pcdn=True)
+                            else:
+                                command = prepare_video(command, info_path, log, domain)
                         metadata_proof = getattr(command, 'metadata_proof', None)
                         if getattr(_batch, "state", {}).get("panel"):
                             batch_media([], json.loads(info_path.read_text()))
@@ -2232,23 +2730,28 @@ def download(args, setup_results, records=None, media_consumer=None):
                             status("Quality", quality)
                     with activity("Downloading", media_dir, log=log if command else None,
                                   source=site if domain else "Video") as meter:
-                        if engine in {"douyin", "xiaohongshu", "kuaishou", "pixiv"}:
+                        if engine in {"douyin", "xiaohongshu", "kuaishou", "pixiv", "weixin_channels", "sniff"}:
                             try:
-                                if engine == "douyin":
-                                    downloader = download_douyin
-                                elif engine == "xiaohongshu":
-                                    downloader = download_xiaohongshu
-                                elif engine == "pixiv":
-                                    downloader = download_pixiv
+                                if engine == "weixin_channels":
+                                    notes = _download_weixin_channels(url, media_dir, args)
+                                elif engine == "sniff":
+                                    notes = _download_sniffed_media(url, media_dir, args)
                                 else:
-                                    downloader = download_kuaishou
-                                if engine == "douyin" and not (audio_mode or photo_mode) and (args.live_photos or not args.folder):
-                                    notes = downloader(url, media_dir, cookie_path,
-                                                       browser_item=browser_item, require_motion=True)
-                                else:
-                                    notes = (downloader(url, media_dir, browser_item=browser_item)
-                                             if engine == "douyin" and browser_item is not None
-                                             else downloader(url, media_dir, cookie_path))
+                                    if engine == "douyin":
+                                        downloader = download_douyin
+                                    elif engine == "xiaohongshu":
+                                        downloader = download_xiaohongshu
+                                    elif engine == "pixiv":
+                                        downloader = download_pixiv
+                                    else:
+                                        downloader = download_kuaishou
+                                    if engine == "douyin" and not (audio_mode or photo_mode) and (args.live_photos or not args.folder):
+                                        notes = downloader(url, media_dir, cookie_path,
+                                                           browser_item=browser_item, require_motion=True)
+                                    else:
+                                        notes = (downloader(url, media_dir, browser_item=browser_item)
+                                                 if engine == "douyin" and browser_item is not None
+                                                 else downloader(url, media_dir, cookie_path))
                                 if isinstance(notes, DownloadResult):
                                     download_info = notes
                                     source_notes.extend(notes.notes)
@@ -2376,9 +2879,24 @@ def download(args, setup_results, records=None, media_consumer=None):
                 for note in source_notes:
                     status("Media", note)
                 accepted = MEDIA | (AUDIO if (media_consumer or audio_mode) else set())
-                files = sorted(path for path in media_dir.iterdir() if path.is_file() and path.suffix.lower() in accepted)
-                files = ownership.FileList(files, transfers.proofs_for(files))
-                unfinished = [path for path in media_dir.iterdir() if path.suffix.lower() not in accepted | {".json"}]
+                sub_files = (
+                    sorted(path for path in media_dir.iterdir() if path.is_file() and path.suffix.lower() in _SUBTITLE_EXTS)
+                    if (save_subs_on or embed_subs_on) else []
+                )
+                all_media_paths = sorted(path for path in media_dir.iterdir() if path.is_file() and path.suffix.lower() in accepted)
+                cover_sidecars = []
+                if engine == "yt-dlp" and (save_cover_on or embed_cover_on):
+                    video_stems = {p.stem for p in all_media_paths if p.suffix.lower() in VIDEO}
+                    if video_stems:
+                        cover_sidecars = [
+                            p for p in all_media_paths
+                            if p.suffix.lower() in _COVER_IMAGE_EXTS and p.stem in video_stems
+                        ]
+                        cover_set = set(cover_sidecars)
+                        all_media_paths = [p for p in all_media_paths if p not in cover_set]
+                files = ownership.FileList(all_media_paths, transfers.proofs_for(all_media_paths))
+                allowed_extra_exts = {".json"} | (_SUBTITLE_EXTS if (save_subs_on or embed_subs_on) else set())
+                unfinished = [path for path in media_dir.iterdir() if path.suffix.lower() not in accepted | allowed_extra_exts]
                 if unfinished:
                     raise RuntimeError("The download contains unsupported or incomplete files. Files have been kept for review.")
                 if not files:
@@ -2461,6 +2979,16 @@ def download(args, setup_results, records=None, media_consumer=None):
                     continue
                 raise LoginRequired(reason) from None
         transfers.verify(files)
+        if media_consumer is None and getattr(args, "items", None) and engine != "weixin_channels":
+            selected_pairs = naming.select_gallery_items(list(files), args.items)
+            selected_paths = [path for _, path in selected_pairs]
+            selected_names = {path.name for path in selected_paths}
+            files = ownership.FileList(selected_paths, [files.proof(path) for path in selected_paths])
+            download_info.live_pairs = [
+                (img, vid) for img, vid in download_info.live_pairs
+                if img in selected_names and vid in selected_names
+            ]
+            download_info.expected_count = len(files)
         if photo_mode:
             photos = [path for path in files if path.suffix.lower() not in VIDEO]
             if not photos:
@@ -2469,19 +2997,91 @@ def download(args, setup_results, records=None, media_consumer=None):
             download_info.live_pairs = []
             download_info.missing_motion = 0
             download_info.expected_count = len(files)
-        if clip_range is not None and engine != "yt-dlp" and media_consumer is None:
+        if clip_range is not None and media_consumer is None:
+            if getattr(args, "clip_accurate", False):
+                phase = 'postprocess'
+                with activity("Clipping (frame-accurate)"):
+                    files = _clip_accurate_files(
+                        files,
+                        download_info.live_pairs,
+                        stage / "clipped",
+                        clip=clip_range,
+                        ffmpeg=tools.get("ffmpeg"),
+                        ffprobe=tools.get("ffprobe"),
+                    )
+                download_info.live_pairs = []
+                download_info.expected_count = len(files)
+                phase = 'download'
+            elif engine != "yt-dlp":
+                phase = 'postprocess'
+                with activity("Clipping"):
+                    files = media_limits.clip_media_files(
+                        files,
+                        download_info.live_pairs,
+                        stage / "clipped",
+                        clip=clip_range,
+                        ffmpeg=tools.get("ffmpeg"),
+                        ffprobe=tools.get("ffprobe"),
+                    )
+                download_info.live_pairs = []
+                download_info.expected_count = len(files)
+                phase = 'download'
+        info_data = json.loads(info_path.read_text()) if info_path is not None else None
+        selected_sub_tracks = (
+            _collect_subtitle_tracks(sub_files, info_data, args)
+            if (save_subs_on or embed_subs_on) else []
+        )
+        cover_source = cover_sidecars[0] if cover_sidecars else None
+        if media_consumer is None and not audio_mode and (embed_cover_on or embed_subs_on or gif_on):
             phase = 'postprocess'
-            with activity("Clipping"):
-                files = media_limits.clip_media_files(
-                    files,
-                    download_info.live_pairs,
-                    stage / "clipped",
-                    clip=clip_range,
-                    ffmpeg=tools.get("ffmpeg"),
-                    ffprobe=tools.get("ffprobe"),
+            if embed_cover_on and cover_source is not None:
+                updated_paths, updated_proofs = [], []
+                for path in files:
+                    if path.suffix.lower() in media_extras.COVER_VIDEO_CONTAINERS:
+                        media_extras.embed_cover_into_video(path, cover_source, ffmpeg_bin=tools.get("ffmpeg"))
+                        updated_paths.append(path)
+                        updated_proofs.append(ownership.FileProof.observe(path))
+                    else:
+                        updated_paths.append(path)
+                        updated_proofs.append(files.proof(path))
+                files = ownership.FileList(updated_paths, updated_proofs)
+            if embed_subs_on and selected_sub_tracks:
+                updated_paths, updated_proofs = [], []
+                for path in files:
+                    if path.suffix.lower() in media_extras.SUBTITLE_CODEC_BY_CONTAINER:
+                        media_extras.embed_subtitles_into_video(path, selected_sub_tracks, ffmpeg_bin=tools.get("ffmpeg"))
+                        updated_paths.append(path)
+                        updated_proofs.append(ownership.FileProof.observe(path))
+                    else:
+                        updated_paths.append(path)
+                        updated_proofs.append(files.proof(path))
+                files = ownership.FileList(updated_paths, updated_proofs)
+            if gif_on:
+                gif_max_bytes = (
+                    media_limits.parse_size(args.gif_max_size)
+                    if getattr(args, "gif_max_size", None) else 1_000_000
                 )
-            download_info.live_pairs = []
-            download_info.expected_count = len(files)
+                gif_dir = stage / "gif"
+                gif_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                gif_paths, gif_proofs = [], []
+                for path in files:
+                    if path.suffix.lower() in VIDEO:
+                        gif_out = gif_dir / f"{path.stem}.gif"
+                        media_extras.convert_video_to_gif(
+                            path,
+                            gif_out,
+                            max_bytes=gif_max_bytes,
+                            original_quality=bool(getattr(args, "gif_original", False)),
+                            ffmpeg_bin=tools.get("ffmpeg"),
+                        )
+                        gif_paths.append(gif_out)
+                        gif_proofs.append(ownership.FileProof.observe(gif_out))
+                    else:
+                        gif_paths.append(path)
+                        gif_proofs.append(files.proof(path))
+                files = ownership.FileList(gif_paths, gif_proofs)
+                download_info.live_pairs = []
+                download_info.expected_count = len(files)
             phase = 'download'
         panel_metadata = dict(download_info.metadata)
         if audio_mode and media_consumer is None:
@@ -2543,6 +3143,22 @@ def download(args, setup_results, records=None, media_consumer=None):
             media_consumer(files, media_records, download_info, url, site, metadata)
             evidence.update(status="completed")
             return 0
+        if folder is not None:
+            subfolder_mode = getattr(args, "subfolder", None) or "none"
+            filename_template = getattr(args, "filename_template", None)
+            if subfolder_mode != "none" or filename_template:
+                naming_meta = _extract_naming_metadata(info_data, download_info, media_dir, site, media_records)
+                if subfolder_mode != "none":
+                    folder = naming.resolve_output_directory(
+                        folder,
+                        subfolder_mode,
+                        site=site,
+                        author=naming_meta.get("author"),
+                    )
+                    folder.mkdir(parents=True, exist_ok=True)
+                    jobs.record(destination_folder=str(folder))
+                if filename_template:
+                    files = _apply_filename_template(files, filename_template, stage / "named", naming_meta)
         ready = {"files": jobs.snapshot(files),
                  "live_pairs": download_info.live_pairs, "prepared": [], "evidence": dict(evidence)}
         jobs.record(ready=ready)
@@ -2563,6 +3179,21 @@ def download(args, setup_results, records=None, media_consumer=None):
             jobs.record(destination_files=[])
             if folder:
                 saved, skipped = save_folder(files, folder)
+                if (save_cover_on and cover_source is not None) or (save_subs_on and selected_sub_tracks):
+                    dest_candidates = []
+                    if current:
+                        dest_candidates = [
+                            Path(entry["path"])
+                            for entry in journal.data["items"][index - 1].get("destination_files", [])
+                            if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+                        ]
+                    dest_candidates.extend(folder / p.name for p in files)
+                    dest_video = next((p for p in dest_candidates if p.suffix.lower() in VIDEO and p.is_file()), None)
+                    if dest_video is not None:
+                        if save_cover_on and cover_source is not None:
+                            media_extras.save_cover_image(cover_source, dest_video)
+                        if save_subs_on and selected_sub_tracks:
+                            media_extras.save_subtitle_files(dest_video, selected_sub_tracks)
                 if prepared:
                     live_saved, live_skipped = save_pairs(prepared, folder / "Live Photos")
                     evidence['paired_exports'] = len(live_saved) // 2

@@ -7,12 +7,12 @@ import tempfile
 from urllib.parse import parse_qs, urlsplit
 
 if __package__:
-    from . import accounts, audio as audio_mod, engines, links, preflight, read_asr, rendered_page, toutiao, web_article, x_article
+    from . import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, toutiao, web_article, weixin_channels, x_article
     from .agent_output import classify_error
     from .media import AUDIO, VIDEO, reference
     from .runtime import run_process
 else:
-    import accounts, audio as audio_mod, engines, links, preflight, read_asr, rendered_page, toutiao, web_article, x_article
+    import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, toutiao, web_article, weixin_channels, x_article
     from agent_output import classify_error
     from media import AUDIO, VIDEO, reference
     from runtime import run_process
@@ -52,7 +52,7 @@ def _required_tools(engine, domain, audio_mode):
         return []
     if engine == "x_article":
         return ["gallery-dl"]
-    required = [] if engine in {"douyin", "xiaohongshu", "kuaishou", "pixiv"} else [engine]
+    required = [] if engine in {"douyin", "xiaohongshu", "kuaishou", "pixiv", "weixin_channels"} else [engine]
     if engine == "yt-dlp" or audio_mode:
         required.extend(["ffmpeg", "ffprobe"])
     if domain == "reddit.com" and engine == "gallery-dl":
@@ -82,6 +82,10 @@ def _summarize_ytdlp_info(info, audio_only=False):
         sizes = [item.get("filesize") or item.get("filesize_approx") for item in formats if item.get("filesize") or item.get("filesize_approx")]
         filesize = max(sizes) if sizes else None
     is_live = bool(info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming", "post_live"})
+    formats_table = (
+        quality.format_options_json(quality.normalize_formats(formats, duration=info.get("duration")))
+        if formats else []
+    )
     return {
         "title": audio_mod._clean_text(info.get("track") or info.get("title") or info.get("fulltitle") or "") or None,
         "artist": artist,
@@ -91,6 +95,7 @@ def _summarize_ytdlp_info(info, audio_only=False):
         "media_type": media_type,
         "filesize_approx": filesize,
         "formats_summary": " · ".join(summary) if summary else None,
+        "formats": formats_table,
         "subtitles_available": sub_langs,
         "thumbnail_available": bool(audio_mod._thumbnail_url(info)),
     }
@@ -226,6 +231,9 @@ def inspect_target(
         elif cand_host == web_article.WECHAT_HOST:
             url, _ = web_article.canonical_wechat_url(raw_url)
             site, engine, domain = "WeChat", "web_article", web_article.WECHAT_HOST
+        elif weixin_channels.is_weixin_channels_url(raw_url):
+            url = weixin_channels.parse_channels_url(raw_url).canonical_url
+            site, engine, domain = "WeChat Channels", "weixin_channels", "channels.weixin.qq.com"
         elif x_article.is_x_article_url(raw_url) or (article and x_article.is_x_status_url(raw_url)):
             url = x_article.canonical_x_url(raw_url)
             site, engine, domain = "X Article", "x_article", "x.com"
@@ -411,6 +419,8 @@ def inspect_target(
 
     payload["probe_status"] = "probed_metadata"
     payload["metadata"] = _summarize_ytdlp_info(info, audio_only=effective_audio)
+    if payload["metadata"].get("formats"):
+        payload["formats"] = payload["metadata"]["formats"]
     if payload["metadata"]["is_live"]:
         payload["ok"] = False
         payload["probe_status"] = "rejected_live"

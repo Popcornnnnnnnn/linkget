@@ -7,10 +7,10 @@ import re
 import sys
 
 if __package__:
-    from . import accounts, agent_output, engines, media_limits, read_store, read_tasks, runtime
+    from . import accounts, agent_output, engines, media_limits, naming, quality as quality_mod, read_store, read_tasks, runtime
     from .version import VERSION
 else:
-    import accounts, agent_output, engines, media_limits, read_store, read_tasks, runtime
+    import accounts, agent_output, engines, media_limits, naming, quality as quality_mod, read_store, read_tasks, runtime
     from version import VERSION
 
 DEFAULT_PROTOCOL = '2024-11-05'
@@ -18,6 +18,8 @@ SUPPORTED_PROTOCOLS = {'2024-11-05', '2025-03-26', '2025-06-18'}
 MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 BROWSERS = {'auto', 'none', 'chrome', 'firefox', 'safari', 'edge', 'brave'}
 AUDIO_FORMATS = {'mp3', 'm4a', 'flac', 'wav', 'opus'}
+CODEC_OPTIONS = set(quality_mod.VALID_CODEC_PREFERENCES)
+SUBFOLDER_OPTIONS = set(naming.SUBFOLDER_MODES)
 READ_RESERVED = {
     'status', 'wait', 'show', 'logs', 'cancel', 'batch',
     'translate', 'summarize', 'recover', 'retry', 'config', 'doctor', 'help', '_worker',
@@ -57,11 +59,38 @@ TOOLS = [
                 'article': {'type': 'boolean', 'default': False, 'description': 'Treat an X post URL as an offline article archive'},
                 'no_assets': {'type': 'boolean', 'default': False, 'description': 'Article downloads only: skip downloading embedded images and videos'},
                 'clip': {'type': 'string', 'description': 'Optional time range START-END (e.g. 0:30-2:00)'},
+                'clip_accurate': {'type': 'boolean', 'default': False, 'description': 'Use frame-accurate re-encoding when clipping with clip'},
                 'max_duration': {'type': 'string', 'description': 'Maximum duration cap (e.g. 10m, 90s)'},
                 'max_size': {'type': 'string', 'description': 'Maximum size cap (e.g. 100MB, 1.5GB)'},
+                'quality': {'type': 'string', 'description': 'Target quality preset or format ID (e.g. best, 4k, 1080p, 720p, audio)'},
+                'codec': {'type': 'string', 'enum': ['compat', 'size', 'quality', 'h264', 'h265', 'av1', 'vp9'], 'description': 'Codec selection strategy or explicit video codec'},
+                'allow_hdr': {'type': 'boolean', 'default': True, 'description': 'Allow HDR/Dolby Vision streams (false excludes HDR)'},
+                'save_cover': {'type': 'boolean', 'default': False, 'description': 'Save cover artwork alongside downloaded video'},
+                'embed_cover': {'type': 'boolean', 'default': False, 'description': 'Embed cover artwork into downloaded video'},
+                'save_subs': {'type': 'boolean', 'default': False, 'description': 'Save selected subtitle .srt files alongside downloaded video'},
+                'embed_subs': {'type': 'boolean', 'default': False, 'description': 'Embed selected subtitle tracks into downloaded video'},
+                'gif': {'type': 'boolean', 'default': False, 'description': 'Convert downloaded video to animated GIF'},
+                'items': {'type': 'string', 'description': '1-based gallery item selection (e.g. 1,3-5)'},
+                'subfolder': {'type': 'string', 'enum': list(naming.SUBFOLDER_MODES), 'description': 'Organize folder saves by none, site, or site-author'},
+                'filename_template': {'type': 'string', 'description': 'Filename template or preset (default, title_quality, author_title, date_title)'},
+                'connections': {'type': 'integer', 'minimum': 1, 'maximum': 32, 'description': 'Concurrent HTTP range connections (1 to 32)'},
+                'fragment_threads': {'type': 'integer', 'minimum': 1, 'maximum': 32, 'description': 'Concurrent HLS/DASH fragment threads (1 to 32)'},
                 'browser': {'type': 'string', 'enum': ['auto', 'none', 'chrome', 'firefox', 'safari', 'edge', 'brave'], 'default': 'auto'},
             },
             'required': ['url', 'folder'],
+        },
+    },
+    {
+        'name': 'sniff_media',
+        'description': 'Sniff direct video, audio, HLS, and DASH media stream URLs from a public web page (static HTML/manifest + optional headless CDP inspection).',
+        'annotations': {'readOnlyHint': True, 'destructiveHint': False, 'idempotentHint': True, 'openWorldHint': True},
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'url': {'type': 'string', 'description': 'Public HTTP/HTTPS web page URL to sniff for media streams'},
+                'allow_dynamic': {'type': 'boolean', 'default': True, 'description': 'Allow headless browser CDP fallback when static HTML has no streams'},
+            },
+            'required': ['url'],
         },
     },
     {
@@ -323,6 +352,44 @@ def _call_tool(name, arguments):
                 media_limits.parse_size(max_size)
             except ValueError as error:
                 raise _RPCError(-32602, str(error)) from error
+        req_quality = _optional_str(arguments, 'quality')
+        if req_quality:
+            try:
+                req_quality = quality_mod.QualityPreference(quality=req_quality).quality
+            except ValueError as error:
+                raise _RPCError(-32602, str(error)) from error
+        req_codec = _optional_enum(arguments, 'codec', CODEC_OPTIONS)
+        allow_hdr = _require_bool(arguments, 'allow_hdr', default=True)
+        clip_accurate = _require_bool(arguments, 'clip_accurate', default=False)
+        if clip_accurate and not clip:
+            raise _RPCError(-32602, 'Argument "clip_accurate" requires "clip".')
+        save_cover = _require_bool(arguments, 'save_cover', default=False)
+        embed_cover = _require_bool(arguments, 'embed_cover') if ('embed_cover' in arguments and arguments['embed_cover'] is not None) else None
+        save_subs = _require_bool(arguments, 'save_subs') if ('save_subs' in arguments and arguments['save_subs'] is not None) else None
+        embed_subs = _require_bool(arguments, 'embed_subs') if ('embed_subs' in arguments and arguments['embed_subs'] is not None) else None
+        gif = _require_bool(arguments, 'gif', default=False)
+        items = _optional_str(arguments, 'items')
+        if items:
+            try:
+                naming.parse_item_selection(items)
+            except ValueError as error:
+                raise _RPCError(-32602, str(error)) from error
+        subfolder = _optional_enum(arguments, 'subfolder', SUBFOLDER_OPTIONS)
+        filename_template = _optional_str(arguments, 'filename_template')
+        if filename_template:
+            if filename_template.startswith('-') or any(ord(ch) < 32 or ord(ch) == 127 for ch in filename_template):
+                raise _RPCError(-32602, 'Argument "filename_template" contains invalid characters.')
+            try:
+                tpl = naming.FILENAME_TEMPLATES.get(filename_template, filename_template)
+                naming.render_filename(tpl, {'title': 'sample', 'author': 'author', 'site': 'site'}, 'mp4')
+            except ValueError as error:
+                raise _RPCError(-32602, str(error)) from error
+        connections = arguments.get('connections')
+        if connections is not None and (type(connections) is not int or not 1 <= connections <= 32):
+            raise _RPCError(-32602, 'Argument "connections" must be an integer between 1 and 32.')
+        fragment_threads = arguments.get('fragment_threads')
+        if fragment_threads is not None and (type(fragment_threads) is not int or not 1 <= fragment_threads <= 32):
+            raise _RPCError(-32602, 'Argument "fragment_threads" must be an integer between 1 and 32.')
         argv = [url, f'--folder={folder}', '--non-interactive', '--json']
         argv.extend(_save_type_args(arguments, url))
         if _require_bool(arguments, 'audio'):
@@ -336,14 +403,51 @@ def _call_tool(name, arguments):
             argv.append('--no-assets')
         if clip:
             argv.append(f'--clip={clip}')
+        if clip_accurate:
+            argv.append('--clip-accurate')
         if max_duration:
             argv.append(f'--max-duration={max_duration}')
         if max_size:
             argv.append(f'--max-size={max_size}')
+        if req_quality:
+            argv.append(f'--quality={req_quality}')
+        if req_codec:
+            argv.append(f'--codec={req_codec}')
+        if not allow_hdr:
+            argv.append('--no-hdr')
+        if save_cover:
+            argv.append('--save-cover')
+        if embed_cover is not None:
+            argv.append('--embed-cover' if embed_cover else '--no-embed-cover')
+        if save_subs is not None:
+            argv.append('--save-subs' if save_subs else '--no-save-subs')
+        if embed_subs is not None:
+            argv.append('--embed-subs' if embed_subs else '--no-embed-subs')
+        if gif:
+            argv.append('--gif')
+        if items:
+            argv.append(f'--items={items}')
+        if subfolder:
+            argv.append(f'--subfolder={subfolder}')
+        if filename_template:
+            argv.append(f'--filename-template={filename_template}')
+        if connections is not None:
+            argv.append(f'--connections={connections}')
+        if fragment_threads is not None:
+            argv.append(f'--fragment-threads={fragment_threads}')
         browser = _optional_enum(arguments, 'browser', BROWSERS)
         if browser:
             argv.append(f'--browser={browser}')
         return _run_cli_json(argv, command='download')
+
+    if name == 'sniff_media':
+        url = _require_str(arguments, 'url')
+        if not url.startswith(('http://', 'https://')):
+            raise _RPCError(-32602, 'Argument "url" must start with http:// or https://.')
+        argv = ['sniff', url, '--non-interactive', '--json']
+        if not _require_bool(arguments, 'allow_dynamic', default=True):
+            argv.append('--no-dynamic')
+        return _run_cli_json(argv, command='sniff')
 
     if name == 'batch_download':
         raw_urls = arguments.get('urls')

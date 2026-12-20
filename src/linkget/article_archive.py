@@ -17,10 +17,10 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
 if __package__:
-    from . import read_store, rendered_page, toutiao, web_article, x_article
+    from . import read_store, rendered_page, toutiao, web_article, weixin_channels, x_article
     from .media import reference
 else:
-    import read_store, rendered_page, toutiao, web_article, x_article
+    import read_store, rendered_page, toutiao, web_article, weixin_channels, x_article
     from media import reference
 
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
@@ -130,6 +130,9 @@ def classify_article_target(raw_input, *, force_article=False):
                 'domain': 'x.com',
                 'supports_auth': True,
             }
+        return None
+
+    if weixin_channels.is_weixin_channels_url(candidate):
         return None
 
     if web_article.is_known_media_host(host):

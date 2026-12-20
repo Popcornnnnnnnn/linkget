@@ -5,7 +5,7 @@ description: Non-interactive, JSON-structured media inspection, download, audio 
 
 # Using `linkget` from an AI Agent
 
-Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when running `linkget` from an agent shell. Many agent runners attach a PTY (`isatty() == True`); without `--non-interactive`, missing inputs or login prompts can wait for terminal input. `--json` automatically implies `--non-interactive` and suppresses status text and spinners on stdout/stderr so stdout holds one JSON object (`schema_version: 1`). `--json` is supported on `doctor`, `inspect`, `download`, `batch`, `retry`, `recover`, `tasks`, `clean`, `compare`, `sites`, `config`, `logout`, and `read` (`read`, `read batch`, `read retry`, `read recover`, `read status`, `read wait`, `read show`). Set `LINKGET_NON_INTERACTIVE=1` for helper subcommands without `--json` (`auth`, `read config`, `read doctor`, `read logs`, `read cancel`, `read translate`, `read summarize`). For native MCP tool integration, run `linkget mcp` over stdio.
+Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when running `linkget` from an agent shell. Many agent runners attach a PTY (`isatty() == True`); without `--non-interactive`, missing inputs or login prompts can wait for terminal input. `--json` automatically implies `--non-interactive` and suppresses status text and spinners on stdout/stderr so stdout holds one JSON object (`schema_version: 1`). `--json` is supported on `doctor`, `inspect`, `sniff`, `download`, `batch`, `retry`, `recover`, `tasks`, `clean`, `compare`, `sites`, `config`, `logout`, and `read` (`read`, `read batch`, `read retry`, `read recover`, `read status`, `read wait`, `read show`). Set `LINKGET_NON_INTERACTIVE=1` for helper subcommands without `--json` (`auth`, `read config`, `read doctor`, `read logs`, `read cancel`, `read translate`, `read summarize`). For native MCP tool integration, run `linkget mcp` over stdio.
 
 ## Standard Agent Workflow
 
@@ -30,8 +30,18 @@ Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when
    - `site`, `engine`, `canonical_url`
    - `audio_only` / `effective_audio_mode` / `supports_article_download` / `supports_article_photos`
    - `destination_preview` / `destination_error`
-   - `metadata.duration`, `metadata.is_live`, `metadata.filesize_approx`, `metadata.subtitles_available`
+   - `metadata.duration`, `metadata.is_live`, `metadata.filesize_approx`, `metadata.subtitles_available`, `metadata.formats` (and top-level `formats` when remote metadata exposes streams)
    - `tools_missing`, `session_state`, `login_required`
+
+   Recognizes WeChat Channels URLs (`weixin.qq.com/sph/...` and `channels.weixin.qq.com/...`).
+
+   To sniff direct video, audio, HLS, or DASH streams from an arbitrary public web page without downloading:
+
+   ```sh
+   linkget sniff 'https://example.com/watch' --json
+   # Static HTML/manifest sniffing only (skip headless CDP fallback):
+   linkget sniff 'https://example.com/watch' --no-dynamic --json
+   ```
 
 3. **Download media or audio/music:**
 
@@ -56,8 +66,19 @@ Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when
    # Concurrent batch:
    linkget batch 'URL1' 'URL2' --folder ./downloads --non-interactive --json
 
-   # Time clipping & safety caps (pre-download for yt-dlp, post-download verified before save):
-   linkget 'URL' --clip 0:30-2:00 --max-duration 10m --max-size 100MB --folder ./clips --non-interactive --json
+   # Time clipping & safety caps (pre-download for yt-dlp, post-download verified before save;
+   # add --clip-accurate for frame-accurate re-encoding):
+   linkget 'URL' --clip 0:30-2:00 --clip-accurate --max-duration 10m --max-size 100MB --folder ./clips --non-interactive --json
+
+   # Quality, codec, HDR, cover/subtitles, GIF, gallery selection, naming & acceleration:
+   linkget 'URL' --quality 1080p --codec compat --no-hdr --save-cover --embed-cover --save-subs --sub-langs zh,en --embed-subs --folder ./downloads --non-interactive --json
+   linkget 'URL' --items 1,3-5 --subfolder site-author --filename-template author_title --folder ./downloads --non-interactive --json
+   linkget 'URL' --gif --gif-max-size 1MB --folder ./gifs --non-interactive --json
+   linkget 'URL' --connections 8 --fragment-threads 8 --no-pcdn --folder ./downloads --non-interactive --json
+   linkget 'https://example.com/watch' --sniff --folder ./downloads --non-interactive --json
+
+   # Persist personal defaults for subfolder, filename-template, codec, connections, fragment-threads, cover/subs:
+   linkget config --subfolder site-author --filename-template title_quality --codec compat --connections 8 --fragment-threads 8 --embed-cover --save-subs --embed-subs --json
    ```
 
    On success (`ok: true`, exit `0`), read `task_id`, `destination`, `saved_files` (for single download), or `items` (for batch); article downloads also include `article_folder`, `title`, `author`, `assets_downloaded`, and `assets_failed` (`article_folder` holds `article.md`, `article.html`, `content.txt`, `content.json`, `assets/`, and `source/`). On failure, read `error.category`, `error.message`, `error.next_step`, and `error.retryable`.
@@ -107,7 +128,9 @@ Always pass `--non-interactive --json` (or set `LINKGET_NON_INTERACTIVE=1`) when
    linkget mcp
    ```
 
-   Exposes `inspect_url`, `download_media`, `batch_download`, `read_content`, `get_task`, `retry_task`, `clean_stages`, and `doctor` over newline-delimited JSON-RPC 2.0 or `Content-Length`-framed stdio.
+   Exposes `inspect_url`, `download_media`, `sniff_media`, `batch_download`, `read_content`, `get_task`, `retry_task`, `clean_stages`, and `doctor` over newline-delimited JSON-RPC 2.0 or `Content-Length`-framed stdio.
+   `download_media` accepts optional `quality`, `codec`, `allow_hdr`, `clip_accurate`, `save_cover`, `embed_cover`, `save_subs`, `embed_subs`, `gif`, `items`, `subfolder`, `filename_template`, `connections`, and `fragment_threads`.
+   `sniff_media` inspects a public HTTP/HTTPS page (`url`, optional `allow_dynamic`) and returns discovered direct/HLS/DASH streams (`schema_version: 1`).
    Use `save_as` with `inspect_url`, `download_media`, or `batch_download` to choose `auto`, `photo`, `video`, or `article`. MCP video mode uses dedicated LinkGet routes. Use the CLI directly for other yt-dlp video links.
 
 ## Exit Codes & Error Categories
