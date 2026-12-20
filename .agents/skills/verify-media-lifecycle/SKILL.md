@@ -9,7 +9,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
 
 ## Coverage and Sync Record
 
-- `sync_commit`: `5ba05c603d7258fa06c18d9787b9a4925030824b`
+- `sync_commit`: `deb49eea746223a769cbb5bd47dc16a51cb49adc`
 - **Covered files and symbols:**
   - `src/linkget/photos.py`: `originals_lock`, `referenced_originals`, `retain_originals`, `prune_receipt`
   - `src/linkget/jobs.py`: `Journal.update` (`pending_receipt`, `receipt`)
@@ -25,7 +25,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
   - `src/linkget/read_formats.py`: `write_text`
 - **Check for code drift since last sync:**
   ```sh
-  git diff 5ba05c603d7258fa06c18d9787b9a4925030824b..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
+  git diff deb49eea746223a769cbb5bd47dc16a51cb49adc..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
   ```
 
 If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecycle.tla` and confirm it accurately models `HEAD` (including a mutation check) before moving `sync_commit` forward.
@@ -45,10 +45,10 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 - **Assumptions:** `fcntl.flock` on `.originals.lock`, `.lock`, and `.worker.lock` provides mutual exclusion on local POSIX filesystems; atomic rename/link (`os.replace` / `os.link`) is indivisible; `FileProof.verify()` detects in-place tampering.
 - **Out of scope:** Network/extractor retries, cookie/session recovery flows, AppleScript/Photos internal database locking, and ffmpeg/whisper subprocess internals.
 
-## Verified Status at `5ba05c603d7258fa06c18d9787b9a4925030824b`
+## Verified Status at `deb49eea746223a769cbb5bd47dc16a51cb49adc`
 
-- **Scope check:** Wave A changes in `cli.py` (`auth status` routing, WeChat Channels Yuanbao cookie loading & `safe_feed_id`, and CLI help text) do not modify Photos shared-original staging, receipt preservation, batch coordinator shutdown, or detached read-task monotonicity transitions. `photos.py`, `jobs.py`, `live.py`, `destinations.py`, `recovery.py`, `batch.py`, `runtime.py`, `read_tasks.py`, `read_store.py`, `content.py`, and `read_formats.py` are unchanged since `e96b7076`.
-- **Model check (`LinkgetMediaLifecycle`):** TLC2 (`-metadir /tmp/linkget-tlc-wavea`) explores **106 states generated / 57 distinct states** (depth 8). All 6 invariants and `NoDeadlock` **hold** (`exit 0`).
+- **Scope check:** CLI MenuBar wire-contract changes in `cli.py` (`auth logout`, `--no-poll`/`--poll` QR CLI flags/guards, and help text) do not modify Photos shared-original staging, receipt preservation, batch coordinator shutdown, or detached read-task monotonicity transitions. `photos.py`, `jobs.py`, `live.py`, `destinations.py`, `recovery.py`, `batch.py`, `runtime.py`, `read_tasks.py`, `read_store.py`, `content.py`, and `read_formats.py` are unchanged since `5ba05c60`.
+- **Model check (`LinkgetMediaLifecycle`):** TLC2 (`-metadir /tmp/linkget-tlc-r3`) explores **106 states generated / 57 distinct states** (depth 8). All 6 invariants and `NoDeadlock` **hold** (`exit 0`).
 - **Mutation proof:** Clearing `recAId' = FALSE` in `StartPhotos` breaks `NoUnverifiedReceiptLoss` at State 2 (`exit 12`).
 - **Prior mutation proofs at `9f871e49f1a5e8f5c126163696e2d2472e00e2a9` (all exited `1`):**
   1. Clearing `recAId` on `TaskARedownload` breaks `NoUnverifiedReceiptLoss` in 2 steps (`exit 1`).
@@ -56,7 +56,7 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
   3. Removing `recB /= "unverified"` in `TaskARemoveOrig1` breaks `NoCrossTaskOriginalLoss` and `NoDeadlock` in 4 steps (`exit 1`).
   4. Dropping `~workerLock` in `ReadRefresh` breaks `NoStaleInterruptWhileLocked` in 3 steps (`exit 1`).
   5. Regressing `readStatus` to `"cancelled"` in `ReadPostCommitInterrupt` breaks `MonotonicReadTerminal` in 5 steps (`exit 1`).
-- **Regression tests:** Full offline suite ran 971 tests with 7 skipped and 0 failures (including `tests/test_lifecycle_invariants.py`).
+- **Regression tests:** Full offline suite ran 974 tests with 7 skipped and 0 failures (including `tests/test_lifecycle_invariants.py`).
 
 Treat any violation of these invariants or `NoDeadlock` as a release blocker.
 
