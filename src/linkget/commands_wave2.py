@@ -13,6 +13,7 @@ import secrets
 import shutil
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -1104,10 +1105,43 @@ def cmd_help_search(argv: list[str]) -> int:
     return 0
 
 
+def _auth_secret_store() -> secure_store.SecretStore:
+    return secure_store.SecretStore(secure_store_root())
+
+
+def _save_bilibili_qr_result(result: bilibili_auth.BiliAuthResult) -> str:
+    """Persist confirmed Bilibili QR cookies/tokens encrypted at rest in SecretStore."""
+    store = _auth_secret_store()
+    secret_name = "bilibili.com"
+    if result.cookies:
+        expiry = int(result.expires_at) if result.expires_at else 0
+        lines = ["# Netscape HTTP Cookie File"]
+        for name, value in sorted(result.cookies.items()):
+            clean_name = str(name).replace("\t", "").replace("\r", "").replace("\n", "").strip()
+            clean_val = str(value).replace("\t", "").replace("\r", "").replace("\n", "").strip()
+            if clean_name and clean_val:
+                lines.append(f".bilibili.com\tTRUE\t/\tTRUE\t{expiry}\t{clean_name}\t{clean_val}")
+        payload_bytes = ("\n".join(lines) + "\n").encode("utf-8")
+    else:
+        payload_bytes = json.dumps(
+            {
+                "access_token": result.access_token,
+                "refresh_token": result.refresh_token,
+                "mid": result.mid,
+                "uname": result.uname,
+                "vip_label": result.vip_label,
+                "expires_at": result.expires_at,
+            },
+            separators=(",", ":"),
+        ).encode("utf-8")
+    store.save_secret(secret_name, payload_bytes)
+    return secret_name
+
+
 def run_auth_extras(args, sites: list[str]) -> int:
     """Handle `linkget auth --qr`, `--browser-login`, and `--encrypt-sessions`."""
     if getattr(args, "encrypt_sessions", False):
-        store = secure_store.SecretStore(secure_store_root())
+        store = _auth_secret_store()
         migrated = []
         sessions_dir = accounts.directory()
         if sessions_dir.is_dir():
@@ -1134,6 +1168,79 @@ def run_auth_extras(args, sites: list[str]) -> int:
         if sites and sites != ["bilibili"]:
             raise ValueError("--qr currently supports Bilibili only (`linkget auth bilibili --qr`).")
         mode = getattr(args, "qr_mode", None) or "tv"
+        no_poll = bool(getattr(args, "no_poll", False))
+        poll_id = getattr(args, "poll", None)
+        if no_poll and poll_id is not None:
+            raise ValueError("Do not combine --no-poll with --poll.")
+
+        if no_poll:
+            session = bilibili_auth.request_bilibili_qr(mode=mode)
+            expires_in = (
+                max(1, int(round(session.expires_at - time.time())))
+                if session.expires_at is not None
+                else 180
+            )
+            qr_ascii = bilibili_auth.render_qr_ascii(session.qr_url)
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "auth",
+                "action": "qr",
+                "site": "bilibili",
+                "provider": "bilibili",
+                "mode": mode,
+                "status": "waiting",
+                "qr_url": session.qr_url,
+                "session_id": session.auth_code,
+                "expires_in": expires_in,
+                "qr_ascii": qr_ascii,
+            }
+            if getattr(args, "json", False):
+                agent_output.emit(payload)
+            else:
+                print(qr_ascii)
+                status("QR Login", "Scan with the Bilibili app to sign in")
+            return 0
+
+        if poll_id is not None:
+            session_id = str(poll_id).strip()
+            if not session_id:
+                raise ValueError("--poll requires a non-empty Bilibili QR session ID.")
+            session = bilibili_auth.QrSession(auth_code=session_id, qr_url="", mode=mode)
+            state = bilibili_auth.poll_bilibili_qr(session)
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "auth",
+                "action": "qr",
+                "site": "bilibili",
+                "provider": "bilibili",
+                "mode": mode,
+                "status": state.status,
+                "session_id": session_id,
+                "message": state.message,
+            }
+            if state.status == "confirmed" and state.result is not None:
+                secret_name = _save_bilibili_qr_result(state.result)
+                payload.update({
+                    "authenticated": True,
+                    "stored_secret": secret_name,
+                    "mid": state.result.mid,
+                    "uname": state.result.uname,
+                    "vip_label": state.result.vip_label,
+                    "cookie_count": len(state.result.cookies),
+                })
+            if getattr(args, "json", False):
+                agent_output.emit(payload)
+            else:
+                if state.status == "confirmed" and state.result is not None:
+                    status("Connected", f"Bilibili QR login succeeded ({state.result.uname or state.result.mid})", "32")
+                elif state.status == "expired":
+                    status("QR Login", f"Bilibili QR expired ({state.message or 'expired'})", "33")
+                else:
+                    status("QR Login", f"Bilibili ({state.status}) · {state.message or 'pending'}", "36")
+            return 0
+
         def _show_qr(session, ascii_art):
             if not getattr(args, "json", False):
                 print(ascii_art)
@@ -1512,6 +1619,120 @@ def collect_auth_status() -> dict:
     }
 
 
+def _remove_local_session_file(path: Path) -> bool:
+    """Safely remove a regular local session/token file without following symlinks."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing to remove symlinked session file: {path.name}")
+    if not path.is_file():
+        return False
+    path.unlink()
+    return True
+
+
+AUTH_LOGOUT_PLATFORMS: tuple[str, ...] = (
+    "weixin",
+    "wechat",
+    "bilibili",
+    "baidu",
+    "quark",
+    "123pan",
+    "pan123",
+    "pikpak",
+    "mega",
+    "telegram",
+    "gdrive",
+    "douyin",
+    "xiaohongshu",
+    "x",
+    "youtube",
+    "weibo",
+    "instagram",
+    "tiktok",
+    "reddit",
+    "kuaishou",
+    "lofter",
+    "pixiv",
+    "pinterest",
+)
+
+_AUTH_LOGOUT_SECRET_KEYS: dict[str, tuple[str, ...]] = {
+    "weixin": (onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME,),
+    "wechat": (onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME,),
+    "bilibili": ("bilibili", "bilibili.com", "bilibili_cookies", "bilibili_sessdata"),
+    "baidu": ("pan_baidu",),
+    "quark": ("pan_quark",),
+    "123pan": ("pan_pan123", "pan_123pan"),
+    "pan123": ("pan_pan123", "pan_123pan"),
+    "pikpak": ("pan_pikpak",),
+    "mega": ("pan_mega",),
+    "telegram": ("pan_telegram", "telegram_session"),
+    "gdrive": (onboarding_guide.GDRIVE_TOKEN_SECRET_NAME,),
+}
+
+
+def logout_auth_platform(platform: str) -> dict:
+    """Remove encrypted session keys (and any local session files) for a platform."""
+    norm = (platform or "").strip().lower()
+    if norm not in AUTH_LOGOUT_PLATFORMS:
+        supported = ", ".join(
+            ("weixin", "bilibili", "baidu", "quark", "123pan", "pikpak", "mega", "telegram", "gdrive")
+        )
+        raise ValueError(f"Unsupported auth logout platform {platform!r}; expected one of: {supported}.")
+
+    secret_keys: list[str] = list(_AUTH_LOGOUT_SECRET_KEYS.get(norm, ()))
+    if norm in accounts.SITES:
+        domain = accounts.SITES[norm]
+        for candidate in (norm, domain):
+            if candidate not in secret_keys:
+                secret_keys.append(candidate)
+
+    store = _auth_secret_store()
+    removed = False
+    for key in secret_keys:
+        if store.delete_secret(key):
+            removed = True
+
+    if norm in accounts.SITES:
+        if _remove_local_session_file(accounts.path_for(accounts.SITES[norm])):
+            removed = True
+    elif norm == "gdrive":
+        if _remove_local_session_file(_gdrive_token_path()):
+            removed = True
+
+    return {
+        "schema_version": agent_output.SCHEMA_VERSION,
+        "ok": True,
+        "command": "auth logout",
+        "platform": norm,
+        "removed": removed,
+        "session_state": "missing",
+    }
+
+
+def cmd_auth_logout(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="linkget auth logout",
+        description="Remove saved encrypted session keys for a platform (weixin, bilibili, baidu, quark, 123pan, pikpak, mega, telegram, gdrive).",
+    )
+    parser.add_argument("platform", help="Platform identifier (e.g. weixin, bilibili, baidu, quark, 123pan, pikpak, mega, telegram, gdrive)")
+    parser.add_argument("--json", action="store_true", help="Print structured JSON output on stdout")
+    parser.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+    args = parser.parse_args(argv)
+    _setup_modes(args)
+    try:
+        payload = logout_auth_platform(args.platform)
+        if args.json:
+            agent_output.emit(payload)
+        else:
+            if payload["removed"]:
+                status("Disconnected", f"{payload['platform']} · saved session removed", "32")
+            else:
+                status("Auth logout", f"{payload['platform']} · no saved session found", "33")
+        return 0
+    except (OSError, ValueError, RuntimeError, secure_store.SecretStoreError) as error:
+        return _emit_or_error("auth logout", args, error)
+
+
 def cmd_auth_status(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="linkget auth status",
@@ -1695,6 +1916,8 @@ def dispatch_subcommand(tokens: list[str], cli_mod) -> int | None:
         return dispatch_subcommand([tokens[1], "--help"], cli_mod)
     if head == "auth" and len(tokens) >= 2 and tokens[1] == "status":
         return cmd_auth_status(tokens[2:])
+    if head == "auth" and len(tokens) >= 2 and tokens[1] == "logout":
+        return cmd_auth_logout(tokens[2:])
     if head == "mcp-config":
         return cmd_mcp_config(tokens[1:])
     if head == "list":

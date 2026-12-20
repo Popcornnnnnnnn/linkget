@@ -179,6 +179,13 @@ def account_command(args, parser):
             if getattr(args, "non_interactive", False):
                 sub_argv.append("--non-interactive")
             return commands_wave2.cmd_auth_status(sub_argv)
+        if sites and sites[0] == "logout":
+            sub_argv = list(sites[1:])
+            if getattr(args, "json", False):
+                sub_argv.append("--json")
+            if getattr(args, "non_interactive", False):
+                sub_argv.append("--non-interactive")
+            return commands_wave2.cmd_auth_logout(sub_argv)
         if len(sites) > 1 or (sites and sites[0] not in {*accounts.SITES, "weixin", "wechat"}):
             parser.error("Use linkget auth to check all sites, or linkget auth SITE to connect one.")
         if args.profile and args.browser in {"auto", "none"}:
@@ -1302,7 +1309,7 @@ def configure(args, parser):
             or args.items is not None or args.no_pcdn or args.sniff or args.no_dynamic
             or args.danmaku is not None or args.danmaku_area is not None or args.danmaku_fps is not None
             or args.keep_original or args.upload_gdrive or args.trash_after_upload
-            or args.qr or args.browser_login or args.encrypt_sessions or args.verify_integrity):
+            or args.qr or args.no_poll or args.poll is not None or args.browser_login or args.encrypt_sessions or args.verify_integrity):
         parser.error("Use linkget config with --photos, --folder, --audio-folder, --article-folder, --reader-browser, --subfolder, --filename-template, --codec, --connections, --fragment-threads, --embed-cover, --save-subs, --embed-subs, --proxy, or --clear-proxy.")
     if args.photos:
         setting = {"mode": "photos"}
@@ -1650,6 +1657,7 @@ def _main(argv=None):
   compare A.json B.json Compare reports for the same links
   auth                 Check logins and public access without sign-in prompts
   auth status          Fast offline login readiness JSON across all 16 platforms
+  auth logout PLATFORM Remove encrypted session keys for a platform
   auth SITE            Connect one website explicitly (e.g. auth bilibili)
   logout SITE          Remove a saved login and disable automatic browser access
   logout all           Disconnect all websites
@@ -1806,6 +1814,10 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
                         help="with --upload-gdrive: move local file to Trash after confirmed remote upload")
     parser.add_argument("--qr", action="store_true",
                         help="auth only: sign in to Bilibili via TV/Web QR code")
+    parser.add_argument("--no-poll", action="store_true",
+                        help="auth --qr only: return QR session immediately without polling")
+    parser.add_argument("--poll", metavar="SESSION_ID", default=None,
+                        help="auth --qr only: poll a pending Bilibili QR session once")
     parser.add_argument("--browser-login", action="store_true",
                         help="auth only: open an isolated login browser and capture cookies via CDP")
     parser.add_argument("--encrypt-sessions", action="store_true",
@@ -1824,7 +1836,7 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
     if command_help.show(parser, tokens):
         return 0
     for action in parser._actions:
-        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply', 'no_dynamic', 'clear_proxy', 'qr', 'browser_login', 'encrypt_sessions', 'verify_integrity'}:
+        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply', 'no_dynamic', 'clear_proxy', 'qr', 'no_poll', 'poll', 'browser_login', 'encrypt_sessions', 'verify_integrity'}:
             action.help = argparse.SUPPRESS
     args = parser.parse_intermixed_args(tokens)
     if args.non_interactive or args.json:
@@ -1921,8 +1933,12 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             proxy_net.normalize_proxy_url(args.proxy)
         except ValueError as error:
             parser.error(str(error))
-    if (args.qr or args.browser_login or args.encrypt_sessions) and (not args.link or args.link[0] != "auth"):
-        parser.error("--qr, --browser-login, and --encrypt-sessions apply to linkget auth only.")
+    if (args.qr or args.no_poll or args.poll is not None or args.browser_login or args.encrypt_sessions) and (not args.link or args.link[0] != "auth"):
+        parser.error("--qr, --no-poll, --poll, --browser-login, and --encrypt-sessions apply to linkget auth only.")
+    if (args.no_poll or args.poll is not None) and not args.qr:
+        parser.error("--no-poll and --poll require --qr.")
+    if args.no_poll and args.poll is not None:
+        parser.error("Do not combine --no-poll with --poll.")
     if args.verify_integrity and args.link != ["doctor"]:
         parser.error("--verify-integrity applies to linkget doctor only.")
     if args.no_network and (not args.link or args.link[0] != "inspect"):

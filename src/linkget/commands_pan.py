@@ -509,6 +509,7 @@ def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
         "command": cmd_name,
         "provider": res.get("provider", ""),
         "share_id": res.get("share_id", ""),
+        "url": res.get("url") or args.url,
         "count": len(items),
         "items": items,
     }
