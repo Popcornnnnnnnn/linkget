@@ -1,8 +1,35 @@
-// Linkget Showcase Interactivity: 2-state theme toggle, EN/zh-Hans switcher,
+// LinkGet Showcase Interactivity: 2-state theme toggle, EN/zh-Hans switcher,
 // constraint-safe command/route builder, accessible tabs & toolbar,
 // clipboard copy with aria-live feedback, and progressive scroll reveal fallback.
 
 const PRESETS = {
+  video: {
+    url: 'https://www.bilibili.com/video/BV1bK411W797/',
+    site: 'bilibili / youtube',
+    defaultDest: 'folder',
+    defaultMode: 'video',
+    defaultKind: 'video',
+    allowedDests: ['photos', 'folder'],
+    allowedModes: ['auto', 'video', 'audio'],
+    engines: {
+      photos: 'yt-dlp + FastDL -> Photos import',
+      folder: 'yt-dlp + FastDL + ffprobe',
+    },
+    notes: {
+      en: {
+        photos: 'Downloads with Bilibili PCDN avoidance (--no-pcdn), validates streams via ffprobe, imports to Apple Photos, and verifies bytes before cleanup.',
+        folder: 'Avoids throttled Bilibili PCDN nodes, selects a compatible codec, validates streams with ffprobe, and saves into ~/Downloads.',
+        video: 'Avoids throttled Bilibili PCDN nodes, selects a compatible codec, validates streams with ffprobe, and saves into ~/Downloads.',
+        audio: 'Extracts tagged audio into ~/Music via --audio (music.youtube.com auto-enables audio; --photos is disabled for audio).',
+      },
+      'zh-Hans': {
+        photos: '开启 --no-pcdn 避开 B 站限速节点，经 ffprobe 校验码流完整性并写入 Apple 照片，字节核对无误后自动清理暂存。',
+        folder: '自动避开 B 站 PCDN 限速节点、优选兼容编码并经 ffprobe 完整性校验后写入 ~/Downloads。',
+        video: '显式走视频下载链路，避开 PCDN 限速并优选兼容编码存入 ~/Downloads。',
+        audio: '通过 --audio 提取带标签音轨到 ~/Music（music.youtube.com 会自动走音频模式；音频不支持写入照片图库）。',
+      },
+    },
+  },
   xarticle: {
     url: 'https://x.com/USER/article/ID',
     site: 'x',
@@ -18,31 +45,53 @@ const PRESETS = {
     notes: {
       en: {
         photos: 'Renders the X Article locally inside a network-disabled Chromium window and imports a high-resolution PNG into Apple Photos.',
-        folder: 'Exports the X Article into an offline folder with article.md, standalone article.html, content.json, and downloaded local media.',
+        folder: 'Exports the X Article into an Obsidian-ready folder with article.md, standalone article.html, content.json, and local assets/.',
       },
       'zh-Hans': {
         photos: '在禁网 Headless Chromium 中本地渲染 X Article 长文，并将高清长图 PNG 导入 Apple 照片。',
-        folder: '将 X Article 导出为完整离线文件夹，包含 article.md、独立 article.html、content.json 与本地图片附件。',
+        folder: '将 X Article 导出为 Obsidian 可直接读取的离线目录，包含 article.md、独立 article.html、content.json 与本地 assets/。',
       },
     },
   },
-  markdown: {
-    url: 'https://mp.weixin.qq.com/s/ARTICLE_ID',
-    site: 'wechat / web',
+  pan: {
+    url: 'https://pan.baidu.com/s/1EXAMPLE',
+    site: 'pan-engine (cloud / bt / tg)',
     defaultDest: 'folder',
     defaultMode: 'auto',
-    defaultKind: 'article',
+    defaultKind: 'pan',
+    isPan: true,
     allowedDests: ['folder'],
-    allowedModes: ['auto', 'article'],
+    allowedModes: ['auto'],
     engines: {
-      folder: 'native-article',
+      folder: 'Go pan-engine (Baidu/Quark/123/Mega/PikPak · BT · TG)',
     },
     notes: {
       en: {
-        folder: 'Writes Obsidian-ready article.md, standalone article.html, content.txt, content.json, and local assets/ in a titled subfolder.',
+        folder: 'Routes cloud drive shares (Baidu, Quark, 123Pan, Mega, PikPak), no-upload magnet/.torrent links, and read-only Telegram media through the native Go pan-engine.',
       },
       'zh-Hans': {
-        folder: '自动生成 Obsidian 可直接读取的 article.md、独立 article.html、content.txt、content.json 及 assets/ 附件目录。',
+        folder: '由原生 Go pan-engine 统一处理五大网盘分享（百度/夸克/123/Mega/PikPak）、严格零上传 BT/磁力，以及只读 Telegram 频道媒体。',
+      },
+    },
+  },
+  read: {
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    site: 'ai read (whisper + vision)',
+    defaultDest: 'folder',
+    defaultMode: 'auto',
+    defaultKind: 'read',
+    isRead: true,
+    allowedDests: ['folder'],
+    allowedModes: ['auto'],
+    engines: {
+      folder: 'linkget read (Whisper ASR + macOS Vision OCR)',
+    },
+    notes: {
+      en: {
+        folder: 'Runs in the background to extract subtitles, Whisper speech transcripts, keyframes, and Vision OCR — ready for linkget read summarize or translate.',
+      },
+      'zh-Hans': {
+        folder: '后台异步提取字幕、Whisper 语音转录、关键帧与 macOS Vision OCR，完成后可直接执行 summarize 摘要或 translate 翻译。',
       },
     },
   },
@@ -75,33 +124,6 @@ const PRESETS = {
       },
     },
   },
-  video: {
-    url: 'https://www.bilibili.com/video/BV1bK411W797/',
-    site: 'bilibili / youtube',
-    defaultDest: 'folder',
-    defaultMode: 'video',
-    defaultKind: 'video',
-    allowedDests: ['photos', 'folder'],
-    allowedModes: ['auto', 'video', 'audio'],
-    engines: {
-      photos: 'yt-dlp -> Photos import',
-      folder: 'yt-dlp + ffprobe',
-    },
-    notes: {
-      en: {
-        photos: 'Downloads with yt-dlp, validates video streams with ffprobe, imports to Apple Photos, and retains staging only on verification failure.',
-        folder: 'Saves the highest compatible video stream into ~/Downloads (or custom --folder) with completeness checks.',
-        video: 'Explicit --as video skips ambiguity and routes straight through single-video extractors.',
-        audio: 'Extracts tagged audio into ~/Music via --audio (YouTube Music URLs switch to audio mode automatically; --photos is disabled for audio).',
-      },
-      'zh-Hans': {
-        photos: '调用 yt-dlp 下载并经 ffprobe 校验码流完整性，确认写入 Apple 照片后自动清理临时文件。',
-        folder: '将兼容格式的高清视频保存至 ~/Downloads（或自定义 --folder），保留完整容器与音画流。',
-        video: '加上 --as video 直接走视频下载链路，避免交互选择。',
-        audio: '加上 --audio 提取音轨到 ~/Music（music.youtube.com 链接会自动识别为纯音频；音频不能导出到照片图库）。',
-      },
-    },
-  },
   batch: {
     url: "'https://x.com/USER/status/1' 'https://www.youtube.com/watch?v=ID'",
     site: 'multi-site batch',
@@ -117,13 +139,13 @@ const PRESETS = {
     },
     notes: {
       en: {
-        photos: 'Runs up to 3 workers (1 active per site with a 1s spacing), checkpoints per-item state, and preserves --photos on linkget retry.',
+        photos: 'Runs up to 3 workers (1 active per site with pacing), checkpoints per-item state, and preserves --photos on linkget retry.',
         folder: 'Concurrently saves multiple URLs to your target folder; unfinished items resume via linkget retry keeping original flags.',
         video: 'Applies --as video across all batch entries when overridden explicitly.',
         audio: 'Applies --audio across all batch links and writes audio files into your local folder (--photos is disabled for audio).',
       },
       'zh-Hans': {
-        photos: '批量任务默认并发 3 个 worker（同站点同一时间仅 1 个并间隔 1 秒），断连项可用 linkget retry 原参数续传进 Apple 照片。',
+        photos: '批量任务默认并发 3 个 worker（同站点限流间隔），断连项可用 linkget retry 原参数续传进 Apple 照片。',
         folder: '并发下载多个链接至目标目录；单条失败不影响已成功条目，随后直接执行 linkget retry 续传。',
         video: '为整批链接统一指定 --as video 按视频规则处理。',
         audio: '为整批链接开启 --audio 统一导出本地音频（音频不支持 --photos）。',
@@ -134,12 +156,12 @@ const PRESETS = {
 
 const I18N = {
   en: {
-    'meta.title': 'Linkget — Save Social Media, Live Photos & Long Reads Locally on macOS',
+    'meta.title': 'LinkGet — Local-First macOS Menu Bar App, CLI/TUI & 20-Tool MCP Workstation',
     'nav.skip': 'Skip to main content',
+    'nav.trident': 'Trident',
     'nav.router': 'Router',
     'nav.demos': 'Demos',
-    'nav.surfaces': 'Surfaces',
-    'nav.sites': 'Sites',
+    'nav.sites': 'Sources',
     'nav.install': 'Install',
     'nav.studio': 'Studio',
     'controls.langLabel': '中文',
@@ -149,32 +171,75 @@ const I18N = {
     'copy.btn': 'Copy',
     'copy.done': 'Copied!',
     'copy.fail': 'Clipboard permission unavailable',
-    'hero.eyebrow': 'LOCAL-FIRST macOS ARCHIVER · MIT',
-    'hero.title': 'Save posts, Live Photos, and long reads straight to Photos or Markdown.',
-    'hero.sub': 'Linkget resolves social links and articles on your own Mac, checks media completeness with ffprobe, and keeps staged copies until Apple Photos imports are verified byte-for-byte.',
-    'hero.ctaPrimary': 'Try Command Router',
+    'hero.eyebrow': 'TRIDENT ARCHITECTURE · LOCAL-FIRST macOS · MIT',
+    'hero.title': 'One local macOS workstation for media, cloud drives, articles, and AI agents.',
+    'hero.sub': 'Start from the native macOS Menu Bar App, go deeper with CLI & Dark TUI plus Go pan-engine, or hand all 20 tools to Claude Desktop, Cursor, Codex, and T3 Code over stdio MCP — zero telemetry, Keychain encrypted.',
+    'hero.ctaPrimary': 'Explore Trident',
+    'hero.ctaRouter': 'Command Router',
     'hero.ctaRepo': 'GitHub Repo',
-    'hero.ctaRelease': 'v0.4.0 Release',
-    'hl.h1Title': 'Apple Photos + Live Photos',
-    'hl.h1Sub': 'Byte-verified imports & paired motion',
-    'hl.h2Title': 'X & Web Articles',
-    'hl.h2Sub': 'Offline Markdown folder or long PNG',
-    'hl.h3Title': 'CLI · Raycast · MCP',
-    'hl.h3Sub': 'One toolset across terminal, launcher, and agents',
-    'hl.h4Title': 'Zero Telemetry',
-    'hl.h4Sub': 'Local browser sessions & disk receipts only',
-    'flow.k1': '01 · Input & Mode Resolution',
-    'flow.v1': 'Paste a single URL, share text, or a multi-link batch. Override detection with --as auto, photo, video, article, or --audio.',
-    'flow.k2': '02 · Local Engines & Checks',
-    'flow.v2': 'Routes across gallery-dl, yt-dlp, native site resolvers, or offline headless Chromium, reusing local browser logins only when allowed.',
-    'flow.k3': '03 · Verified Destination',
-    'flow.v3': 'Commits into macOS Apple Photos after byte-for-byte library checks, or writes Obsidian-ready Markdown, HTML, JSON, and local assets.',
+    'hero.ctaRelease': 'Releases',
+    'hl.h1Title': '1. macOS Menu Bar App',
+    'hl.h1Sub': 'Linear-style workspace · QR login · 1-click MCP',
+    'hl.h2Title': '2. CLI & Dark TUI',
+    'hl.h2Sub': 'FastDL · Sniffer · Live · Danmaku · FTS5',
+    'hl.h3Title': '3. Native MCP (20 Tools)',
+    'hl.h3Sub': 'Claude Desktop · Cursor · Codex · T3 Code',
+    'hl.h4Title': 'Go pan-engine & AI Read',
+    'hl.h4Sub': '5 clouds · BT · TG · Whisper ASR · Vision OCR',
+    'flow.k1': '01 · macOS Menu Bar App (Primary Entry)',
+    'flow.v1': 'Lightweight menu bar popover + on-demand Linear-style workspace with clipboard watcher, drag-and-drop, visual QR login, zero-F12 WeChat Channels, human error diagnosis, and 1-click MCP copy.',
+    'flow.k2': '02 · CLI, Dark TUI & Go pan-engine',
+    'flow.v2': 'Segmented FastDL, Bilibili PCDN avoidance, web sniffer, live recording, danmaku/comments, offline articles, Whisper/Vision reading, SQLite FTS5, Keychain AES-GCM, plus Baidu/Quark/123/Mega/PikPak, BT & TG.',
+    'flow.k3': '03 · 20-Tool Native MCP & Verified Output',
+    'flow.v3': 'Zero-dependency stdio JSON-RPC 2.0 MCP server for AI agents, plus byte-verified Apple Photos imports, Obsidian Markdown archives, and optional Google Drive backup.',
+    'surfaces.heading': 'The Trident Architecture',
+    'surfaces.sub': 'Three first-class surfaces powered by one local-first engine: native macOS Menu Bar App for everyone, CLI & Dark TUI for power users, and a 20-tool MCP server built as an AI-era moat.',
+    'surfaces.tMenu': '1. macOS Menu Bar App',
+    'surfaces.tCli': '2. CLI & Dark TUI',
+    'surfaces.tMcp': '3. MCP Server (20 Tools)',
+    'surf.tagPrimary': 'PRIMARY ENTRY · macOS 13+',
+    'surf.tagCapture': 'CAPTURE & VISION QR',
+    'surf.tagLogin': 'ZERO-F12 & DIAGNOSIS',
+    'surf.tagMcpCopy': '1-CLICK AGENT BRIDGE',
+    'surf.mb1Title': 'Menu Bar + Linear-Style Workspace',
+    'surf.mb1Desc': 'Native SwiftUI LSUIElement app stays quietly in your menu bar and expands into a focused Linear-style workspace whenever you manage queues, history, or presets.',
+    'surf.mb2Title': 'Clipboard, Drag-Drop & Visual QR',
+    'surf.mb2Desc': 'Auto-detects social links, WeChat Channels, magnets, and cloud shares (with passcodes), accepts drag-and-drop URLs/files, and decodes clipboard QR codes with Apple Vision.',
+    'surf.mb3Title': 'Visual QR Login & Human Error Diagnosis',
+    'surf.mb3Desc': 'Sign in visually with QR codes or zero-F12 isolated browser login for WeChat Channels, and read plain-language, credential-redacted recovery advice when a site changes.',
+    'surf.mb4Title': '1-Click MCP Config Copy & Health',
+    'surf.mb4Desc': 'Copy ready-to-paste MCP server JSON for Claude Desktop, Cursor, Codex, or T3 Code in one click, and run live engine/session diagnostics from Settings.',
+    'surf.tagFast': 'FASTDL & PRECISION',
+    'surf.tagStreams': 'SNIFFER · LIVE · COMMENTS',
+    'surf.tagRead': 'OFFLINE ARTICLES & AI READ',
+    'surf.tagPan': 'GO PAN-ENGINE & LIBRARY',
+    'surf.cli1Title': 'Segmented FastDL, Codec, Clips & GIF',
+    'surf.cli1Desc': 'Multi-connection segmented downloads with resume, Bilibili PCDN avoidance (--no-pcdn), quality/codec/HDR controls, frame-accurate clips, cover/sub embed, X ≤1MB GIFs, --items slicing, and naming templates.',
+    'surf.cli2Title': 'Web Sniffer, Collections, Live & Danmaku',
+    'surf.cli2Desc': 'Sniff direct/HLS/DASH streams from web pages, filter playlists and Bilibili spaces/multi-P, record live streams to crash-safe fragmented MP4, burn ASS danmaku, and export Bili/YT comments.',
+    'surf.cli3Title': 'Articles, Whisper ASR & Vision OCR',
+    'surf.cli3Desc': 'Archive X Articles (Markdown or Apple Photos PNG), WeChat, Toutiao, Zhihu, and web pages offline, or run background Whisper transcription, keyframes, Vision OCR, summarize, and translate.',
+    'surf.cli4Title': '5 Cloud Drives, BT, TG, Keychain & FTS5',
+    'surf.cli4Desc': 'Native Go pan-engine for Baidu, Quark, 123Pan, Mega, and PikPak plus no-upload BT/Magnet/Thunder and read-only Telegram, paired with Keychain AES-GCM, SQLite FTS5 search, and Google Drive backup.',
+    'surf.tagMcp1': 'MEDIA & STREAMS · 7 TOOLS',
+    'surf.tagMcp2': 'AI READING & LIBRARY · 4 TOOLS',
+    'surf.tagMcp3': 'GO PAN-ENGINE · 3 TOOLS',
+    'surf.tagMcp4': 'TASKS & ONBOARDING · 6 TOOLS',
+    'surf.mcp1Desc': 'Plus sniff_media, list_collection, record_live, and fetch_comments — letting AI agents probe routes, download single/batch media, sniff HLS/DASH streams, record live feeds, and export comments.',
+    'surf.mcp2Desc': 'Extract subtitles, Whisper transcripts, Vision OCR keyframes, and offline articles; decode QR codes via Apple Vision; and run SQLite FTS5 queries across your local archive.',
+    'surf.mcp3Desc': 'Classify and inspect Baidu, Quark, 123Pan, Mega, and PikPak shares alongside .torrent, magnet, thunder://, and read-only Telegram links directly from agent workflows.',
+    'surf.mcp4Desc': 'Plus get_setup_guide and diagnose_error — monitor background jobs, resume failures, preview stage cleanup, check local engines, and translate errors into plain-language fixes.',
+    'eco.label': 'Optional Ecosystem Integrations',
+    'eco.desc': 'Already live in Raycast or Finder Services? LinkGet also bundles an optional two-command Raycast extension (lg / lgs) and macOS Share / Quick Action support.',
+    'eco.raycast': 'Raycast Extension (Optional)',
+    'eco.share': 'macOS Share Sheet',
     'router.heading': 'Interactive Command & Route Builder',
-    'router.sub': 'Pick a real workflow and switch destination or save type to see the exact CLI invocation, inspect summary, and output layout.',
-    'router.pXArticle': 'X Article → Photos',
-    'router.pMarkdown': 'Article → Obsidian',
+    'router.sub': 'Pick a real workflow and switch destination or save type to see the exact CLI invocation, routing engine, and expected output layout.',
+    'router.pVideo': 'Bilibili / YouTube FastDL',
+    'router.pXArticle': 'X Article → Photos / Vault',
+    'router.pPan': 'Cloud / BT / TG (pan-engine)',
+    'router.pRead': 'AI Read (Whisper + Vision)',
     'router.pLive': 'Douyin / XHS → Live Photos',
-    'router.pVideo': 'Bilibili / YouTube',
     'router.pBatch': 'Batch + Retry',
     'router.destLabel': 'Destination',
     'router.destPhotos': 'Apple Photos',
@@ -188,143 +253,113 @@ const I18N = {
     'router.cmdTitle': 'Generated Shell Command',
     'router.inspectTitle': 'Inspect Route & Expected Output',
     'router.previewTag': 'Simulated Preview',
-    'router.kSite': 'Site',
+    'router.kSite': 'Source',
     'router.kEngine': 'Engine',
     'router.kDest': 'Destination',
     'router.kSafety': 'Safety Gate',
     'demos.heading': 'Live Terminal Recordings',
-    'demos.sub': 'Recorded from real runs saving a five-second Vimeo clip and archiving a web page offline.',
+    'demos.sub': 'Recorded from real runs clipping a five-second Vimeo video and archiving a web article offline.',
     'demos.vTitle': 'Save a video clip to a folder',
     'demos.vDesc': "Downloads Blender's Big Buck Bunny test clip via yt-dlp, verifies streams with ffprobe, and saves a standalone MP4.",
     'demos.aTitle': 'Archive a web article offline',
     'demos.aDesc': 'Extracts article content, downloads embedded media into local assets/, and writes article.md alongside standalone article.html.',
-    'surfaces.heading': 'Three Ways to Run Linkget',
-    'surfaces.sub': 'Use the same local engine from your shell, through the bundled two-command Raycast extension, or inside AI coding agents over stdio MCP.',
-    'surfaces.tCli': 'CLI (linkget)',
-    'surfaces.tRay': 'Raycast (lg / lgs)',
-    'surfaces.tMcp': 'MCP Server (linkget mcp)',
-    'surf.tagDownload': 'DOWNLOAD & OVERRIDE',
-    'surf.tagInspect': 'PRE-FLIGHT CHECK',
-    'surf.tagBatch': 'BATCH & RECOVERY',
-    'surf.tagRead': 'READ & CLEANUP',
-    'surf.tagLg': 'COMMAND · lg',
-    'surf.tagLgs': 'COMMAND · lgs',
-    'surf.tagVault': 'OBSIDIAN & PHOTOS',
-    'surf.tagDiag': 'DIAGNOSTICS',
-    'surf.tagMcp1': 'INSPECT & HEALTH',
-    'surf.tagMcp2': 'MEDIA & BATCH',
-    'surf.tagMcp3': 'CONTENT READING',
-    'surf.tagMcp4': 'TASKS & CLEANUP',
-    'surf.cli1Title': 'Single Post, Audio & Articles',
-    'surf.cli1Desc': 'Detects photos, videos, audio tracks, and articles automatically, with explicit --as photo|video|article and --photos or --folder overrides.',
-    'surf.cli2Title': 'Side-Effect-Free Inspect',
-    'surf.cli2Desc': 'Checks canonical URL routing, supported article/photo flags, tool availability, and saved session status without touching disk receipts.',
-    'surf.cli3Title': 'Batch Queue, Retry & Recover',
-    'surf.cli3Desc': 'Downloads multiple links concurrently via batch (--jobs N), resumes unfinished items with retry while preserving flags, and salvages verified staged files via recover.',
-    'surf.cli4Title': 'Transcripts, Keyframes & Stage Clean',
-    'surf.cli4Desc': 'Extracts subtitles, Whisper transcripts, OCR keyframes, or offline articles via read, and safely prunes aged temp directories with clean.',
-    'surf.ray1Title': 'Save Link',
-    'surf.ray1Desc': 'Auto-reads clipboard links or accepts multi-line batch pastes and share text. Switch between Auto, Photos, Video, Article, Audio, or Transcript before saving, or launch in background (⌘B).',
-    'surf.ray2Title': 'Status Board',
-    'surf.ray2Desc': 'Browse recent downloads and archived reads with cover previews, toggle the detail pane (⌘⇧D), open the inline Markdown reader (⌘⇧R, with ⌘C Copy Markdown), open article.html, or retry failed jobs.',
-    'surf.ray3Title': 'Vault Folder & X Article PNG',
-    'surf.ray3Desc': 'Point Default Article Archive Folder at your Obsidian Vault Clippings folder, or render X Articles as high-resolution PNG images into Apple Photos.',
-    'surf.ray4Title': 'Engines, Sessions & Maintenance',
-    'surf.ray4Desc': 'Inspect gallery-dl, yt-dlp, ffmpeg, and site session status inside Status Board, trigger update checks, and confirm linkget clean runs.',
-    'surf.mcp1Desc': 'Read-only pre-flight routing, remote metadata probes (no_network option), browser controller selection (neo or chrome), and folder write checks.',
-    'surf.mcp2Desc': 'Saves single posts, 1 to 50 batch URLs, audio extractions (audio_format), and offline articles into explicit target folders with duration and size caps.',
-    'surf.mcp3Desc': 'Extracts subtitles, speech transcripts, video keyframes (max_frames), macOS Vision OCR, and X/web/WeChat/Toutiao articles synchronously or in background.',
-    'surf.mcp4Desc': 'Polls download or read tasks (with optional content.json payload), retries unfinished items without losing parameters, and previews temporary cleanup.',
     'guards.heading': 'Four Local-First Guarantees',
-    'guards.sub': 'Built so temporary downloads never vanish mid-failure and browser sessions stay on your disk.',
-    'guards.g1Tag': 'APPLE PHOTOS',
+    'guards.sub': 'Engineered so media never vanishes mid-failure, cloud/BT transfers stay strictly controlled, and secrets never leave your Mac.',
+    'guards.g1Tag': 'APPLE PHOTOS & LIVE PHOTOS',
     'guards.g1Title': 'Byte-Verified Stage Cleanup',
-    'guards.g1Desc': 'Media is staged under ~/Library/Application Support/linkget/ and verified inside the managed Apple Photos library byte-for-byte before staging files are deleted.',
-    'guards.g2Tag': 'X ARTICLES',
-    'guards.g2Title': 'Offline Headless Chromium PNGs',
-    'guards.g2Desc': 'Pass --photos or set linkget config --x-article-photos to archive an X Article or promoted long post as a high-resolution PNG into Photos using a network-disabled browser pass.',
-    'guards.g3Tag': 'RECOVERY',
-    'guards.g3Title': 'Checkpointed Retry & Dry-Run Clean',
-    'guards.g3Desc': 'Unfinished downloads reuse verified staged media under linkget retry while keeping original --photos or --folder targets intact, and clean defaults to preview unless --apply is set.',
-    'guards.g4Tag': 'PRIVACY',
-    'guards.g4Title': 'Local Browser Reuse & Zero Telemetry',
-    'guards.g4Desc': 'Linkget has no hosted backend or analytics. Saved session cookies and receipts remain readable only by your user account, or pass --browser none to disable browser reads completely.',
-    'sites.heading': 'Supported Sites',
-    'sites.sub': 'Single-post resolvers, article archivers, and audio extractors verified in Linkget v0.4.0. Filter by what you want to save.',
-    'sites.tableAria': 'Supported sites table',
-    'sites.fAll': 'All Sites',
+    'guards.g1Desc': 'Media is staged under ~/Library/Application Support/linkget/ and verified inside the managed Apple Photos library byte-for-byte before staging files are removed — with formal TLA+ lifecycle invariants.',
+    'guards.g2Tag': 'ARTICLES & AI READING',
+    'guards.g2Title': 'Offline Archives, Chromium PNGs & Whisper/Vision',
+    'guards.g2Desc': 'Save X, WeChat, Toutiao, Zhihu, and web articles to Obsidian-ready Markdown or network-disabled Chromium PNGs, and run local Whisper ASR, Vision OCR, keyframes, summarize, and translate.',
+    'guards.g3Tag': 'GO PAN-ENGINE',
+    'guards.g3Title': '5 Cloud Drives · No-Upload BT · Read-Only TG',
+    'guards.g3Desc': 'Unified Go transfer engine for Baidu, Quark, 123Pan, Mega, and PikPak plus strict no-upload BitTorrent/Magnet/Thunder and read-only Telegram channel/group/Saved access.',
+    'guards.g4Tag': 'SECURITY & PRIVACY',
+    'guards.g4Title': 'Keychain AES-GCM · Zero Telemetry',
+    'guards.g4Desc': 'Encrypt saved sessions with macOS Keychain AES-GCM, redact credentials automatically in error diagnosis, pass --browser none to block browser reads, and rely on zero hosted services.',
+    'sites.heading': 'Supported Sites & Transfer Sources',
+    'sites.sub': 'Social media, video platforms, offline articles, web stream sniffing, cloud drives, BitTorrent, and Telegram in LinkGet v0.4.1. Filter by category.',
+    'sites.tableAria': 'Supported sources table',
+    'sites.fAll': 'All Sources',
     'sites.fPhotos': 'Photos',
     'sites.fVideos': 'Videos',
     'sites.fArticles': 'Articles',
     'sites.fAudio': 'Audio',
-    'sites.caption': 'Single-post, article, and music routes in Linkget v0.4.0',
-    'sites.colSite': 'Site',
-    'sites.colOutputs': 'Supported Media',
-    'sites.colStatus': 'Tier',
+    'sites.fCloud': 'Cloud / BT / TG',
+    'sites.caption': 'Media, article, sniffer, and Go pan-engine sources in LinkGet v0.4.1',
+    'sites.colSite': 'Source',
+    'sites.colOutputs': 'Supported Content',
+    'sites.colStatus': 'Engine / Tier',
     'sites.colNotes': 'Notes',
     'sites.sStable': 'Stable',
     'sites.sTrial': 'Trial',
     'sites.sDev': 'Development',
+    'sites.sZeroF12': 'Zero-F12',
+    'sites.sSniffer': 'Sniffer',
+    'sites.sGoEngine': 'Go pan-engine',
     'sites.sWebName': 'WeChat / Toutiao / Zhihu / Web',
+    'sites.sWxChanName': 'WeChat Channels',
+    'sites.sSniffName': 'Web Media Sniffer (sniff)',
+    'sites.sPanName': 'Baidu / Quark / 123Pan / Mega / PikPak',
+    'sites.sBtName': 'BitTorrent / Magnet / Thunder',
+    'sites.oX': 'Photos, videos, GIFs, X Articles',
+    'sites.nX': 'Auto-detects Articles (Markdown folder or PNG via --photos); supports ≤1MB GIF export (--gif).',
+    'sites.oWeb': 'Offline articles',
+    'sites.nWeb': 'Writes Obsidian-ready article.md, standalone article.html, content.json, and assets/.',
+    'sites.oWxChan': 'Short videos & streams',
+    'sites.nWxChan': 'Isolated browser sign-in (linkget auth weixin --browser-login) with zero manual DevTools capture.',
+    'sites.oBili': 'Video, multi-P/spaces, Opus, Audio, danmaku, comments',
+    'sites.nBili': '--no-pcdn avoids PCDN throttling; visual QR login, ASS/burned danmaku, and comment exports.',
+    'sites.oYt': 'Videos, Shorts, playlists, live, comments, Music',
+    'sites.nYt': 'Playlist listing (list), live recording (record), comment exports, and auto-audio on music.youtube.com.',
     'sites.oIg': 'Photos, videos, Reels',
     'sites.nIg': 'Completeness check counts source photos and videos across carousels and Reels.',
-    'sites.oX': 'Photos, videos, X Articles',
-    'sites.nX': 'Detects Articles on /status/ID & /article/ID; saves Markdown/HTML folder or renders PNG via --photos.',
-    'sites.oWeb': 'Offline articles',
-    'sites.nWeb': 'Writes article.md, standalone article.html, content.json, and assets/; pass --no-assets to skip media.',
-    'sites.oBili': 'Video (BV/av), Opus, Audio (au)',
-    'sites.nBili': 'Optional browser login unlocks higher streams; handles one part or audio track per URL.',
-    'sites.oTt': 'Photo posts, videos',
-    'sites.nTt': 'Supports short share links.',
     'sites.oDy': 'Photo posts, Live Photos, videos',
-    'sites.nDy': 'Ranks clean playback streams, pairs still + motion into Live Photos, supports BrowserOS neo / Chrome fallback.',
+    'sites.nDy': 'Ranks clean playback streams, pairs still + motion into Live Photos, supports neo/Chrome fallback.',
+    'sites.oTt': 'Photo posts, videos',
+    'sites.nTt': 'Supports short share links and batch queues.',
     'sites.oXhs': 'Image sets, videos',
     'sites.nXhs': 'Keep full URL including xsec_token query parameters; checkpoints multi-image posts on retry.',
     'sites.oWb': 'Photos, videos',
     'sites.nWb': 'Heuristic selection prefers watermark-free JPEG originals when available.',
-    'sites.oYt': 'Single videos, Shorts, Music tracks',
-    'sites.nYt': 'Playlist-only URLs and live streams excluded; music.youtube.com defaults to audio extraction.',
-    'sites.oVimeo': 'Public embeddable videos',
-    'sites.nVimeo': 'Accepts vimeo.com/ID and player.vimeo.com/video/ID.',
-    'sites.oDm': 'Single videos',
-    'sites.nDm': 'Accepts dailymotion.com/video/ID and dai.ly/ID.',
-    'sites.oSc': 'Single tracks',
-    'sites.nSc': 'Public tracks and on.soundcloud.com shares; sets excluded.',
-    'sites.oBc': 'Single tracks',
-    'sites.nBc': 'Public /track/ links with metadata tags; full albums excluded.',
-    'sites.oRd': 'Photos, galleries, videos',
-    'sites.nRd': 'Handled through gallery-dl.',
-    'sites.oKs': '/short-video/ videos',
-    'sites.nKs': 'Prefers HEVC streams at equal resolution.',
-    'sites.oLf': 'Photos, videos',
-    'sites.nLf': 'Handled through gallery-dl.',
-    'sites.oPx': 'Static artworks',
-    'sites.nPx': 'Static artworks; Ugoira and collections excluded.',
-    'sites.oPin': 'Pins, boards',
-    'sites.nPin': 'Handled through gallery-dl.',
-    'sites.footnote': 'Video mode can also attempt additional sites supported by your installed yt-dlp. See the repository README for the full compatibility reference.',
-    'install.heading': 'Install & Configure',
-    'install.sub': 'One Homebrew command installs Python, gallery-dl, yt-dlp, ffmpeg, and deno. Set your default Photos and Obsidian paths once, then connect Raycast or MCP if needed.',
-    'install.tBrew': 'Homebrew Install',
-    'install.tDefaults': 'Photos & Obsidian',
-    'install.tMcp': 'MCP Client Config',
-    'install.tRay': 'Raycast Local Build',
-    'footer.brand': 'Linkget v0.4.0 · MIT License',
-    'footer.note': ' — Runs locally on macOS. Zero cloud services or telemetry.',
+    'sites.oSniff': 'Direct MP4/WebM/audio, HLS (.m3u8), DASH (.mpd)',
+    'sites.nSniff': 'Static + dynamic browser stream capture across arbitrary public web pages.',
+    'sites.oPan': 'Cloud drive shares, folders & files',
+    'sites.nPan': 'Detect, parse shares (with passcodes), browse/search, and download via linkget pan.',
+    'sites.oBt': '.torrent, magnet:, thunder://',
+    'sites.nBt': 'Strict no-upload inspection and file transfers via linkget bt.',
+    'sites.oTg': 'Channels, groups & Saved Messages',
+    'sites.nTg': 'Read-only dialog browsing, media scanning, and downloads via linkget tg.',
+    'sites.oMusic': 'Single tracks with tags & cover',
+    'sites.nMusic': 'Public tracks and shares; embeds metadata tags and cover art automatically.',
+    'sites.oVimeo': 'Public single videos',
+    'sites.nVimeo': 'Supports vimeo.com, player.vimeo.com, dailymotion.com, and dai.ly links.',
+    'sites.oGallery': 'Galleries, artworks, pins, short videos',
+    'sites.nGallery': 'Supports --items gallery slicing, Kuaishou HEVC preference, and gallery-dl extractors.',
+    'sites.footnote': 'Video mode and web sniffing also extend to additional sites supported by your local yt-dlp and browser engine. See the repository README for full details.',
+    'install.heading': 'Install & Quick Setup',
+    'install.sub': 'Install via Homebrew, launch the native macOS Menu Bar App with one command, or wire the 20-tool MCP server directly into your AI coding agent.',
+    'install.tBrew': 'Menu Bar + Homebrew',
+    'install.tDefaults': 'CLI, TUI & Defaults',
+    'install.tMcp': 'MCP Server (20 Tools)',
+    'install.tRay': 'Optional: Raycast',
+    'footer.brand': 'LinkGet v0.4.1 · MIT License',
+    'footer.note': ' — Local-first macOS Trident workstation. Zero cloud services or telemetry.',
     'footer.home': 'popcornnn.xyz',
     'footer.repo': 'GitHub',
     'footer.release': 'Releases',
-    'footer.raycast': 'Raycast',
+    'footer.menubar': 'Menu Bar App',
+    'footer.raycast': 'Raycast (Optional)',
     'footer.issues': 'Issues',
     'footer.linuxdo': 'LINUX DO',
   },
   'zh-Hans': {
-    'meta.title': 'Linkget — 把社交媒体图片、视频、实况照片与长文保存到本地或 Apple 照片',
+    'meta.title': 'LinkGet — 本地优先 macOS 菜单栏应用、CLI/暗色 TUI 与 20 工具 MCP 工作台',
     'nav.skip': '跳到正文',
+    'nav.trident': '三叉戟架构',
     'nav.router': '命令路由',
     'nav.demos': '实际录屏',
-    'nav.surfaces': '使用入口',
-    'nav.sites': '支持站点',
+    'nav.sites': '支持来源',
     'nav.install': '安装配置',
     'nav.studio': '主页',
     'controls.langLabel': 'EN',
@@ -334,32 +369,75 @@ const I18N = {
     'copy.btn': '复制',
     'copy.done': '已复制',
     'copy.fail': '剪贴板权限不可用',
-    'hero.eyebrow': '本地优先 macOS 归档工具 · MIT',
-    'hero.title': '把帖子图片、视频、实况照片与长文，直接存进 Apple 照片或本地 Markdown。',
-    'hero.sub': 'Linkget 在你的 Mac 上本地解析社媒与网页链接，调用 ffprobe 做流完整性检查，并只在 Apple 照片完成字节级核对后才清理临时文件。',
-    'hero.ctaPrimary': '试用命令路由器',
+    'hero.eyebrow': '三叉戟架构 · 本地优先 macOS · MIT',
+    'hero.title': '一站式本地 macOS 媒体、网盘、离线文章与 AI Agent 工作台。',
+    'hero.sub': '以原生 macOS 菜单栏应用作为主入口，进阶可直入 CLI 与暗色 TUI（内置 Go pan-engine），更通过 20 工具原生 MCP 服务接入 Claude Desktop、Cursor、Codex 与 T3 Code——零遥测、钥匙串加密。',
+    'hero.ctaPrimary': '了解三叉戟架构',
+    'hero.ctaRouter': '试用命令路由器',
     'hero.ctaRepo': 'GitHub 仓库',
-    'hero.ctaRelease': 'v0.4.0 发布页',
-    'hl.h1Title': 'Apple 照片 + 实况图',
-    'hl.h1Sub': '字节校验入库与静动图配对',
-    'hl.h2Title': 'X Article 与网页长文',
-    'hl.h2Sub': '离线 Markdown 目录或渲染长图 PNG',
-    'hl.h3Title': 'CLI · Raycast · MCP',
-    'hl.h3Sub': '终端、启动器与 AI Agent 共用一套引擎',
-    'hl.h4Title': '无服务端遥测',
-    'hl.h4Sub': '会话与任务记录保存在仅限当前用户可读的本地目录',
-    'flow.k1': '01 · 链接输入与保存类型识别',
-    'flow.v1': '支持单个链接、App 分享文本或批量粘贴。可用 --as auto、photo、video、article 或 --audio 明确覆盖默认识别结果。',
-    'flow.k2': '02 · 本地引擎路由与校验',
-    'flow.v2': '自动调度 gallery-dl、yt-dlp、原生站点适配或禁网 Headless Chromium，仅在需要且允许时复用本机浏览器登录态。',
-    'flow.k3': '03 · 安全落盘与图库入库',
-    'flow.v3': '导入 macOS 照片并通过托管副本字节校验，或导出包含 article.md、article.html、content.json 与本地资源的归档目录。',
+    'hero.ctaRelease': '版本发布',
+    'hl.h1Title': '1. macOS 菜单栏应用',
+    'hl.h1Sub': 'Linear 风格工作台 · 扫码登录 · 一键复制 MCP',
+    'hl.h2Title': '2. CLI 与暗色 TUI',
+    'hl.h2Sub': '多线程提速 · 嗅探 · 录播 · 弹幕 · FTS5',
+    'hl.h3Title': '3. 原生 MCP（20 工具）',
+    'hl.h3Sub': 'Claude Desktop · Cursor · Codex · T3 Code',
+    'hl.h4Title': 'Go pan-engine 与 AI 阅读',
+    'hl.h4Sub': '五大网盘 · BT · TG · Whisper 语音 · Vision OCR',
+    'flow.k1': '01 · macOS 菜单栏应用（全民主力入口）',
+    'flow.v1': '轻量菜单栏弹窗 + 按需展开的 Linear 风格工作台：剪贴板监听、拖放链接、可视化扫码、零 F12 微信视频号、人话错误诊断与一键复制 MCP 配置。',
+    'flow.k2': '02 · CLI、暗色 TUI 与 Go pan-engine',
+    'flow.v2': '多分片高速下载、B 站避开 PCDN、网页流嗅探、直播录制、弹幕与评论、离线长文、Whisper/Vision 阅读、SQLite FTS5、钥匙串加密，以及百度/夸克/123/Mega/PikPak、BT 与 TG。',
+    'flow.k3': '03 · 20 工具原生 MCP 与校验输出',
+    'flow.v3': '零外部依赖 stdio JSON-RPC 2.0 MCP 服务直接赋能 AI Agent，并保证 Apple 照片字节级校验、Obsidian 离线归档与可选 Google Drive 备份。',
+    'surfaces.heading': '三叉戟架构（Trident Architecture）',
+    'surfaces.sub': '三大一等公民入口共享同一套本地引擎：面向所有 macOS 用户的菜单栏应用、面向极客的 CLI 与暗色 TUI，以及面向 AI 时代的 20 工具原生 MCP 护城河。',
+    'surfaces.tMenu': '1. macOS 菜单栏应用',
+    'surfaces.tCli': '2. CLI 与暗色 TUI',
+    'surfaces.tMcp': '3. MCP 服务（20 工具）',
+    'surf.tagPrimary': '全民主力入口 · macOS 13+',
+    'surf.tagCapture': '零门槛捕获与 Vision 二维码',
+    'surf.tagLogin': '零 F12 与人话诊断',
+    'surf.tagMcpCopy': '一键接入 AI Agent',
+    'surf.mb1Title': '菜单栏常驻 + Linear 风格工作台',
+    'surf.mb1Desc': '原生 SwiftUI（LSUIElement）常驻菜单栏不占程序坞，需要管理队列、历史或参数时一键展开精密的 Linear 风格工作台。',
+    'surf.mb2Title': '剪贴板监听、拖放与 Vision 扫码',
+    'surf.mb2Desc': '自动识别社媒分享、微信视频号、磁力与带提取码的网盘链接，支持直接拖放 URL/文件，并可一键调用 Apple Vision 解析剪贴板二维码。',
+    'surf.mb3Title': '可视化扫码登录与人话错误诊断',
+    'surf.mb3Desc': '内置可视化二维码登录与零 F12 微信视频号独立登录；遇到网络、限速或 Cookie 失效时自动脱敏并给出人话修复建议。',
+    'surf.mb4Title': '一键复制 MCP 配置与本地体检',
+    'surf.mb4Desc': '直接复制适用于 Claude Desktop、Cursor、Codex、T3 Code 的标准 MCP 配置 JSON，并可在设置内实时查看引擎与登录态健康度。',
+    'surf.tagFast': '高速分片与精细控制',
+    'surf.tagStreams': '嗅探 · 合集 · 录播 · 弹幕',
+    'surf.tagRead': '离线长文与 AI 阅读',
+    'surf.tagPan': 'Go pan-engine 与本地库',
+    'surf.cli1Title': '多线程提速、编码/HDR、精准裁剪与 GIF',
+    'surf.cli1Desc': '多连接分片续传、B 站避开 PCDN（--no-pcdn）、画质/编码/HDR 优选、帧级精准裁剪、封面/字幕内嵌、X ≤1MB GIF 导出、--items 图集筛选与自定义模板。',
+    'surf.cli2Title': '网页嗅探、播放列表、直播录制与评论',
+    'surf.cli2Desc': '静态/动态嗅探网页直链与 HLS/DASH 流，筛选下载合集与 B 站空间/多 P，防崩溃分片 MP4 录播，烧录 ASS 弹幕，导出 B 站/YouTube 评论。',
+    'surf.cli3Title': '离线长文、Whisper 语音与 Vision OCR',
+    'surf.cli3Desc': '离线归档 X Articles（Markdown 或 Apple 照片长图）、公众号、头条、知乎与网页，或后台运行 Whisper 转录、关键帧、Vision OCR、摘要与翻译。',
+    'surf.cli4Title': '五大网盘、BT、TG、钥匙串加密与 FTS5',
+    'surf.cli4Desc': '原生 Go pan-engine 支持百度/夸克/123/Mega/PikPak、严格零上传 BT/磁力/迅雷与只读 Telegram，搭配钥匙串 AES-GCM、SQLite FTS5 全文检索与 Google Drive 备份。',
+    'surf.tagMcp1': '媒体与流抓取 · 7 个工具',
+    'surf.tagMcp2': 'AI 阅读与本地库 · 4 个工具',
+    'surf.tagMcp3': 'Go pan-engine · 3 个工具',
+    'surf.tagMcp4': '任务、诊断与引导 · 6 个工具',
+    'surf.mcp1Desc': '以及 sniff_media、list_collection、record_live 与 fetch_comments——让 AI Agent 直接探测链接、下载单条/批量媒体、嗅探流、录制直播并导出评论。',
+    'surf.mcp2Desc': '提取字幕、Whisper 语音转录、Vision OCR 关键帧与离线文章，调用 Apple Vision 解码二维码，并在本地 SQLite FTS5 媒体库中执行全文检索。',
+    'surf.mcp3Desc': '在 Agent 工作流中直接识别与解析百度、夸克、123 云盘、Mega、PikPak 分享链接，以及 .torrent、magnet、thunder:// 与只读 Telegram 链接。',
+    'surf.mcp4Desc': '搭配 get_setup_guide 与 diagnose_error——实时查询后台任务、原参数重试、预览暂存清理、体检本地环境，并将报错翻译为清晰的人话方案。',
+    'eco.label': '可选生态集成',
+    'eco.desc': '习惯在 Raycast 或访达快速操作中启动？LinkGet 同样内置了可选的双命令 Raycast 扩展（lg / lgs）与 macOS 系统分享集成。',
+    'eco.raycast': 'Raycast 扩展（可选）',
+    'eco.share': 'macOS 分享面板',
     'router.heading': '交互式命令与路由生成器',
-    'router.sub': '选择常见场景并切换目标位置或保存类型，实时查看完整的 CLI 命令、路由摘要与预期文件布局。',
-    'router.pXArticle': 'X 长文 → 照片长图',
-    'router.pMarkdown': '长文 → Obsidian 库',
+    'router.sub': '选择常见场景并切换目标位置或保存类型，实时查看完整的 CLI 命令、路由引擎与预期文件布局。',
+    'router.pVideo': 'B 站 / YouTube 提速下载',
+    'router.pXArticle': 'X 长文 → 照片 / 笔记库',
+    'router.pPan': '网盘 / BT / TG (pan-engine)',
+    'router.pRead': 'AI 阅读 (Whisper + Vision)',
     'router.pLive': '抖音 / 小红书实况',
-    'router.pVideo': 'B 站 / YouTube',
     'router.pBatch': '批量与断点续传',
     'router.destLabel': '保存目标',
     'router.destPhotos': 'Apple 照片',
@@ -373,133 +451,103 @@ const I18N = {
     'router.cmdTitle': '生成的 Shell 命令',
     'router.inspectTitle': '路由摘要与预期输出',
     'router.previewTag': '效果预览',
-    'router.kSite': '站点',
+    'router.kSite': '来源',
     'router.kEngine': '路由引擎',
     'router.kDest': '目标位置',
     'router.kSafety': '安全校验',
     'demos.heading': '真实终端录屏',
-    'demos.sub': '以下两条录屏直接来自实际终端运行：分别保存五秒 Vimeo 片段与离线归档网页。',
+    'demos.sub': '以下两条录屏直接来自实际运行：分别裁剪保存五秒 Vimeo 视频与离线归档网页文章。',
     'demos.vTitle': '将视频片段保存到本地文件夹',
     'demos.vDesc': '通过 yt-dlp 下载 Blender 《Big Buck Bunny》五秒测试片段，经 ffprobe 检查音画流后写入 MP4。',
     'demos.aTitle': '将网页文章离线归档',
     'demos.aDesc': '抽取正文结构，将插图下载至本地 assets/，并生成 article.md 与独立 article.html。',
-    'surfaces.heading': '三种日常使用方式',
-    'surfaces.sub': '无论是终端命令行、内置的双命令 Raycast 扩展，还是通过 stdio MCP 接入 AI Agent，底层都是同一套本地逻辑。',
-    'surfaces.tCli': 'CLI 命令行 (linkget)',
-    'surfaces.tRay': 'Raycast 扩展 (lg / lgs)',
-    'surfaces.tMcp': 'MCP 服务端 (linkget mcp)',
-    'surf.tagDownload': '下载与参数覆盖',
-    'surf.tagInspect': '无副作用预检',
-    'surf.tagBatch': '批量与恢复',
-    'surf.tagRead': '转读与清理',
-    'surf.tagLg': '命令 · lg',
-    'surf.tagLgs': '命令 · lgs',
-    'surf.tagVault': 'Obsidian 与照片',
-    'surf.tagDiag': '运行诊断',
-    'surf.tagMcp1': '预检与健康检查',
-    'surf.tagMcp2': '媒体与批量下载',
-    'surf.tagMcp3': '内容与全文提取',
-    'surf.tagMcp4': '任务查询与清理',
-    'surf.cli1Title': '单链接下载与参数覆盖',
-    'surf.cli1Desc': '自动分辨图片、视频、音乐和长文，可用 --as photo|video|article 以及 --photos / --folder 灵活切换输出方式。',
-    'surf.cli2Title': '无副作用预检 (inspect)',
-    'surf.cli2Desc': '不触发下载也不生成任务目录，预先返回规范化 URL、站点引擎、文章支持情况与本地登录态。',
-    'surf.cli3Title': '并发批量、续传与恢复',
-    'surf.cli3Desc': '用 batch 并发处理多条链接，通过 retry 保留 --photos 等原参数续传，或用 recover 恢复已验证暂存媒体。',
-    'surf.cli4Title': '音视频转读与安全清理',
-    'surf.cli4Desc': '使用 read 提取字幕、Whisper 转写、OCR 关键帧或文章全文；用 clean 预览并清理超期已完成的暂存目录。',
-    'surf.ray1Title': 'Save Link (lg)',
-    'surf.ray1Desc': '打开即读取剪贴板链接，支持多行批量粘贴或分享文本；保存前可手动改为图片、视频、文章、音频或转写，⌘B 放入后台执行。',
-    'surf.ray2Title': 'Status Board (lgs)',
-    'surf.ray2Desc': '浏览最近下载与归档长文，支持封面预览、切换详情面板（⌘⇧D）、打开扩展内 Markdown 阅读器（⌘⇧R，配合 ⌘C 复制正文）、打开 article.html 与失败重试。',
-    'surf.ray3Title': '直连笔记库与 X 长文转长图',
-    'surf.ray3Desc': '在偏好设置中把默认文章目录指向 Obsidian Clippings，或把 X Article 渲染为高清长图导入 Apple 照片。',
-    'surf.ray4Title': '引擎、登录态与空间维护',
-    'surf.ray4Desc': '在 Status Board 内查看 gallery-dl、yt-dlp、ffmpeg 与站点会话状态，检查更新并交互确认清理临时暂存目录。',
-    'surf.mcp1Desc': '只读预检路由与本地工具检查，支持 no_network 参数跳过远端探测、指定浏览器控制器（neo/chrome）并检测目录可写性。',
-    'surf.mcp2Desc': '向指定目录下载单个帖子、1–50 条批量链接、音频抽取（audio_format）或离线文章，支持片段裁剪、时长上限与体积上限保护。',
-    'surf.mcp3Desc': '同步或后台提取音视频字幕、语音转写、关键帧（max_frames）、macOS Vision OCR 以及 X/网页/公众号/头条文章正文。',
-    'surf.mcp4Desc': '查询下载或阅读任务进度（可选附带 content.json 正文），原参数续传未完成条目，并先以只读预览模式检查暂存清理。',
-    'guards.heading': '四项本地安全保证',
-    'guards.sub': '避免半途失败丢失已下载媒体，也让登录凭据与任务数据始终留在你的设备内。',
-    'guards.g1Tag': 'APPLE 照片',
+    'guards.heading': '四项本地优先保证',
+    'guards.sub': '避免半途失败丢失媒体，严控网盘与 BT 传输边界，并确保所有会话凭据绝不离开你的 Mac。',
+    'guards.g1Tag': 'APPLE 照片与实况图',
     'guards.g1Title': '字节级核对后清理暂存',
-    'guards.g1Desc': '媒体先保存在 ~/Library/Application Support/linkget/ 暂存区，确认与 Apple 照片托管库内文件字节一致后，才会删除本地临时副本。',
-    'guards.g2Tag': 'X ARTICLE 长文',
-    'guards.g2Title': '禁网无头 Chromium 渲染长图',
-    'guards.g2Desc': '传入 --photos 或开启 linkget config --x-article-photos，会在禁用网络的 Chromium 页面中本地排版渲染，再将高清 PNG 存进系统相册。',
-    'guards.g3Tag': '断点续传',
-    'guards.g3Title': '检查点复用与预览清理',
-    'guards.g3Desc': '失败或中断的下载可通过 linkget retry 复用已校验暂存文件并保留原 --photos / --folder 参数；clean 默认只做只读预览，显式传入 --apply 才删除。',
-    'guards.g4Tag': '隐私边界',
-    'guards.g4Title': '复用本机浏览器会话 · 零遥测',
-    'guards.g4Desc': '没有任何云端后端或埋点上报；保存的 Cookie 与回执保存在仅限当前用户可读的本地目录，也可随时用 --browser none 完全关闭浏览器读取。',
-    'sites.heading': '支持站点范围',
-    'sites.sub': 'Linkget v0.4.0 已验证的单条帖子、离线长文与音频解析路线，可按保存类型筛选查看。',
-    'sites.tableAria': '支持站点明细表',
-    'sites.fAll': '全部站点',
+    'guards.g1Desc': '媒体先保存在 ~/Library/Application Support/linkget/ 暂存区，经 Apple 照片托管库逐字节校验并配合 TLA+ 形式化不变量保护后，才删除临时副本。',
+    'guards.g2Tag': '离线文章与 AI 阅读',
+    'guards.g2Title': 'Markdown 归档、禁网长图与 Whisper/Vision',
+    'guards.g2Desc': '将 X、公众号、头条、知乎与网页保存为 Obsidian 目录或禁网 Chromium 高清长图，并支持本地 Whisper 转录、Vision OCR、关键帧、摘要与翻译。',
+    'guards.g3Tag': 'GO PAN-ENGINE',
+    'guards.g3Title': '五大网盘 · 零上传 BT · 只读 Telegram',
+    'guards.g3Desc': '统一 Go 传输引擎支持百度、夸克、123 云盘、Mega、PikPak，配合严格零上传 BT/磁力/迅雷与只读 Telegram 频道/群组/收藏夹访问。',
+    'guards.g4Tag': '安全与隐私边界',
+    'guards.g4Title': '钥匙串 AES-GCM 加密 · 零遥测',
+    'guards.g4Desc': '支持 macOS 钥匙串 AES-GCM 加密保存登录态，错误诊断自动脱敏凭据；随时可用 --browser none 关闭浏览器读取，无任何云端服务端。',
+    'sites.heading': '支持站点与传输来源',
+    'sites.sub': 'LinkGet v0.4.1 覆盖主流社媒、视频平台、离线文章、网页嗅探、五大网盘、BT 与 Telegram，可按类别筛选。',
+    'sites.tableAria': '支持来源明细表',
+    'sites.fAll': '全部来源',
     'sites.fPhotos': '图片',
     'sites.fVideos': '视频',
-    'sites.fArticles': '长文归档',
+    'sites.fArticles': '离线文章',
     'sites.fAudio': '音频 / 音乐',
-    'sites.caption': 'Linkget v0.4.0 支持的帖子、文章与单曲路由明细',
-    'sites.colSite': '站点 / 平台',
+    'sites.fCloud': '网盘 / BT / TG',
+    'sites.caption': 'LinkGet v0.4.1 支持的媒体、文章、嗅探与 Go pan-engine 来源明细',
+    'sites.colSite': '来源 / 平台',
     'sites.colOutputs': '支持内容',
-    'sites.colStatus': '稳定度',
+    'sites.colStatus': '引擎 / 级别',
     'sites.colNotes': '说明',
     'sites.sStable': '稳定',
     'sites.sTrial': '试验支持',
     'sites.sDev': '开发中',
+    'sites.sZeroF12': '零 F12',
+    'sites.sSniffer': '嗅探器',
+    'sites.sGoEngine': 'Go pan-engine',
     'sites.sWebName': '微信公众号 / 头条 / 知乎 / 网页',
+    'sites.sWxChanName': '微信视频号',
+    'sites.sSniffName': '网页媒体嗅探 (sniff)',
+    'sites.sPanName': '百度 / 夸克 / 123 云盘 / Mega / PikPak',
+    'sites.sBtName': 'BitTorrent / 磁力 / 迅雷',
+    'sites.oX': '图片、视频、GIF、X Articles 长文',
+    'sites.nX': '自动识别长文（输出 Markdown 目录或 --photos 渲染长图）；支持 ≤1MB GIF 压制（--gif）。',
+    'sites.oWeb': '离线文章存档',
+    'sites.nWeb': '生成适配 Obsidian 的 article.md、独立 article.html、content.json 与本地 assets/。',
+    'sites.oWxChan': '短视频与媒体流',
+    'sites.nWxChan': '独立浏览器零 F12 登录（linkget auth weixin --browser-login），无需手动抓包。',
+    'sites.oBili': '视频、多 P/空间、专栏 Opus、音频、弹幕、评论',
+    'sites.nBili': '--no-pcdn 避开限速节点；支持可视化扫码登录、ASS/硬烧录弹幕与评论导出。',
+    'sites.oYt': '视频、Shorts、播放列表、直播、评论、Music',
+    'sites.nYt': '支持合集列表（list）、直播录播（record）、评论导出与 music.youtube.com 自动音频。',
     'sites.oIg': '图片、视频、Reels',
     'sites.nIg': '图集与 Reels 会在下载前后核对源条目数量，防止漏图。',
-    'sites.oX': '图片、视频、X Articles 长文',
-    'sites.nX': '自动识别 /status/ID 与 /article/ID 长文：默认导出 Markdown/HTML 目录，加 --photos 渲染长图进 Apple 照片。',
-    'sites.oWeb': '离线文章存档',
-    'sites.nWeb': '生成 article.md、自包含 article.html、content.json 与本地 assets/；加 --no-assets 可跳过媒体下载。',
-    'sites.oBili': '视频 (BV/av)、专栏 Opus、音频 (au)',
-    'sites.nBili': '携带本地浏览器登录态可获取更高清晰度；每个 URL 处理对应单 P 或单曲。',
-    'sites.oTt': '图文帖、短视频',
-    'sites.nTt': '直接支持客户端复制出的短分享链接。',
     'sites.oDy': '图集、实况照片、视频',
-    'sites.nDy': '自动筛选无水印干净播放流，静动图严格配对后生成实况照片，支持 BrowserOS neo / Chrome 回退解析。',
-    'sites.oXhs': '图文、视频',
+    'sites.nDy': '优选无水印播放流，静动图严格配对封装实况照片，支持 neo / Chrome 回退。',
+    'sites.oTt': '图文帖、短视频',
+    'sites.nTt': '直接支持客户端短分享链接与并发批量队列。',
+    'sites.oXhs': '图集、视频',
     'sites.nXhs': '请保留包含 xsec_token 的完整链接；多图帖按资源设检查点以支持续传。',
     'sites.oWb': '图片、视频',
     'sites.nWb': '按启发式规则优先挑选无水印 JPEG 原图。',
-    'sites.oYt': '单个视频、Shorts、YouTube Music 单曲',
-    'sites.nYt': '排除纯播放列表和直播流；music.youtube.com 链接会自动以纯音频模式提取。',
-    'sites.oVimeo': '公开可嵌入视频',
-    'sites.nVimeo': '支持 vimeo.com/ID 与 player.vimeo.com/video/ID。',
-    'sites.oDm': '单个视频',
-    'sites.nDm': '支持 dailymotion.com/video/ID 与 dai.ly/ID。',
-    'sites.oSc': '单曲音频',
-    'sites.nSc': '支持公开曲目与 on.soundcloud.com 分享链接（不含歌单合集）。',
-    'sites.oBc': '单曲音频',
-    'sites.nBc': '支持带元数据的 /track/ 单曲链接（不含整张专辑页面）。',
-    'sites.oRd': '图片、图集、视频',
-    'sites.nRd': '通过 gallery-dl 解析下载。',
-    'sites.oKs': '/short-video/ 短视频',
-    'sites.nKs': '同分辨率下优先保留 HEVC 编码视频。',
-    'sites.oLf': '图文、视频',
-    'sites.nLf': '通过 gallery-dl 解析下载。',
-    'sites.oPx': '静态插画',
-    'sites.nPx': '支持静态作品（不含动图 Ugoira 与合集）。',
-    'sites.oPin': 'Pin 图钉、画板媒体',
-    'sites.nPin': '通过 gallery-dl 解析下载。',
-    'sites.footnote': '视频模式也可尝试本机 yt-dlp 支持的其他网站，实际可用性取决于站点的 MP4 流与登录要求。完整列表请参阅仓库 README。',
-    'install.heading': '安装与常用配置',
-    'install.sub': '一条 Homebrew 命令即可装好 Python 环境与 gallery-dl、yt-dlp、ffmpeg、deno；设置好默认图库或笔记目录后即可调用 CLI、Raycast 或 MCP。',
-    'install.tBrew': 'Homebrew 安装',
-    'install.tDefaults': '图库与 Obsidian 默认值',
-    'install.tMcp': 'MCP 客户端配置',
-    'install.tRay': 'Raycast 扩展本地构建',
-    'footer.brand': 'Linkget v0.4.0 · MIT 开源协议',
-    'footer.note': ' — 完全在 macOS 本地运行，没有任何云端服务或数据上报。',
+    'sites.oSniff': '直链 MP4/WebM/音频、HLS (.m3u8)、DASH (.mpd)',
+    'sites.nSniff': '静态解析 + 动态浏览器嗅探公开网页中的音视频流。',
+    'sites.oPan': '网盘分享、目录与文件',
+    'sites.nPan': '通过 linkget pan 实现链接识别、带密码解析、目录浏览搜索与高速下载。',
+    'sites.oBt': '.torrent、magnet:、thunder://',
+    'sites.nBt': '通过 linkget bt 进行严格零上传（no-upload）解析与下载。',
+    'sites.oTg': '频道、群组与收藏夹（Saved）',
+    'sites.nTg': '通过 linkget tg 只读浏览会话、扫描媒体与导出文件。',
+    'sites.oMusic': '单曲音频（自动写入标签与封面）',
+    'sites.nMusic': '支持公开单曲与分享链接，自动嵌入元数据标签与专辑封面。',
+    'sites.oVimeo': '公开单个视频',
+    'sites.nVimeo': '支持 vimeo.com、player.vimeo.com、dailymotion.com 与 dai.ly 链接。',
+    'sites.oGallery': '图集、插画、Pin、短视频',
+    'sites.nGallery': '支持 --items 图集按序号截取、快手 HEVC 优先与 gallery-dl 解析器。',
+    'sites.footnote': '视频模式与网页嗅探同样可扩展至本机 yt-dlp 与浏览器引擎支持的其他公开网站。完整说明请参阅仓库 README。',
+    'install.heading': '安装与快速上手',
+    'install.sub': '一条 Homebrew 命令安装完成，随后一键构建原生 macOS 菜单栏应用，或直接将 20 工具 MCP 服务接入你的 AI 编程助手。',
+    'install.tBrew': '菜单栏 + Homebrew',
+    'install.tDefaults': 'CLI、TUI 与默认项',
+    'install.tMcp': 'MCP 服务（20 工具）',
+    'install.tRay': '可选：Raycast 扩展',
+    'footer.brand': 'LinkGet v0.4.1 · MIT 开源协议',
+    'footer.note': ' — 本地优先 macOS 三叉戟工作台。无云端服务，零遥测。',
     'footer.home': 'popcornnn.xyz',
     'footer.repo': 'GitHub',
     'footer.release': '版本发布',
-    'footer.raycast': 'Raycast',
+    'footer.menubar': '菜单栏应用',
+    'footer.raycast': 'Raycast（可选）',
     'footer.issues': '反馈 Issue',
     'footer.linuxdo': 'LINUX DO',
   },
@@ -507,13 +555,13 @@ const I18N = {
 
 let activeLang = 'en';
 const routerState = {
-  preset: 'xarticle',
-  dest: 'photos',
-  mode: 'auto',
+  preset: 'video',
+  dest: 'folder',
+  mode: 'video',
 };
 
 function allowedDestsForState(presetKey, mode) {
-  const preset = PRESETS[presetKey] || PRESETS.xarticle;
+  const preset = PRESETS[presetKey] || PRESETS.video;
   if (mode === 'audio') {
     return preset.allowedDests.filter((d) => d !== 'photos');
   }
@@ -521,7 +569,7 @@ function allowedDestsForState(presetKey, mode) {
 }
 
 function allowedModesForState(presetKey) {
-  const preset = PRESETS[presetKey] || PRESETS.xarticle;
+  const preset = PRESETS[presetKey] || PRESETS.video;
   return preset.allowedModes.slice();
 }
 
@@ -545,7 +593,7 @@ function resolveRouterNote(presetKey, dict, dest, mode) {
 }
 
 function buildCommandAndPreview() {
-  const preset = PRESETS[routerState.preset] || PRESETS.xarticle;
+  const preset = PRESETS[routerState.preset] || PRESETS.video;
   const lang = activeLang === 'zh-Hans' ? 'zh-Hans' : 'en';
   const isZh = lang === 'zh-Hans';
 
@@ -562,10 +610,28 @@ function buildCommandAndPreview() {
   const mode = routerState.mode;
   const dest = routerState.dest;
   const effectiveMode = mode === 'auto' ? (preset.defaultKind || 'auto') : mode;
-  const folderPath = effectiveMode === 'article' ? '~/Vault/Clippings' : effectiveMode === 'audio' ? '~/Music' : '~/Downloads';
+  const folderPath =
+    effectiveMode === 'article'
+      ? '~/Vault/Clippings'
+      : effectiveMode === 'audio'
+        ? '~/Music'
+        : effectiveMode === 'read'
+          ? './notes'
+          : '~/Downloads';
 
   let cmd = '';
-  if (preset.isBatch) {
+  if (preset.isPan) {
+    cmd =
+      `linkget pan get '${preset.url}' --folder ${folderPath}\n` +
+      `# Also supports strict no-upload BT and read-only Telegram:\n` +
+      `linkget bt get 'magnet:?xt=urn:btih:...' --folder ${folderPath}\n` +
+      `linkget tg dialogs`;
+  } else if (preset.isRead) {
+    cmd =
+      `linkget read '${preset.url}' --folder ${folderPath}\n` +
+      `# Summarize or translate once background Whisper + Vision finishes:\n` +
+      `linkget read summarize ${folderPath}`;
+  } else if (preset.isBatch) {
     const parts = ['linkget batch', preset.url];
     if (mode === 'audio') parts.push('--audio');
     else if (mode !== 'auto') parts.push(`--as ${mode}`);
@@ -573,6 +639,12 @@ function buildCommandAndPreview() {
     cmd = parts.join(' ') + '\n# If any link times out, resume with preserved flags:\nlinkget retry';
   } else if (routerState.preset === 'live' && dest === 'photos' && mode === 'auto') {
     cmd = `linkget '${preset.url}' --photos --live-photos`;
+  } else if (routerState.preset === 'video' && mode !== 'audio') {
+    const parts = ['linkget', `'${preset.url}'`];
+    if (mode !== 'auto') parts.push(`--as ${mode}`);
+    parts.push('--no-pcdn', '--codec compat');
+    parts.push(dest === 'photos' ? '--photos' : `--folder ${folderPath}`);
+    cmd = parts.join(' ');
   } else {
     const parts = ['linkget', `'${preset.url}'`];
     if (mode === 'audio') {
@@ -602,13 +674,16 @@ function buildCommandAndPreview() {
 
   let engineLabel = preset.engines[dest] || preset.engines.folder;
   if (mode === 'audio' && !preset.isBatch) engineLabel = 'yt-dlp + ffmpeg audio';
-  else if (mode === 'video' && !preset.isBatch) {
+  else if (mode === 'video' && !preset.isBatch && routerState.preset !== 'video') {
     engineLabel = dest === 'photos' ? 'yt-dlp -> Photos import' : 'yt-dlp + ffprobe';
   } else if (routerState.preset === 'live' && mode === 'photo') {
     engineLabel = 'native-douyin';
   }
   if (engineEl) engineEl.textContent = engineLabel;
-  if (badgeEl) badgeEl.textContent = `${preset.site} · ${dest === 'photos' ? '--photos' : '--folder'}`;
+  if (badgeEl) {
+    const tag = preset.isPan ? 'pan / bt / tg' : preset.isRead ? 'read · background' : dest === 'photos' ? '--photos' : '--folder';
+    badgeEl.textContent = `${preset.site} · ${tag}`;
+  }
 
   if (noteEl) {
     const dict = preset.notes[lang] || preset.notes.en;
@@ -627,19 +702,31 @@ function buildCommandAndPreview() {
   }
 
   if (safetyEl) {
-    if (preset.isBatch) {
+    if (preset.isPan) {
+      safetyEl.textContent = isZh ? '零上传 BT · 只读 TG · 钥匙串加密凭据' : 'no-upload BT · read-only TG · Keychain AES-GCM';
+    } else if (preset.isRead) {
+      safetyEl.textContent = isZh ? '后台检查点单调性 · 断连可 read retry' : 'monotonic read checkpoints · resumable via read retry';
+    } else if (preset.isBatch) {
       safetyEl.textContent = isZh ? '单站限流 + 保留原参数 retry' : 'per-site rate cap + checkpointed retry';
     } else if (xArticlePhotos) {
       safetyEl.textContent = isZh ? '禁网 Chromium 渲染 + 字节校验清理' : 'network-disabled Chromium + byte-verified cleanup';
     } else if (dest === 'photos') {
       safetyEl.textContent = isZh ? '托管副本字节一致性校验' : 'byte-for-byte Photos library verification';
     } else {
-      safetyEl.textContent = isZh ? 'ffprobe 完整度检查 + 独立落盘目录' : 'ffprobe completeness check + verified folder copy';
+      safetyEl.textContent = isZh ? 'ffprobe 完整度检查 + SQLite FTS5 入库' : 'ffprobe completeness check + SQLite FTS5 index';
     }
   }
 
   if (outEl) {
-    if (preset.isBatch) {
+    if (preset.isPan) {
+      outEl.textContent = isZh
+        ? `${folderPath}/\n├─ 来自百度/夸克/123/Mega/PikPak、BT 或 TG 的文件\n└─ 自动写入本地 SQLite FTS5 媒体库，支持 linkget search 检索`
+        : `${folderPath}/\n├─ Verified files from Baidu/Quark/123/Mega/PikPak, BT, or TG\n└─ Indexed in local SQLite FTS5 library (linkget search)`;
+    } else if (preset.isRead) {
+      outEl.textContent = isZh
+        ? `${folderPath}/<Task>/\n├─ transcript.md（Whisper ASR / 字幕）\n├─ keyframes/（关键帧 + Apple Vision OCR）\n└─ content.json（供 summarize / translate 与 MCP 读取）`
+        : `${folderPath}/<Task>/\n├─ transcript.md (Whisper ASR / subtitles)\n├─ keyframes/ (frames + Apple Vision OCR)\n└─ content.json (ready for summarize, translate, or MCP)`;
+    } else if (preset.isBatch) {
       outEl.textContent = isZh
         ? `任务回执 + 分条目检查点\n├─ ${dest === 'photos' ? 'Apple 照片导入清单' : `${folderPath}/`}\n└─ 若出现暂时性限流，linkget retry 自动沿用 ${dest === 'photos' ? '--photos' : `--folder ${folderPath}`}`
         : `Job receipt + per-item checkpoints\n├─ ${dest === 'photos' ? 'Apple Photos verified imports' : `${folderPath}/`}\n└─ Transient errors resume via linkget retry keeping ${dest === 'photos' ? '--photos' : `--folder ${folderPath}`}`;
@@ -650,7 +737,7 @@ function buildCommandAndPreview() {
     } else if (effectiveMode === 'article') {
       outEl.textContent = `${folderPath}/<Article Title>/\n├─ article.md\n├─ article.html\n├─ content.txt\n├─ content.json\n├─ assets/\n└─ source/`;
     } else if (effectiveMode === 'audio') {
-      outEl.textContent = `${folderPath}/\n└─ Track Title (tagged audio stream)`;
+      outEl.textContent = `${folderPath}/\n└─ Track Title (tagged audio stream + embedded cover)`;
     } else if (livePhotosActive) {
       outEl.textContent = isZh
         ? 'Apple 照片图库\n├─ Live_Photo_01.HEIC + .MOV（已配对实况）\n└─ Live_Photo_02.HEIC + .MOV\n暂存目录：字节校验后自动清理'
@@ -660,7 +747,7 @@ function buildCommandAndPreview() {
         ? 'Apple 照片图库\n└─ 已导入并完成字节级核对（~/Library/Application Support/linkget/ 已清理）'
         : 'Apple Photos Library\n└─ Imported asset verified byte-for-byte in managed library';
     } else {
-      outEl.textContent = `${folderPath}/\n└─ media_file.${effectiveMode === 'video' ? 'mp4' : 'jpg'} (completeness verified)`;
+      outEl.textContent = `${folderPath}/\n└─ media_file.${effectiveMode === 'video' ? 'mp4' : 'jpg'} (completeness verified + FTS5 indexed)`;
     }
   }
 }
