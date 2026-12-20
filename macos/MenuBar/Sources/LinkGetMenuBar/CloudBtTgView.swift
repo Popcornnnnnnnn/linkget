@@ -208,18 +208,19 @@ struct CloudBtTgView: View {
 
                         VStack(spacing: 4) {
                             ForEach(filteredFiles) { file in
-                                let selIdx = file.selectIndex
-                                let checked = selIdx.map { model.selectedCloudFileIndices.contains($0) } ?? false
+                                let checked = file.selectIndex.map { model.selectedCloudFileIndices.contains($0) } ?? false
                                 let expanded = model.expandedCloudFolders.contains(file.path)
                                 HStack(spacing: 10) {
-                                    // Downloadable files toggle by 1-based `selectIndex`; directories cannot be selected directly
-                                    if let selIdx, !file.isDir {
+                                    // Downloadable files toggle by 1-based `selectIndex`; directories show disclosure chevron;
+                                    // unmapped files (`selectIndex == nil`) render no checkbox and cannot be selected.
+                                    if file.isDir {
+                                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(palette.textTertiary)
+                                            .frame(width: 18, height: 18)
+                                    } else if file.isSelectable {
                                         Button {
-                                            if checked {
-                                                model.selectedCloudFileIndices.remove(selIdx)
-                                            } else {
-                                                model.selectedCloudFileIndices.insert(selIdx)
-                                            }
+                                            model.toggleCloudFileSelection(file)
                                         } label: {
                                             Image(systemName: checked ? "checkmark.square.fill" : "square")
                                                 .font(.system(size: 12.5))
@@ -228,13 +229,13 @@ struct CloudBtTgView: View {
                                         }
                                         .buttonStyle(.plain)
                                     } else {
-                                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                            .font(.system(size: 9.5, weight: .semibold))
+                                        Image(systemName: "minus")
+                                            .font(.system(size: 10, weight: .medium))
                                             .foregroundStyle(palette.textTertiary)
                                             .frame(width: 18, height: 18)
                                     }
 
-                                    // Row body: for folders, toggles folder disclosure; for files, toggles 1-based `selectIndex`
+                                    // Row body: for folders, toggles folder disclosure; for selectable files, toggles 1-based `selectIndex`
                                     Button {
                                         if file.isDir {
                                             if expanded {
@@ -242,12 +243,8 @@ struct CloudBtTgView: View {
                                             } else {
                                                 model.expandedCloudFolders.insert(file.path)
                                             }
-                                        } else if let selIdx {
-                                            if checked {
-                                                model.selectedCloudFileIndices.remove(selIdx)
-                                            } else {
-                                                model.selectedCloudFileIndices.insert(selIdx)
-                                            }
+                                        } else if file.isSelectable {
+                                            model.toggleCloudFileSelection(file)
                                         }
                                     } label: {
                                         HStack(spacing: 10) {
@@ -283,6 +280,7 @@ struct CloudBtTgView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .disabled(!file.isDir && !file.isSelectable)
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 6.5)

@@ -929,4 +929,99 @@ final class LinkGetMenuBarTests: XCTestCase {
             "bilibili.com › BV1xx411c7mD · P2"
         )
     }
+
+    func testPanExplicitNullSelectIndexPreservedAndRefusesSelection() throws {
+        // 1. Mixed items: explicit integer `select_index` alongside explicit `"select_index": null`
+        //    MUST preserve `nil` on the second item and emit ONLY `--select 2`, NEVER `--select 2-3`.
+        let mixedJSON = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "command": "pan search",
+          "provider": "baidu",
+          "share_id": "1SearchMix",
+          "count": 2,
+          "items": [
+            {"index": 0, "select_index": 2, "name": "B.mp4", "path": "/B.mp4", "is_dir": false, "size": 200},
+            {"index": 1, "select_index": null, "name": "nested-B.mp4", "path": "/sub/nested-B.mp4", "is_dir": false, "size": 200}
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let mixed = try JSONParsers.parsePanListJSON(
+            mixedJSON,
+            sourceURL: "https://pan.baidu.com/s/1SearchMix"
+        )
+        XCTAssertEqual(mixed.files.count, 2)
+        XCTAssertEqual(mixed.files[0].selectIndex, 2)
+        XCTAssertTrue(mixed.files[0].isSelectable)
+        XCTAssertNil(mixed.files[1].selectIndex)
+        XCTAssertFalse(mixed.files[1].isSelectable)
+
+        // Select All / toggle ignores items with selectIndex == nil
+        XCTAssertEqual(mixed.selectableIndices, Set([2]))
+        let afterToggleUnselectable = CloudTreeResult.togglingSelection(mixed.files[1], in: mixed.selectableIndices)
+        XCTAssertEqual(afterToggleUnselectable, Set([2]))
+
+        let mixedArgs = try CommandBuilder.buildPanDownloadArguments(
+            url: mixed.shareURL,
+            select: ByteFormatting.compactIndexRange(mixed.selectableIndices),
+            explicitSelection: true
+        )
+        XCTAssertEqual(mixedArgs, [
+            "pan", "get", "--json", "--select", "2", "--", "https://pan.baidu.com/s/1SearchMix",
+        ])
+
+        // Codable round-trip must also preserve selectIndex == nil
+        let encoded = try JSONEncoder().encode(mixed)
+        let decoded = try JSONDecoder().decode(CloudTreeResult.self, from: encoded)
+        XCTAssertEqual(decoded.files[0].selectIndex, 2)
+        XCTAssertNil(decoded.files[1].selectIndex)
+
+        // 2. Single item with explicit `"select_index": null` yields nil and refuses selection
+        let onlyNullJSON = """
+        {
+          "schema_version": "1",
+          "ok": true,
+          "command": "pan search",
+          "provider": "baidu",
+          "share_id": "1SearchNull",
+          "count": 1,
+          "items": [
+            {"index": 0, "select_index": null, "name": "unmapped.mp4", "path": "/sub/unmapped.mp4", "is_dir": false, "size": 512}
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let onlyNull = try JSONParsers.parsePanListJSON(
+            onlyNullJSON,
+            sourceURL: "https://pan.baidu.com/s/1SearchNull"
+        )
+        XCTAssertEqual(onlyNull.files.count, 1)
+        XCTAssertNil(onlyNull.files[0].selectIndex)
+        XCTAssertFalse(onlyNull.files[0].isSelectable)
+        XCTAssertTrue(onlyNull.selectableIndices.isEmpty)
+        XCTAssertTrue(CloudTreeResult.togglingSelection(onlyNull.files[0], in: []).isEmpty)
+
+        XCTAssertThrowsError(try CommandBuilder.buildPanDownloadArguments(
+            url: onlyNull.shareURL,
+            select: ByteFormatting.compactIndexRange(onlyNull.selectableIndices),
+            explicitSelection: true
+        )) { error in
+            if case CommandBuilderError.emptySelection = error { return }
+            XCTFail("Expected emptySelection, got \(error)")
+        }
+
+        // 3. Direct CloudFileEntry(selectIndex: nil) respects explicit nil
+        let directNull = CloudFileEntry(
+            index: 1,
+            selectIndex: nil,
+            name: "direct.mp4",
+            path: "/sub/direct.mp4",
+            isDir: false,
+            sizeBytes: 128
+        )
+        XCTAssertNil(directNull.selectIndex)
+        XCTAssertFalse(directNull.isSelectable)
+    }
 }
