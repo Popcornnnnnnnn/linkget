@@ -1,24 +1,30 @@
 """Local per-site browser authorizations. No passwords or cookie values in output."""
 
+from contextlib import contextmanager
 from http.cookiejar import MozillaCookieJar
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import plistlib
 from pathlib import Path
+import secrets
 import shutil
 import sys
 import tempfile
 
 if __package__:
+    from . import secure_store
     from .session import Session, check_session, prepare_session, export_browser, site_cookies, login_cookies
 else:
+    import secure_store
     from session import Session, check_session, prepare_session, export_browser, site_cookies, login_cookies
 
 SITES = {"instagram": "instagram.com", "x": "x.com", "bilibili": "bilibili.com",
          "tiktok": "tiktok.com", "douyin": "douyin.com", "xiaohongshu": "xiaohongshu.com",
          "weibo": "weibo.com", "youtube": "youtube.com", "reddit": "reddit.com", "kuaishou": "kuaishou.com",
          "lofter": "lofter.com", "pixiv": "pixiv.net", "pinterest": "pinterest.com"}
+
+_DOMAIN_TO_SITE = {domain: site for site, domain in SITES.items()}
 
 # Public requests are supported, not every post or every quality tier.
 PUBLIC_ACCESS = {
@@ -149,10 +155,147 @@ def refresh_saved(tool, domains, browser="auto", profile=None):
     return results
 
 
+def _normalize_domain(domain):
+    key = str(domain or "").strip().lower()
+    if key in SITES:
+        return SITES[key]
+    if key in _DOMAIN_TO_SITE:
+        return key
+    raise ValueError("Unsupported login site")
+
+
+def secure_store_root():
+    return directory().parent / "secure_sessions"
+
+
+def _secret_store():
+    return secure_store.SecretStore(secure_store_root())
+
+
+def _secret_candidates(domain):
+    canonical = _normalize_domain(domain)
+    site = _DOMAIN_TO_SITE[canonical]
+    candidates = []
+    for key in (canonical, site, f"{site}_cookies"):
+        if key not in candidates:
+            candidates.append(key)
+    return tuple(candidates)
+
+
+def _format_secret_as_netscape(raw, domain):
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    stripped = text.strip()
+    if not stripped:
+        return None
+    if stripped.startswith("{"):
+        try:
+            data = json.loads(stripped)
+        except ValueError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        meta_keys = {"access_token", "refresh_token", "mid", "uname", "vip_label", "expires_at"}
+        raw_cookies = data.get("cookies") if isinstance(data.get("cookies"), dict) else {
+            k: v for k, v in data.items() if k not in meta_keys and isinstance(v, (str, int)) and not isinstance(v, bool)
+        }
+        if not raw_cookies:
+            return None
+        expires_raw = data.get("expires_at")
+        expiry = (
+            int(expires_raw)
+            if isinstance(expires_raw, (int, float)) and not isinstance(expires_raw, bool) and expires_raw > 0
+            else 0
+        )
+        lines = ["# Netscape HTTP Cookie File"]
+        for name, value in sorted(raw_cookies.items()):
+            clean_name = str(name).replace("\t", "").replace("\r", "").replace("\n", "").strip()
+            clean_val = str(value).replace("\t", "").replace("\r", "").replace("\n", "").strip()
+            if clean_name and clean_val:
+                lines.append(f".{domain}\tTRUE\t/\tTRUE\t{expiry}\t{clean_name}\t{clean_val}")
+        if len(lines) == 1:
+            return None
+        return ("\n".join(lines) + "\n").encode("utf-8")
+
+    first_line = stripped.splitlines()[0].strip()
+    if not first_line.startswith(("# Netscape HTTP Cookie File", "# HTTP Cookie File")):
+        if "\t" not in stripped:
+            return None
+        text = "# Netscape HTTP Cookie File\n" + text
+    if not text.endswith("\n"):
+        text += "\n"
+    return text.encode("utf-8")
+
+
+def _write_private_file(target, data):
+    target_path = Path(target)
+    if target_path.is_symlink():
+        raise ValueError("Refusing to write cookies to a symbolic link")
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target_path.parent / f".cookies-{secrets.token_hex(8)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        pos = 0
+        while pos < len(data):
+            written = os.write(fd, data[pos:])
+            if written <= 0:
+                raise OSError("Failed to write cookie file")
+            pos += written
+    except BaseException:
+        os.close(fd)
+        secure_store._secure_wipe_and_unlink(tmp)
+        raise
+    os.close(fd)
+    try:
+        os.replace(tmp, target_path)
+        os.chmod(target_path, 0o600)
+    except BaseException:
+        secure_store._secure_wipe_and_unlink(tmp)
+        raise
+
+
+def _load_valid_secret_cookies(domain, *, secret_store=None):
+    canonical = _normalize_domain(domain)
+    store = secret_store if secret_store is not None else _secret_store()
+    try:
+        available = set(store.list_secrets())
+    except (secure_store.SecretStoreError, OSError):
+        return None
+    if not available:
+        return None
+    for name in _secret_candidates(canonical):
+        if name not in available:
+            continue
+        try:
+            raw = store.load_secret(name)
+        except (secure_store.SecretStoreError, OSError, ValueError):
+            continue
+        if not raw:
+            continue
+        netscape_bytes = _format_secret_as_netscape(raw, canonical)
+        if not netscape_bytes:
+            continue
+        temp_dir = Path(tempfile.mkdtemp(prefix="linkget-sec-check-"))
+        os.chmod(temp_dir, 0o700)
+        temp_file = temp_dir / "cookies.txt"
+        try:
+            _write_private_file(temp_file, netscape_bytes)
+            _, state = read_session(temp_file, canonical)
+            if state.state == "unverified":
+                return netscape_bytes
+        except (OSError, ValueError):
+            continue
+        finally:
+            secure_store._secure_wipe_and_unlink(temp_file)
+            shutil.rmtree(temp_dir, ignore_errors=True)
+    return None
+
+
 def path_for(domain):
-    if domain not in SITES.values():
-        raise ValueError("Unsupported login site")
-    return directory() / (domain + ".txt")
+    return directory() / (_normalize_domain(domain) + ".txt")
 
 
 def read_session(path, domain):
@@ -247,37 +390,104 @@ def import_auto(tool, domain):
     return import_browser(tool, specification, domain), browser
 
 
-def copy_saved(domain, target):
-    source = path_for(domain)
-    if not source.is_file():
+def has_saved(domain, *, secret_store=None):
+    try:
+        canonical = _normalize_domain(domain)
+    except ValueError:
+        return False
+    if _load_valid_secret_cookies(canonical, secret_store=secret_store) is not None:
+        return True
+    source = path_for(canonical)
+    if source.is_symlink() or not source.is_file():
         return False
     try:
-        _, state = read_session(source, domain)
+        _, state = read_session(source, canonical)
+        return state.state == "unverified"
+    except (OSError, ValueError):
+        return False
+
+
+def copy_saved(domain, target, *, secret_store=None):
+    canonical = _normalize_domain(domain)
+    target_path = Path(target)
+    if target_path.is_symlink():
+        return False
+    secret_bytes = _load_valid_secret_cookies(canonical, secret_store=secret_store)
+    if secret_bytes is not None:
+        try:
+            _write_private_file(target_path, secret_bytes)
+            return True
+        except (OSError, ValueError):
+            return False
+    source = path_for(canonical)
+    if source.is_symlink() or not source.is_file():
+        return False
+    try:
+        _, state = read_session(source, canonical)
         if state.state != "unverified":
             return False
-        shutil.copyfile(source, target)
-        target.chmod(0o600)
+        _write_private_file(target_path, source.read_bytes())
         return True
     except (OSError, ValueError):
         return False
 
 
-def status(domain):
-    path = path_for(domain)
+@contextmanager
+def ephemeral_cookie_file(domain, *, secret_store=None):
+    temp_dir = Path(tempfile.mkdtemp(prefix="linkget-cookie-"))
+    os.chmod(temp_dir, 0o700)
+    cookie_path = temp_dir / "cookies.txt"
+    try:
+        if not copy_saved(domain, cookie_path, secret_store=secret_store):
+            raise FileNotFoundError(f"No saved login cookies for {domain}")
+        yield cookie_path
+    finally:
+        secure_store._secure_wipe_and_unlink(cookie_path)
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def status(domain, *, secret_store=None):
+    canonical = _normalize_domain(domain)
+    secret_bytes = _load_valid_secret_cookies(canonical, secret_store=secret_store)
+    if secret_bytes is not None:
+        temp_dir = Path(tempfile.mkdtemp(prefix="linkget-status-"))
+        os.chmod(temp_dir, 0o700)
+        temp_file = temp_dir / "cookies.txt"
+        try:
+            _write_private_file(temp_file, secret_bytes)
+            jar, state = read_session(temp_file, canonical)
+            return check_session(jar, canonical) if state.state == "unverified" else state
+        except (OSError, ValueError):
+            return Session("unavailable", "Saved authorization could not be read")
+        finally:
+            secure_store._secure_wipe_and_unlink(temp_file)
+            shutil.rmtree(temp_dir, ignore_errors=True)
+    path = path_for(canonical)
     if not path.is_file():
         return Session("missing", "Not saved")
     try:
-        jar, state = read_session(path, domain)
-        return check_session(jar, domain) if state.state == "unverified" else state
+        jar, state = read_session(path, canonical)
+        return check_session(jar, canonical) if state.state == "unverified" else state
     except (OSError, ValueError):
         return Session("unavailable", "Saved authorization could not be read")
 
 
-def logout(site):
-    domains = SITES.values() if site == "all" else [SITES[site]]
+def logout(site, *, secret_store=None):
+    domains = list(SITES.values()) if site == "all" else [_normalize_domain(site)]
     settings = preferences()
     blocked = set(settings.get("blocked", []))
+    store = secret_store if secret_store is not None else _secret_store()
+    try:
+        available = set(store.list_secrets())
+    except (secure_store.SecretStoreError, OSError):
+        available = set()
     for domain in domains:
+        for secret_name in _secret_candidates(domain):
+            if secret_name in available:
+                try:
+                    store.delete_secret(secret_name)
+                except (secure_store.SecretStoreError, OSError):
+                    pass
         path_for(domain).unlink(missing_ok=True)
         blocked.add(domain)
     set_preferences(blocked=sorted(blocked))

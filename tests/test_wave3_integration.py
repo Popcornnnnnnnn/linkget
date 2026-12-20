@@ -293,6 +293,269 @@ class Wave3PanIntegrationTests(unittest.TestCase):
             self.assertNotIn("SUPERSECRET_PASS", err)
             self.assertNotIn("SECRET_TOK_99", err)
 
+    def test_pan_and_tg_qr_stream_ndjson_single_process(self):
+        mem_store = secure_store.SecretStore(
+            self.root / "settings" / "secrets",
+            key_provider=secure_store.MemoryKeyProvider(),
+            force_stdlib_crypto=True,
+        )
+
+        class StreamPanClient:
+            def __init__(self, *, mode="confirmed"):
+                self.mode = mode
+                self.entered = 0
+                self.exited = 0
+                self.polls = 0
+
+            def __enter__(self):
+                self.entered += 1
+                return self
+
+            def __exit__(self, *exc):
+                self.exited += 1
+                return None
+
+            def pan_login_qr(self, provider, **kw):
+                if self.mode == "start_error":
+                    raise pan_client.PanEngineError(-32001, "network error token=SECRET_CRASH")
+                url = (
+                    "https://passport.baidu.com/v2/api/qrcode?sign=bd_sign_1"
+                    if provider == "baidu"
+                    else f"https://{provider}.example/qr/s1"
+                )
+                return {"provider": provider, "session_id": f"{provider}_sid_1", "qr_url": url, "expires_in": 120}
+
+            def pan_login_poll(self, provider, session_id, **kw):
+                self.polls += 1
+                if self.mode == "expired":
+                    return {"provider": provider, "status": "expired"}
+                if self.mode == "failed":
+                    return {"provider": provider, "status": "failed", "message": "denied"}
+                if self.polls == 1:
+                    return {"provider": provider, "status": "waiting"}
+                if self.polls == 2:
+                    return {"provider": provider, "status": "scanned"}
+                return {
+                    "provider": provider,
+                    "status": "confirmed",
+                    "credentials": {"bduss": "TOPSECRET_STREAM_BDUSS", "cookie": "BDUSS=TOPSECRET_STREAM_BDUSS"},
+                }
+
+            def pan_account_check(self, provider, **kw):
+                return {"provider": provider, "authenticated": True, "account": {"account_id": "77", "username": "alice_pan"}}
+
+            def tg_login_qr(self, action="start", **kw):
+                if action == "start":
+                    return {"session_id": "tgqr_live_1", "status": "waiting", "login_url": "tg://login?token=live123", "expires_in": 60}
+                self.polls += 1
+                if self.mode == "expired":
+                    return {"session_id": "tgqr_live_1", "status": "expired"}
+                if self.polls == 1:
+                    return {"session_id": "tgqr_live_1", "status": "waiting"}
+                if self.polls == 2:
+                    return {"session_id": "tgqr_live_1", "status": "scanned"}
+                return {"session_id": "tgqr_live_1", "status": "authorized", "session_b64": "U0VDUkVUX1RHX1NUUkVBTQ=="}
+
+        # 1. Baidu: qr_is_image == True, options before `-- baidu`
+        baidu_client = StreamPanClient(mode="confirmed")
+        with patch.object(commands_pan, "_open_pan_client", return_value=baidu_client), \
+                patch.object(commands_pan, "_secret_store", return_value=mem_store):
+            code, out, err = self.run_cli("pan", "login", "--qr-stream", "--json", "--poll-interval", "0.01", "--", "baidu")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual((baidu_client.entered, baidu_client.exited), (1, 1))
+        events = [json.loads(line) for line in out.strip().splitlines() if line.strip()]
+        self.assertEqual(len(events), 3)
+        self.assertEqual(events[0]["event"], "qr")
+        self.assertEqual(events[0]["provider"], "baidu")
+        self.assertEqual(events[0]["status"], "waiting")
+        self.assertIs(events[0]["qr_is_image"], True)
+        self.assertEqual(events[0]["session_id"], "baidu_sid_1")
+        self.assertEqual(events[0]["expires_in"], 120)
+        self.assertEqual(events[1], {"event": "status", "provider": "baidu", "status": "scanned"})
+        self.assertEqual(events[2]["event"], "status")
+        self.assertEqual(events[2]["provider"], "baidu")
+        self.assertEqual(events[2]["status"], "confirmed")
+        self.assertIs(events[2]["ok"], True)
+        self.assertEqual(events[2]["account_label"], "alice_pan")
+        self.assertNotIn("TOPSECRET_STREAM_BDUSS", out + err)
+        saved_bd = json.loads(mem_store.load_secret("pan_baidu").decode("utf-8"))
+        self.assertEqual(saved_bd["bduss"], "TOPSECRET_STREAM_BDUSS")
+
+        # 2. Quark (qr_is_image == False) + expired + error
+        quark_client = StreamPanClient(mode="expired")
+        with patch.object(commands_pan, "_open_pan_client", return_value=quark_client), \
+                patch.object(commands_pan, "_secret_store", return_value=mem_store):
+            code, out, err = self.run_cli("pan", "login", "--qr-stream", "--json", "--poll-interval", "0.01", "--", "quark")
+        self.assertEqual(code, 1)
+        q_events = [json.loads(line) for line in out.strip().splitlines() if line.strip()]
+        self.assertIs(q_events[0]["qr_is_image"], False)
+        self.assertEqual(q_events[-1], {"event": "status", "provider": "quark", "status": "expired", "ok": False})
+
+        err_client = StreamPanClient(mode="start_error")
+        with patch.object(commands_pan, "_open_pan_client", return_value=err_client), \
+                patch.object(commands_pan, "_secret_store", return_value=mem_store):
+            code, out, err = self.run_cli("pan", "login", "--qr-stream", "--json", "--", "123pan")
+        self.assertEqual(code, 1)
+        e_events = [json.loads(line) for line in out.strip().splitlines() if line.strip()]
+        self.assertEqual(e_events[-1]["event"], "error")
+        self.assertEqual(e_events[-1]["provider"], "pan123")
+        self.assertEqual(e_events[-1]["status"], "failed")
+        self.assertIs(e_events[-1]["ok"], False)
+        self.assertNotIn("SECRET_CRASH", out + err)
+
+        # 3. Telegram: single live PanClient session, qr_is_image == False, saves SecretStore
+        tg_client = StreamPanClient(mode="confirmed")
+        with patch.object(commands_pan, "_open_pan_client", return_value=tg_client), \
+                patch.object(commands_pan, "_secret_store", return_value=mem_store):
+            code, out, err = self.run_cli("tg", "login", "--qr", "--qr-stream", "--json", "--poll-interval", "0.01")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual((tg_client.entered, tg_client.exited), (1, 1))
+        tg_events = [json.loads(line) for line in out.strip().splitlines() if line.strip()]
+        self.assertEqual(len(tg_events), 3)
+        self.assertEqual(tg_events[0]["event"], "qr")
+        self.assertEqual(tg_events[0]["provider"], "telegram")
+        self.assertEqual(tg_events[0]["status"], "waiting")
+        self.assertEqual(tg_events[0]["qr_url"], "tg://login?token=live123")
+        self.assertIs(tg_events[0]["qr_is_image"], False)
+        self.assertEqual(tg_events[0]["session_id"], "tgqr_live_1")
+        self.assertEqual(tg_events[1], {"event": "status", "provider": "telegram", "status": "scanned"})
+        self.assertEqual(tg_events[2]["event"], "status")
+        self.assertEqual(tg_events[2]["provider"], "telegram")
+        self.assertEqual(tg_events[2]["status"], "confirmed")
+        self.assertIs(tg_events[2]["ok"], True)
+        self.assertNotIn("U0VDUkVUX1RHX1NUUkVBTQ==", out + err)
+        saved_tg = json.loads(mem_store.load_secret("pan_telegram").decode("utf-8"))
+        self.assertEqual(saved_tg["session_b64"], "U0VDUkVUX1RHX1NUUkVBTQ==")
+
+        # Telegram expired
+        tg_exp = StreamPanClient(mode="expired")
+        with patch.object(commands_pan, "_open_pan_client", return_value=tg_exp), \
+                patch.object(commands_pan, "_secret_store", return_value=mem_store):
+            code, out, err = self.run_cli("tg", "login", "--qr", "--qr-stream", "--json", "--poll-interval", "0.01")
+        self.assertEqual(code, 1)
+        tg_exp_events = [json.loads(line) for line in out.strip().splitlines() if line.strip()]
+        self.assertEqual(tg_exp_events[-1], {"event": "status", "provider": "telegram", "status": "expired", "ok": False})
+
+    def test_pan_ls_search_bt_inspect_select_index_and_strict_select(self):
+        mem_store = secure_store.SecretStore(
+            self.root / "settings" / "secrets",
+            key_provider=secure_store.MemoryKeyProvider(),
+            force_stdlib_crypto=True,
+        )
+
+        class FakeBrowseClient:
+            def __init__(self):
+                self.downloads = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return None
+
+            def pan_list_files(self, url, **kw):
+                return {
+                    "provider": "baidu",
+                    "share_id": "1mix",
+                    "items": [
+                        {"index": 0, "name": "folderA", "size": 0, "is_dir": True},
+                        {"index": 1, "name": "first.mp4", "size": 100, "is_dir": False},
+                        {"index": 2, "name": "folderB", "size": 0, "is_dir": True},
+                        {"index": 3, "name": "second.mp4", "size": 200, "is_dir": False},
+                    ],
+                }
+
+            def pan_search_files(self, url, keyword, **kw):
+                return {
+                    "provider": "baidu",
+                    "share_id": "1mix",
+                    "keyword": keyword,
+                    "items": [
+                        {"index": 0, "name": "first.mp4", "size": 100, "is_dir": False},
+                        {"index": 1, "name": "subdir", "size": 0, "is_dir": True},
+                        {"index": 2, "name": "second.mp4", "size": 200, "is_dir": False},
+                    ],
+                }
+
+            def pan_download(self, url, dest_dir, **kw):
+                self.downloads.append(("pan", kw["selected_files"]))
+                return {"provider": "baidu", "share_id": "1mix", "downloaded": []}
+
+            def bt_download(self, target, dest_dir, **kw):
+                self.downloads.append(("bt", kw["selected_files"]))
+                return {"provider": "torrent", "task_id": "bt_2", "report": {"written_files": [], "uploaded": 0}}
+
+        fake = FakeBrowseClient()
+        out_dir = self.root / "out_sel"
+
+        with patch.object(commands_pan, "_open_pan_client", return_value=fake), \
+                patch.object(commands_pan, "_secret_store", return_value=mem_store):
+            # 1. pan ls annotates 1-based select_index skipping directories
+            code, out, err = self.run_cli("pan", "ls", "https://pan.baidu.com/s/1mix", "--json")
+            self.assertEqual(code, 0, out + err)
+            ls_items = json.loads(out)["items"]
+            self.assertEqual([it["select_index"] for it in ls_items], [None, 1, None, 2])
+
+            # 2. pan search annotates 1-based select_index (Go index 0 -> select_index 1)
+            code, out, err = self.run_cli("pan", "search", "https://pan.baidu.com/s/1mix", "mp4", "--json")
+            self.assertEqual(code, 0, out + err)
+            search_items = json.loads(out)["items"]
+            self.assertEqual([it["select_index"] for it in search_items], [1, None, 2])
+
+            # 3. pan get rejects invalid/empty explicit --select instead of downloading all files
+            for bad_spec in ("0", "", "   ", ",,,"):
+                code, out, err = self.run_cli(
+                    "pan", "get", "https://pan.baidu.com/s/1mix", "--select", bad_spec, "--folder", str(out_dir), "--json"
+                )
+                self.assertEqual(code, 1, f"expected failure for --select {bad_spec!r}")
+                self.assertFalse(json.loads(out)["ok"])
+            self.assertEqual(fake.downloads, [])
+
+            # Valid --select 1 maps to 0-based [0] (first non-dir file)
+            code, out, err = self.run_cli(
+                "pan", "get", "https://pan.baidu.com/s/1mix", "--select", "1", "--folder", str(out_dir), "--json"
+            )
+            self.assertEqual(code, 0, out + err)
+            self.assertEqual(fake.downloads[-1], ("pan", [0]))
+
+            # 4. bt inspect annotates 1-based select_index on torrent.files and torrent.tree
+            fake_bt_parsed = {
+                "provider": "torrent",
+                "torrent": {
+                    "name": "Pack",
+                    "files": [
+                        {"index": 0, "path": "Pack/ep01.mkv", "length": 1000},
+                        {"index": 1, "path": "Pack/ep02.mkv", "length": 2000},
+                    ],
+                    "tree": {
+                        "name": "Pack",
+                        "path": "Pack",
+                        "is_dir": True,
+                        "children": [
+                            {"name": "ep01.mkv", "path": "Pack/ep01.mkv", "is_dir": False, "length": 1000},
+                            {"name": "ep02.mkv", "path": "Pack/ep02.mkv", "is_dir": False, "index": 1, "length": 2000},
+                        ],
+                    },
+                },
+                "policy": {"no_upload": True, "drop_on_completion": True},
+            }
+            magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Pack"
+            with patch.object(commands_pan, "_run_parse_share", return_value=("go", fake_bt_parsed)):
+                code, out, err = self.run_cli("bt", "inspect", magnet, "--json")
+            self.assertEqual(code, 0, out + err)
+            bt_meta = json.loads(out)["torrent"]["torrent"]
+            self.assertEqual([f["select_index"] for f in bt_meta["files"]], [1, 2])
+            self.assertIsNone(bt_meta["tree"]["select_index"])
+            self.assertEqual([c["select_index"] for c in bt_meta["tree"]["children"]], [1, 2])
+
+            # 5. bt get rejects invalid/empty explicit --select
+            for bad_spec in ("0", "", ",,,"):
+                code, out, err = self.run_cli(
+                    "bt", "get", magnet, "--select", bad_spec, "--folder", str(out_dir), "--json"
+                )
+                self.assertEqual(code, 1, f"expected bt get failure for --select {bad_spec!r}")
+                self.assertFalse(json.loads(out)["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

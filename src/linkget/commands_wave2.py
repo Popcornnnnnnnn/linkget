@@ -1105,6 +1105,11 @@ def cmd_help_search(argv: list[str]) -> int:
     return 0
 
 
+def _emit_ndjson(payload: dict) -> None:
+    print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    sys.stdout.flush()
+
+
 def _auth_secret_store() -> secure_store.SecretStore:
     return secure_store.SecretStore(secure_store_root())
 
@@ -1135,6 +1140,13 @@ def _save_bilibili_qr_result(result: bilibili_auth.BiliAuthResult) -> str:
             separators=(",", ":"),
         ).encode("utf-8")
     store.save_secret(secret_name, payload_bytes)
+    try:
+        prefs = accounts.preferences()
+        blocked = prefs.get("blocked", [])
+        if isinstance(blocked, list) and secret_name in blocked:
+            accounts.set_preferences(blocked=[item for item in blocked if item != secret_name])
+    except (OSError, ValueError):
+        pass
     return secret_name
 
 
@@ -1170,8 +1182,97 @@ def run_auth_extras(args, sites: list[str]) -> int:
         mode = getattr(args, "qr_mode", None) or "tv"
         no_poll = bool(getattr(args, "no_poll", False))
         poll_id = getattr(args, "poll", None)
+        qr_stream = bool(getattr(args, "qr_stream", False))
         if no_poll and poll_id is not None:
             raise ValueError("Do not combine --no-poll with --poll.")
+        if qr_stream and (no_poll or poll_id is not None):
+            raise ValueError("Do not combine --qr-stream with --no-poll or --poll.")
+
+        if qr_stream:
+            try:
+                session = bilibili_auth.request_bilibili_qr(mode=mode)
+                expires_in = (
+                    max(1, int(round(session.expires_at - time.time())))
+                    if session.expires_at is not None
+                    else 180
+                )
+                _emit_ndjson({
+                    "event": "qr",
+                    "provider": "bilibili",
+                    "status": "waiting",
+                    "qr_url": session.qr_url,
+                    "qr_is_image": False,
+                    "session_id": session.auth_code,
+                    "expires_in": expires_in,
+                })
+                deadline = time.monotonic() + max(1.0, float(expires_in))
+                poll_interval = 2.0
+                last_emitted = "waiting"
+
+                while time.monotonic() < deadline:
+                    runtime.check_batch_cancelled()
+                    state = bilibili_auth.poll_bilibili_qr(session)
+                    if state.status == "scanned":
+                        if last_emitted != "scanned":
+                            _emit_ndjson({
+                                "event": "status",
+                                "provider": "bilibili",
+                                "status": "scanned",
+                            })
+                            last_emitted = "scanned"
+                    elif state.status == "confirmed" and state.result is not None:
+                        secret_name = _save_bilibili_qr_result(state.result)
+                        account_label = state.result.uname or (
+                            f"UID {state.result.mid}" if state.result.mid else ""
+                        )
+                        _emit_ndjson({
+                            "event": "status",
+                            "provider": "bilibili",
+                            "status": "confirmed",
+                            "ok": True,
+                            "account_label": account_label,
+                            "authenticated": True,
+                            "stored_secret": secret_name,
+                            "mid": state.result.mid,
+                            "uname": state.result.uname,
+                            "vip_label": state.result.vip_label,
+                            "cookie_count": len(state.result.cookies),
+                        })
+                        return 0
+                    elif state.status == "expired":
+                        _emit_ndjson({
+                            "event": "status",
+                            "provider": "bilibili",
+                            "status": "expired",
+                            "ok": False,
+                        })
+                        return 1
+                    sleep_for = min(poll_interval, max(0.0, deadline - time.monotonic()))
+                    if sleep_for > 0:
+                        time.sleep(sleep_for)
+
+                _emit_ndjson({
+                    "event": "status",
+                    "provider": "bilibili",
+                    "status": "expired",
+                    "ok": False,
+                })
+                return 1
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+                bilibili_auth.BiliAuthError,
+                secure_store.SecretStoreError,
+            ) as error:
+                _emit_ndjson({
+                    "event": "error",
+                    "provider": "bilibili",
+                    "status": "failed",
+                    "ok": False,
+                    "error": bilibili_auth.redact_auth_secrets(str(error)),
+                })
+                return 1
 
         if no_poll:
             session = bilibili_auth.request_bilibili_qr(mode=mode)
@@ -1246,6 +1347,7 @@ def run_auth_extras(args, sites: list[str]) -> int:
                 print(ascii_art)
                 status("QR Login", "Scan with the Bilibili app to sign in")
         result = bilibili_auth.login_bilibili_qr(mode=mode, on_qr=_show_qr)
+        _save_bilibili_qr_result(result)
         payload = {
             "schema_version": agent_output.SCHEMA_VERSION,
             "ok": True,
@@ -1253,6 +1355,7 @@ def run_auth_extras(args, sites: list[str]) -> int:
             "action": "qr",
             "site": "bilibili",
             "mode": mode,
+            "authenticated": True,
             "mid": result.mid,
             "uname": result.uname,
             "vip_label": result.vip_label,

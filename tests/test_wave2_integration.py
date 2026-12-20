@@ -332,12 +332,19 @@ class Wave2IntegrationTests(unittest.TestCase):
             uname="Tester",
             vip_label="VIP",
         )
-        with patch.object(bilibili_auth, "login_bilibili_qr", return_value=fake_bili):
+        mem_bili_store = secure_store.SecretStore(
+            commands_wave2.secure_store_root(),
+            key_provider=secure_store.MemoryKeyProvider(),
+            force_stdlib_crypto=True,
+        )
+        with patch.object(bilibili_auth, "login_bilibili_qr", return_value=fake_bili), \
+                patch.object(commands_wave2, "_auth_secret_store", return_value=mem_bili_store):
             code, out, err = self.run_cli("auth", "bilibili", "--qr", "--json")
         self.assertEqual(code, 0, out + err)
         qr_auth = json.loads(out)
         self.assertEqual(qr_auth["action"], "qr")
         self.assertEqual(qr_auth["uname"], "Tester")
+        self.assertTrue(qr_auth["authenticated"])
         self.assertNotIn("secret", out)
 
         # upgrade --engines --check --json
@@ -1068,6 +1075,189 @@ class Wave2IntegrationTests(unittest.TestCase):
             self.assertEqual(search_data["url"], share_url)
             self.assertEqual(search_data["keyword"], "demo")
             self.assertEqual(search_data["count"], 1)
+
+    def test_accounts_secret_store_bilibili_bridge_and_0600_netscape(self):
+        mem_store = secure_store.SecretStore(
+            accounts.secure_store_root(),
+            key_provider=secure_store.MemoryKeyProvider(),
+            force_stdlib_crypto=True,
+        )
+        secret_val = "TOP_SECRET_SESSDATA_BRIDGE_999"
+        netscape_payload = (
+            "# Netscape HTTP Cookie File\n"
+            f".bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\t{secret_val}\n"
+            ".bilibili.com\tTRUE\t/\tTRUE\t0\tbili_jct\tCSRF_TOKEN_ABC\n"
+        ).encode("utf-8")
+
+        with patch.object(accounts, "_secret_store", return_value=mem_store):
+            self.assertFalse(accounts.has_saved("bilibili"))
+            self.assertFalse(accounts.copy_saved("bilibili", self.root / "missing.txt"))
+
+            mem_store.save_secret("bilibili.com", netscape_payload)
+
+            self.assertTrue(accounts.has_saved("bilibili"))
+            self.assertTrue(accounts.has_saved("bilibili.com"))
+
+            dest = self.root / "materialized_cookies.txt"
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                copied = accounts.copy_saved("bilibili", dest)
+            self.assertTrue(copied)
+            self.assertTrue(dest.is_file())
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(out_buf.getvalue(), "")
+            self.assertEqual(err_buf.getvalue(), "")
+            self.assertNotIn(secret_val, out_buf.getvalue() + err_buf.getvalue())
+
+            written = dest.read_text(encoding="utf-8")
+            self.assertTrue(written.startswith("# Netscape HTTP Cookie File"))
+            self.assertIn(f"SESSDATA\t{secret_val}", written)
+            _, sess_state = accounts.read_session(dest, "bilibili.com")
+            self.assertEqual(sess_state.state, "unverified")
+
+            # Ephemeral context manager materializes 0600 file and cleans it on exit
+            with accounts.ephemeral_cookie_file("bilibili") as ephem_path:
+                self.assertTrue(ephem_path.is_file())
+                self.assertEqual(ephem_path.stat().st_mode & 0o777, 0o600)
+                self.assertIn(f"SESSDATA\t{secret_val}", ephem_path.read_text(encoding="utf-8"))
+            self.assertFalse(ephem_path.exists())
+
+            # Alternate key name (bilibili_cookies) & JSON cookie map format also work
+            mem_store.delete_secret("bilibili.com")
+            mem_store.save_secret(
+                "bilibili_cookies",
+                json.dumps({"cookies": {"SESSDATA": secret_val}, "expires_at": 0}).encode("utf-8"),
+            )
+            self.assertTrue(accounts.has_saved("bilibili"))
+            dest2 = self.root / "materialized_json_cookies.txt"
+            self.assertTrue(accounts.copy_saved("bilibili.com", dest2))
+            self.assertEqual(dest2.stat().st_mode & 0o777, 0o600)
+            self.assertIn(f"SESSDATA\t{secret_val}", dest2.read_text(encoding="utf-8"))
+
+            # Expired SecretStore cookie is rejected cleanly
+            mem_store.delete_secret("bilibili_cookies")
+            expired_payload = (
+                "# Netscape HTTP Cookie File\n"
+                f".bilibili.com\tTRUE\t/\tTRUE\t1000000000\tSESSDATA\t{secret_val}\n"
+            ).encode("utf-8")
+            mem_store.save_secret("bilibili.com", expired_payload)
+            self.assertFalse(accounts.has_saved("bilibili"))
+            self.assertFalse(accounts.copy_saved("bilibili", self.root / "expired_out.txt"))
+
+            # Legacy plaintext fallback still works when SecretStore has no valid entry
+            legacy_src = self.root / "legacy_bili.txt"
+            legacy_src.write_bytes(netscape_payload)
+            accounts.save(legacy_src, "bilibili.com")
+            self.assertTrue(accounts.has_saved("bilibili"))
+            dest_legacy = self.root / "legacy_copied.txt"
+            self.assertTrue(accounts.copy_saved("bilibili", dest_legacy))
+            self.assertEqual(dest_legacy.stat().st_mode & 0o777, 0o600)
+
+    def test_auth_bilibili_qr_stream_ndjson_lifecycle(self):
+        import time as _time
+
+        mem_store = secure_store.SecretStore(
+            commands_wave2.secure_store_root(),
+            key_provider=secure_store.MemoryKeyProvider(),
+            force_stdlib_crypto=True,
+        )
+        fake_session = bilibili_auth.QrSession(
+            auth_code="bili_stream_key_42",
+            qr_url="https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=bili_stream_key_42",
+            mode="tv",
+            expires_at=_time.time() + 180.0,
+        )
+        confirmed_result = bilibili_auth.BiliAuthResult(
+            cookies={
+                "SESSDATA": "TOP_SECRET_STREAM_SESSDATA",
+                "bili_jct": "TOP_SECRET_STREAM_JCT",
+            },
+            access_token="TOP_SECRET_STREAM_ACCESS",
+            refresh_token="TOP_SECRET_STREAM_REFRESH",
+            mid=777,
+            uname="StreamBiliUser",
+            vip_label="大会员",
+            expires_at=4102444800.0,
+        )
+        poll_sequence = [
+            bilibili_auth.QrPollState(status="waiting", message="Waiting"),
+            bilibili_auth.QrPollState(status="scanned", message="Scanned"),
+            bilibili_auth.QrPollState(status="scanned", message="Scanned again"),
+            bilibili_auth.QrPollState(status="confirmed", result=confirmed_result, message="Confirmed"),
+        ]
+
+        with patch.object(commands_wave2, "_auth_secret_store", return_value=mem_store), \
+                patch.object(accounts, "_secret_store", return_value=mem_store), \
+                patch.object(bilibili_auth, "request_bilibili_qr", return_value=fake_session), \
+                patch.object(bilibili_auth, "poll_bilibili_qr", side_effect=poll_sequence), \
+                patch.object(commands_wave2.time, "sleep", return_value=None):
+            code, out, err = self.run_cli("auth", "bilibili", "--qr", "--qr-stream", "--json")
+
+        self.assertEqual(code, 0, out + err)
+        events = [json.loads(line) for line in out.strip().splitlines() if line.strip()]
+        self.assertEqual(len(events), 3)
+        self.assertEqual(events[0]["event"], "qr")
+        self.assertEqual(events[0]["provider"], "bilibili")
+        self.assertEqual(events[0]["status"], "waiting")
+        self.assertEqual(events[0]["qr_url"], fake_session.qr_url)
+        self.assertIs(events[0]["qr_is_image"], False)
+        self.assertEqual(events[0]["session_id"], "bili_stream_key_42")
+        self.assertGreaterEqual(events[0]["expires_in"], 175)
+
+        self.assertEqual(events[1], {"event": "status", "provider": "bilibili", "status": "scanned"})
+
+        self.assertEqual(events[2]["event"], "status")
+        self.assertEqual(events[2]["provider"], "bilibili")
+        self.assertEqual(events[2]["status"], "confirmed")
+        self.assertIs(events[2]["ok"], True)
+        self.assertEqual(events[2]["account_label"], "StreamBiliUser")
+
+        for secret_val in ("TOP_SECRET_STREAM_SESSDATA", "TOP_SECRET_STREAM_JCT", "TOP_SECRET_STREAM_ACCESS", "TOP_SECRET_STREAM_REFRESH"):
+            self.assertNotIn(secret_val, out + err)
+
+        # Saved SecretStore cookies are immediately consumable by accounts.has_saved / copy_saved
+        # and clear any prior logout block on bilibili.com
+        accounts.set_preferences(blocked=["bilibili.com"])
+        with patch.object(commands_wave2, "_auth_secret_store", return_value=mem_store):
+            commands_wave2._save_bilibili_qr_result(confirmed_result)
+        self.assertNotIn("bilibili.com", accounts.preferences().get("blocked", []))
+        with patch.object(accounts, "_secret_store", return_value=mem_store):
+            self.assertTrue(accounts.has_saved("bilibili"))
+            dest = self.root / "bili_after_stream.txt"
+            self.assertTrue(accounts.copy_saved("bilibili", dest))
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+            self.assertIn("TOP_SECRET_STREAM_SESSDATA", dest.read_text(encoding="utf-8"))
+
+        # Expired stream emits expired event and exits non-zero
+        with patch.object(commands_wave2, "_auth_secret_store", return_value=mem_store), \
+                patch.object(bilibili_auth, "request_bilibili_qr", return_value=fake_session), \
+                patch.object(bilibili_auth, "poll_bilibili_qr", return_value=bilibili_auth.QrPollState(status="expired", message="Expired")), \
+                patch.object(commands_wave2.time, "sleep", return_value=None):
+            code, out, err = self.run_cli("auth", "bilibili", "--qr", "--qr-stream", "--json")
+        self.assertEqual(code, 1)
+        exp_events = [json.loads(line) for line in out.strip().splitlines() if line.strip()]
+        self.assertEqual(exp_events[-1], {"event": "status", "provider": "bilibili", "status": "expired", "ok": False})
+
+        # Error during start emits redacted error event and exits non-zero
+        with patch.object(commands_wave2, "_auth_secret_store", return_value=mem_store), \
+                patch.object(bilibili_auth, "request_bilibili_qr", side_effect=bilibili_auth.BiliAuthError("boom SESSDATA=LEAK_ME")):
+            code, out, err = self.run_cli("auth", "bilibili", "--qr", "--qr-stream", "--json")
+        self.assertEqual(code, 1)
+        err_events = [json.loads(line) for line in out.strip().splitlines() if line.strip()]
+        self.assertEqual(err_events[-1]["event"], "error")
+        self.assertEqual(err_events[-1]["status"], "failed")
+        self.assertIs(err_events[-1]["ok"], False)
+        self.assertNotIn("LEAK_ME", out + err)
+
+        # Invalid flag combinations rejected by argparse
+        for bad_argv in (
+            ["auth", "bilibili", "--qr-stream"],
+            ["auth", "bilibili", "--qr", "--qr-stream", "--no-poll"],
+            ["auth", "bilibili", "--qr", "--qr-stream", "--poll", "abc"],
+        ):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                cli.main(bad_argv)
+            self.assertEqual(ctx.exception.code, 2)
 
 
 if __name__ == "__main__":

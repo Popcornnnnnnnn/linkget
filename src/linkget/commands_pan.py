@@ -177,6 +177,11 @@ def _load_provider_creds(provider: str) -> dict[str, Any]:
         return {}
 
 
+def _emit_ndjson(payload: dict[str, Any]) -> None:
+    print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    sys.stdout.flush()
+
+
 def parse_select_range(spec: str | None) -> list[int] | None:
     """Parse 1-based user selection spec (e.g. '1,3-5,8') into sorted 0-based indices."""
     if spec is None or not str(spec).strip():
@@ -208,8 +213,106 @@ def parse_select_range(spec: str | None) -> list[int] | None:
                 raise ValueError(f"Invalid selection index {token!r}; indices are 1-based.")
             indices.add(num - 1)
     if not indices:
-        return None
+        raise ValueError(f"Invalid selection specification {spec!r}; expected positive integers like 1,3-5.")
     return sorted(indices)
+
+
+def _parse_explicit_select(raw_select: str | None) -> list[int] | None:
+    """Parse explicit `--select`; reject empty/invalid values instead of downloading all files."""
+    if raw_select is None:
+        return None
+    selected = parse_select_range(raw_select)
+    if not selected:
+        raise ValueError("--select requires at least one 1-based file index (for example: --select 1,3-5).")
+    return selected
+
+
+def _annotate_pan_select_indices(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Annotate non-directory pan items with 1-based `select_index` matching Go pan_download."""
+    annotated: list[dict[str, Any]] = []
+    next_select = 1
+    for raw in items:
+        item = dict(raw) if isinstance(raw, dict) else {}
+        if item.get("is_dir"):
+            item["select_index"] = None
+        else:
+            item["select_index"] = next_select
+            next_select += 1
+        annotated.append(item)
+    return annotated
+
+
+def _annotate_torrent_files(files: list[Any]) -> tuple[list[Any], dict[str, int]]:
+    annotated: list[Any] = []
+    path_map: dict[str, int] = {}
+    next_select = 1
+    for raw in files:
+        if not isinstance(raw, dict):
+            annotated.append(raw)
+            continue
+        entry = dict(raw)
+        if entry.get("is_dir"):
+            entry["select_index"] = None
+        else:
+            raw_idx = entry.get("index")
+            if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and raw_idx >= 0:
+                sel = raw_idx + 1
+                next_select = max(next_select, sel + 1)
+            else:
+                sel = next_select
+                next_select += 1
+            entry["select_index"] = sel
+            path_key = str(entry.get("path") or "")
+            if path_key:
+                path_map[path_key] = sel
+        annotated.append(entry)
+    return annotated, path_map
+
+
+def _annotate_torrent_tree(node: Any, path_map: dict[str, int], counter: list[int]) -> Any:
+    if not isinstance(node, dict):
+        return node
+    copy_node = dict(node)
+    if copy_node.get("is_dir"):
+        copy_node["select_index"] = None
+    else:
+        path_key = str(copy_node.get("path") or "")
+        if path_key and path_key in path_map:
+            copy_node["select_index"] = path_map[path_key]
+        else:
+            raw_idx = copy_node.get("index")
+            if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and raw_idx >= 0:
+                sel = raw_idx + 1
+                counter[0] = max(counter[0], sel + 1)
+            else:
+                sel = counter[0]
+                counter[0] += 1
+            copy_node["select_index"] = sel
+    children = copy_node.get("children")
+    if isinstance(children, list):
+        copy_node["children"] = [_annotate_torrent_tree(child, path_map, counter) for child in children]
+    return copy_node
+
+
+def _annotate_torrent_select_indices(parsed: dict[str, Any]) -> dict[str, Any]:
+    """Annotate torrent file entries and tree nodes with canonical 1-based `select_index`."""
+    if not isinstance(parsed, dict):
+        return parsed
+    result = dict(parsed)
+    path_map: dict[str, int] = {}
+    if isinstance(result.get("torrent"), dict):
+        meta = dict(result["torrent"])
+        if isinstance(meta.get("files"), list):
+            meta["files"], path_map = _annotate_torrent_files(meta["files"])
+        if isinstance(meta.get("tree"), dict):
+            meta["tree"] = _annotate_torrent_tree(meta["tree"], path_map, [1])
+        result["torrent"] = meta
+    if isinstance(result.get("files"), list):
+        result["files"], top_map = _annotate_torrent_files(result["files"])
+        path_map.update(top_map)
+    if isinstance(result.get("tree"), dict):
+        result["tree"] = _annotate_torrent_tree(result["tree"], path_map, [1])
+    return result
 
 
 def _find_ready_binary() -> Path | None:
@@ -388,6 +491,121 @@ def _handle_pan_login(args) -> int:
     if provider not in CLOUD_LOGIN_PROVIDERS:
         raise ValueError(f"Unsupported login provider {args.provider!r}; expected one of: {', '.join(CLOUD_LOGIN_PROVIDERS)}")
 
+    qr_stream = bool(getattr(args, "qr_stream", False))
+    if args.no_poll and qr_stream:
+        raise ValueError("Do not combine --no-poll with --qr-stream.")
+
+    if qr_stream:
+        try:
+            with _open_pan_client(auto_build=True) as client:
+                qr_res = client.pan_login_qr(provider)
+                session_id = str(qr_res.get("session_id") or "")
+                qr_url = str(qr_res.get("qr_url") or qr_res.get("image_url") or "")
+                expires_in = int(qr_res.get("expires_in") or 180)
+                user_code = str(qr_res.get("user_code") or "")
+                qr_event: dict[str, Any] = {
+                    "event": "qr",
+                    "provider": provider,
+                    "status": "waiting",
+                    "qr_url": qr_url,
+                    "qr_is_image": provider == "baidu",
+                    "session_id": session_id,
+                    "expires_in": expires_in,
+                }
+                if user_code:
+                    qr_event["user_code"] = user_code
+                _emit_ndjson(qr_event)
+
+                timeout_s = max(1, int(args.timeout or expires_in))
+                poll_interval = max(0.01, float(args.poll_interval or qr_res.get("interval_seconds") or 2.0))
+                deadline = time.monotonic() + timeout_s
+                last_emitted = "waiting"
+
+                while time.monotonic() < deadline:
+                    poll = client.pan_login_poll(provider, session_id)
+                    st = str(poll.get("status") or "waiting")
+                    msg = str(poll.get("message") or "")
+                    if st == "scanned":
+                        if last_emitted != "scanned":
+                            _emit_ndjson({
+                                "event": "status",
+                                "provider": provider,
+                                "status": "scanned",
+                            })
+                            last_emitted = "scanned"
+                    elif st == "confirmed":
+                        creds = dict(poll.get("credentials") or {})
+                        secret_name = _save_provider_creds(provider, creds)
+                        account_info: dict[str, Any] = {}
+                        try:
+                            acct = client.pan_account_check(
+                                provider,
+                                cookie=str(creds.get("cookie") or ""),
+                                bduss=str(creds.get("bduss") or ""),
+                                stoken=str(creds.get("stoken") or ""),
+                                access_token=str(creds.get("access_token") or ""),
+                                account_id=str(creds.get("account_id") or ""),
+                            )
+                            account_info = dict(acct.get("account") or {})
+                            if account_info.get("account_id"):
+                                _save_provider_creds(provider, {"account_id": str(account_info["account_id"])})
+                        except pan_client.PanEngineError:
+                            pass
+                        account_label = str(
+                            account_info.get("username")
+                            or account_info.get("nickname")
+                            or account_info.get("account_id")
+                            or ""
+                        )
+                        _emit_ndjson({
+                            "event": "status",
+                            "provider": provider,
+                            "status": "confirmed",
+                            "ok": True,
+                            "account_label": account_label,
+                            "authenticated": True,
+                            "stored_secret": secret_name,
+                            "account": account_info,
+                        })
+                        return 0
+                    elif st == "expired":
+                        _emit_ndjson({
+                            "event": "status",
+                            "provider": provider,
+                            "status": "expired",
+                            "ok": False,
+                        })
+                        return 1
+                    elif st == "failed":
+                        _emit_ndjson({
+                            "event": "error",
+                            "provider": provider,
+                            "status": "failed",
+                            "ok": False,
+                            "error": failures.redact(msg or f"{provider} QR login failed"),
+                        })
+                        return 1
+                    sleep_for = min(poll_interval, max(0.0, deadline - time.monotonic()))
+                    if sleep_for > 0:
+                        time.sleep(sleep_for)
+
+                _emit_ndjson({
+                    "event": "status",
+                    "provider": provider,
+                    "status": "expired",
+                    "ok": False,
+                })
+                return 1
+        except (OSError, ValueError, RuntimeError, pan_client.PanEngineError, secure_store.SecretStoreError) as error:
+            _emit_ndjson({
+                "event": "error",
+                "provider": provider,
+                "status": "failed",
+                "ok": False,
+                "error": failures.redact(error),
+            })
+            return 1
+
     with _open_pan_client(auto_build=True) as client:
         qr_res = client.pan_login_qr(provider)
         session_id = str(qr_res.get("session_id") or "")
@@ -502,7 +720,7 @@ def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
             res = client.pan_list_files(args.url, **common)
             cmd_name = "pan ls"
 
-    items = list(res.get("items") or [])
+    items = _annotate_pan_select_indices(list(res.get("items") or []))
     payload = {
         "schema_version": agent_output.SCHEMA_VERSION,
         "ok": True,
@@ -518,14 +736,15 @@ def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
     if args.json:
         agent_output.emit(payload)
     else:
-        for idx, item in enumerate(items, 1):
+        for item in items:
             kind = "DIR " if item.get("is_dir") else "FILE"
-            status(f"[{idx}]", f"{kind} {item.get('name', '')} ({_format_size(item.get('size', 0))})")
+            label = "[DIR]" if item.get("is_dir") else f"[{item.get('select_index')}]"
+            status(label, f"{kind} {item.get('name', '')} ({_format_size(item.get('size', 0))})")
     return 0
 
 
 def _handle_pan_get(args) -> int:
-    selected = parse_select_range(args.select)
+    selected = _parse_explicit_select(args.select)
     dest_dir = _resolve_folder(args.folder)
     _, creds = _resolve_cloud_creds_for_url(args.url)
     with _open_pan_client(auto_build=True) as client:
@@ -593,10 +812,16 @@ def cmd_pan(argv: list[str]) -> int:
     p_build.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
 
     p_login = sub.add_parser("login", help="Sign in to Baidu, Quark, 123Pan, or PikPak via terminal QR code")
-    p_login.add_argument("provider", choices=CLOUD_LOGIN_PROVIDERS, help="Cloud drive provider")
+    p_login.add_argument(
+        "provider",
+        type=lambda s: "pan123" if s.strip().lower() == "123pan" else s.strip().lower(),
+        choices=CLOUD_LOGIN_PROVIDERS,
+        help="Cloud drive provider",
+    )
     p_login.add_argument("--timeout", type=int, default=180, help="QR poll timeout in seconds")
     p_login.add_argument("--poll-interval", type=float, default=2.0, help="QR poll interval in seconds")
     p_login.add_argument("--no-poll", action="store_true", help="Return QR session immediately without polling")
+    p_login.add_argument("--qr-stream", action="store_true", help="Stream NDJSON QR lifecycle events in one process")
     p_login.add_argument("--json", action="store_true", help="Print structured JSON output")
     p_login.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
 
@@ -789,6 +1014,126 @@ def _handle_tg_login(args) -> int:
     use_phone = bool(args.phone) or bool(args.code) or bool(args.password)
     if args.qr and use_phone:
         raise ValueError("Choose either --qr or --phone for Telegram login, not both.")
+    qr_stream = bool(getattr(args, "qr_stream", False))
+    if args.no_poll and qr_stream:
+        raise ValueError("Do not combine --no-poll with --qr-stream.")
+    if qr_stream and use_phone:
+        raise ValueError("--qr-stream applies to Telegram QR login only, not --phone.")
+
+    if qr_stream:
+        try:
+            with _open_pan_client(auto_build=True) as client:
+                qr_res = client.tg_login_qr(
+                    action="start",
+                    api_id=api_id,
+                    api_hash=api_hash,
+                    proxy_url=proxy_url,
+                )
+                session_id = str(qr_res.get("session_id") or "")
+                login_url = str(qr_res.get("login_url") or qr_res.get("qr_url") or "")
+                expires_in = int(qr_res.get("expires_in") or 60)
+                _emit_ndjson({
+                    "event": "qr",
+                    "provider": "telegram",
+                    "status": "waiting",
+                    "qr_url": login_url,
+                    "qr_is_image": False,
+                    "session_id": session_id,
+                    "expires_in": expires_in,
+                })
+
+                timeout_s = max(1, int(args.timeout or expires_in))
+                poll_interval = max(0.01, float(args.poll_interval or 2.0))
+                deadline = time.monotonic() + timeout_s
+                last_emitted = "waiting"
+                final_status = "expired"
+                session_b64 = ""
+
+                while time.monotonic() < deadline:
+                    poll = client.tg_login_qr(action="poll", session_id=session_id)
+                    st = str(poll.get("status") or "waiting")
+                    if st == "scanned":
+                        if last_emitted != "scanned":
+                            _emit_ndjson({
+                                "event": "status",
+                                "provider": "telegram",
+                                "status": "scanned",
+                            })
+                            last_emitted = "scanned"
+                    elif st == "authorized":
+                        session_b64 = str(poll.get("session_b64") or "")
+                        final_status = "authorized"
+                        break
+                    elif st in {"needs_2fa", "expired", "failed"}:
+                        final_status = st
+                        break
+                    sleep_for = min(poll_interval, max(0.0, deadline - time.monotonic()))
+                    if sleep_for > 0:
+                        time.sleep(sleep_for)
+
+                if final_status == "needs_2fa":
+                    pwd = str(args.password or "")
+                    if pwd:
+                        srp = client.tg_login_phone(step="verify_2fa", session_id=session_id, password=pwd)
+                        final_status = str(srp.get("status") or "failed")
+                        session_b64 = str(srp.get("session_b64") or "")
+                    else:
+                        _emit_ndjson({
+                            "event": "error",
+                            "provider": "telegram",
+                            "status": "failed",
+                            "ok": False,
+                            "error": "Telegram account has 2FA enabled; pass --password or use phone + 2FA login.",
+                        })
+                        return 1
+
+                if final_status == "authorized":
+                    secret_name = _save_provider_creds(
+                        "telegram",
+                        {
+                            "api_id": api_id or None,
+                            "api_hash": api_hash or None,
+                            "proxy_url": proxy_url or None,
+                            "session_b64": session_b64,
+                        },
+                    )
+                    _emit_ndjson({
+                        "event": "status",
+                        "provider": "telegram",
+                        "status": "confirmed",
+                        "ok": True,
+                        "account_label": "Telegram",
+                        "authenticated": True,
+                        "stored_secret": secret_name,
+                    })
+                    return 0
+
+                if final_status == "expired":
+                    _emit_ndjson({
+                        "event": "status",
+                        "provider": "telegram",
+                        "status": "expired",
+                        "ok": False,
+                    })
+                    return 1
+
+                _emit_ndjson({
+                    "event": "error",
+                    "provider": "telegram",
+                    "status": "failed",
+                    "ok": False,
+                    "error": f"Telegram QR login did not complete (status={final_status})",
+                })
+                return 1
+        except (OSError, ValueError, RuntimeError, pan_client.PanEngineError, secure_store.SecretStoreError) as error:
+            _emit_ndjson({
+                "event": "error",
+                "provider": "telegram",
+                "status": "failed",
+                "ok": False,
+                "error": failures.redact(error),
+            })
+            return 1
 
     with _open_pan_client(auto_build=True) as client:
         if use_phone:
@@ -1022,6 +1367,7 @@ def cmd_tg(argv: list[str]) -> int:
     p_login.add_argument("--timeout", type=int, default=120, help="QR poll timeout in seconds")
     p_login.add_argument("--poll-interval", type=float, default=2.0, help="QR poll interval in seconds")
     p_login.add_argument("--no-poll", action="store_true", help="Return QR session immediately without polling")
+    p_login.add_argument("--qr-stream", action="store_true", help="Stream NDJSON QR lifecycle events in one process")
     p_login.add_argument("--json", action="store_true", help="Print structured JSON output")
     p_login.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
 
@@ -1143,7 +1489,7 @@ def cmd_tg(argv: list[str]) -> int:
             return 0
 
         if args.subcommand == "get":
-            selected = parse_select_range(args.select)
+            selected = _parse_explicit_select(args.select)
             dest_dir = _resolve_folder(args.folder)
             tgp = _resolve_tg_params(args)
             with _open_pan_client(auto_build=True) as client:
@@ -1225,12 +1571,13 @@ def cmd_bt(argv: list[str]) -> int:
             decoded_from = detected_info.get("decoded_from") or ""
             if provider not in {"torrent", "magnet", "thunder"} and decoded_from != "thunder":
                 raise pan_client.PanUnsupportedLinkError(-32002, "Expected a magnet URI, .torrent file, bare infohash, or thunder:// link.")
+            annotated = _annotate_torrent_select_indices(parsed)
             payload = {
                 "schema_version": agent_output.SCHEMA_VERSION,
                 "ok": True,
                 "command": "bt inspect",
                 "engine": engine_src,
-                "torrent": parsed,
+                "torrent": annotated,
             }
             if args.json:
                 agent_output.emit(payload)
@@ -1239,7 +1586,7 @@ def cmd_bt(argv: list[str]) -> int:
             return 0
 
         if args.subcommand == "get":
-            selected = parse_select_range(args.select)
+            selected = _parse_explicit_select(args.select)
             dest_dir = _resolve_folder(args.folder)
             with _open_pan_client(auto_build=True) as client:
                 res = client.bt_download(

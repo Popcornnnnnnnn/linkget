@@ -1818,6 +1818,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
                         help="auth --qr only: return QR session immediately without polling")
     parser.add_argument("--poll", metavar="SESSION_ID", default=None,
                         help="auth --qr only: poll a pending Bilibili QR session once")
+    parser.add_argument("--qr-stream", action="store_true",
+                        help="auth --qr only: stream NDJSON QR lifecycle events in one process")
     parser.add_argument("--browser-login", action="store_true",
                         help="auth only: open an isolated login browser and capture cookies via CDP")
     parser.add_argument("--encrypt-sessions", action="store_true",
@@ -1836,7 +1838,7 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
     if command_help.show(parser, tokens):
         return 0
     for action in parser._actions:
-        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply', 'no_dynamic', 'clear_proxy', 'qr', 'no_poll', 'poll', 'browser_login', 'encrypt_sessions', 'verify_integrity'}:
+        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply', 'no_dynamic', 'clear_proxy', 'qr', 'no_poll', 'poll', 'qr_stream', 'browser_login', 'encrypt_sessions', 'verify_integrity'}:
             action.help = argparse.SUPPRESS
     args = parser.parse_intermixed_args(tokens)
     if args.non_interactive or args.json:
@@ -1933,12 +1935,14 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             proxy_net.normalize_proxy_url(args.proxy)
         except ValueError as error:
             parser.error(str(error))
-    if (args.qr or args.no_poll or args.poll is not None or args.browser_login or args.encrypt_sessions) and (not args.link or args.link[0] != "auth"):
-        parser.error("--qr, --no-poll, --poll, --browser-login, and --encrypt-sessions apply to linkget auth only.")
-    if (args.no_poll or args.poll is not None) and not args.qr:
-        parser.error("--no-poll and --poll require --qr.")
+    if (args.qr or args.no_poll or args.poll is not None or args.qr_stream or args.browser_login or args.encrypt_sessions) and (not args.link or args.link[0] != "auth"):
+        parser.error("--qr, --no-poll, --poll, --qr-stream, --browser-login, and --encrypt-sessions apply to linkget auth only.")
+    if (args.no_poll or args.poll is not None or args.qr_stream) and not args.qr:
+        parser.error("--no-poll, --poll, and --qr-stream require --qr.")
     if args.no_poll and args.poll is not None:
         parser.error("Do not combine --no-poll with --poll.")
+    if args.qr_stream and (args.no_poll or args.poll is not None):
+        parser.error("Do not combine --qr-stream with --no-poll or --poll.")
     if args.verify_integrity and args.link != ["doctor"]:
         parser.error("--verify-integrity applies to linkget doctor only.")
     if args.no_network and (not args.link or args.link[0] != "inspect"):
