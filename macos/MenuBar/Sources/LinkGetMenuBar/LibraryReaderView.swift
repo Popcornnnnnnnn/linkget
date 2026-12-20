@@ -3,75 +3,70 @@ import SwiftUI
 
 struct LibraryReaderView: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var model: AppModel
+    @FocusState private var isSearchFocused: Bool
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top bar with FTS5 search & filters
+            // Aligned top bar with header, List/Grid toggle, search, folder chips & sort selector
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(model.t(.navLibrary))
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(palette.textPrimary)
-                        Text(model.t(.librarySubtitle))
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.textMuted)
-                    }
-                    Spacer()
-
-                    // List / Cover-Grid toggle
-                    HStack(spacing: 2) {
-                        viewToggleButton(symbol: "list.bullet", label: model.t(.libraryViewList), active: !model.libraryGridMode) {
-                            model.libraryGridMode = false
-                        }
-                        viewToggleButton(symbol: "square.grid.2x2", label: model.t(.libraryViewGrid), active: model.libraryGridMode) {
-                            model.libraryGridMode = true
-                        }
-                    }
-                    .padding(2)
-                    .background(palette.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .stroke(palette.border, lineWidth: 1)
+                WorkspacePageHeader(
+                    title: model.t(.navLibrary),
+                    subtitle: model.t(.librarySubtitle)
+                ) {
+                    LinearSegmentedControl(
+                        options: [
+                            LinearSegmentedOption(value: false, title: model.t(.libraryViewList), symbol: "list.bullet"),
+                            LinearSegmentedOption(value: true, title: model.t(.libraryViewGrid), symbol: "square.grid.2x2"),
+                        ],
+                        selection: $model.libraryGridMode,
+                        compact: true
                     )
                 }
 
                 HStack(spacing: 8) {
-                    // FTS5 search input
+                    // Instant search input
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 12))
-                            .foregroundStyle(palette.textSubtle)
-                        TextField(model.t(.librarySearchPlaceholder), text: $model.libraryQuery)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(palette.textPrimary)
-                            .onSubmit {
-                                Task { await model.refreshHistory() }
-                            }
+                            .foregroundStyle(palette.textTertiary)
+                        TextField(
+                            "",
+                            text: $model.libraryQuery,
+                            prompt: Text(model.t(.librarySearchPlaceholder)).foregroundColor(palette.textTertiary)
+                        )
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(palette.textPrimary)
+                        .focused($isSearchFocused)
+                        .onSubmit {
+                            Task { await model.refreshHistory() }
+                        }
                         if !model.libraryQuery.isEmpty {
                             Button {
                                 model.libraryQuery = ""
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.system(size: 11.5))
-                                    .foregroundStyle(palette.textSubtle)
+                                    .foregroundStyle(palette.textTertiary)
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 6.5)
+                    .frame(minWidth: 210, maxWidth: 280)
                     .background(palette.surface)
                     .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .stroke(palette.border, lineWidth: 1)
+                            .strokeBorder(isSearchFocused ? palette.accentRing : palette.border, lineWidth: isSearchFocused ? 1.5 : hairline)
                     )
 
-                    // Folder filter pills
+                    // Folder filter chips
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             filterChip(title: model.t(.libraryAllFolders), active: model.libraryFolderFilter.isEmpty) {
@@ -84,14 +79,47 @@ struct LibraryReaderView: View {
                             }
                         }
                     }
+
+                    Spacer(minLength: 4)
+
+                    // Right-side sort selector
+                    Menu {
+                        ForEach(LibrarySortOrder.allCases) { order in
+                            Button(sortLabel(order)) {
+                                model.librarySortOrder = order
+                            }
+                        }
+                    } label: {
+                        Label {
+                            Text(sortLabel(model.librarySortOrder))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(palette.textPrimary)
+                        } icon: {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.system(size: 10))
+                                .foregroundStyle(palette.textSecondary)
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.visible)
+                    .fixedSize()
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(palette.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                            .strokeBorder(palette.border, lineWidth: hairline)
+                    )
                 }
             }
             .padding(.horizontal, 22)
-            .padding(.vertical, 16)
+            .padding(.top, 22)
+            .padding(.bottom, 14)
 
             LinearHairlineDivider()
 
-            // Split view: List/Grid + Rich Inspector & Inline Reader
+            // Split view: List/Grid + Rich Markdown Inspector & Reader
             HStack(spacing: 0) {
                 ScrollView(.vertical, showsIndicators: false) {
                     if model.filteredLibraryEntries.isEmpty {
@@ -104,12 +132,12 @@ struct LibraryReaderView: View {
                         }
                         .padding(16)
                     } else {
-                        LazyVStack(spacing: 6) {
+                        LazyVStack(spacing: 8) {
                             ForEach(model.filteredLibraryEntries) { entry in
                                 listRow(entry)
                             }
                         }
-                        .padding(14)
+                        .padding(16)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -117,40 +145,34 @@ struct LibraryReaderView: View {
                 LinearHairlineDivider(vertical: true)
 
                 inspectorPane
-                    .frame(width: 318)
+                    .frame(width: 332)
                     .background(palette.surface)
             }
         }
         .background(palette.canvas)
     }
 
-    private func viewToggleButton(symbol: String, label: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10.5))
-                Text(label)
-                    .font(.system(size: 11, weight: active ? .semibold : .medium))
-            }
-            .foregroundStyle(active ? palette.textPrimary : palette.textMuted)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(active ? palette.hover : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+    private func sortLabel(_ order: LibrarySortOrder) -> String {
+        switch order {
+        case .newest: return model.t(.sortNewest)
+        case .largest: return model.t(.sortLargest)
+        case .title: return model.t(.sortTitle)
         }
-        .buttonStyle(.plain)
     }
 
     private func filterChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? palette.accent : palette.textMuted)
-                .padding(.horizontal, 9)
+                .foregroundStyle(active ? palette.accentText : palette.textSecondary)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(active ? palette.accentSoft : palette.surface)
+                .background(Capsule().fill(active ? palette.accentSoft : palette.surface))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(active ? palette.accent.opacity(0.38) : palette.border, lineWidth: hairline)
+                )
                 .clipShape(Capsule())
-                .overlay(Capsule().stroke(active ? palette.accent.opacity(0.4) : palette.border, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -160,62 +182,64 @@ struct LibraryReaderView: View {
         return Button {
             model.selectedHistoryID = entry.id
         } label: {
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
                     .fill(selected ? palette.accentSoft : palette.elevated)
                     .frame(width: 34, height: 34)
                     .overlay(
                         Image(systemName: mediaSymbol(entry.mediaType))
                             .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(selected ? palette.accent : palette.textMuted)
+                            .foregroundStyle(selected ? palette.accentText : palette.textSecondary)
                     )
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(entry.title)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(palette.textPrimary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
 
                     HStack(spacing: 6) {
-                        Text(entry.site)
-                            .foregroundStyle(palette.accent)
+                        Text(LinkDetector.localizedSiteName(entry.site, lang: model.lang))
+                            .foregroundStyle(palette.accentText)
                         if !entry.author.isEmpty {
                             Text("· \(entry.author)")
-                                .foregroundStyle(palette.textMuted)
+                                .foregroundStyle(palette.textSecondary)
                         }
                         if !entry.qualitySummary.isEmpty {
                             Text("· \(entry.qualitySummary)")
-                                .foregroundStyle(palette.textSubtle)
+                                .foregroundStyle(palette.textTertiary)
                         }
                     }
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .lineLimit(1)
                 }
 
-                Spacer()
+                Spacer(minLength: 6)
 
-                VStack(alignment: .trailing, spacing: 2) {
+                VStack(alignment: .trailing, spacing: 3) {
                     if let bytes = entry.filesizeBytes {
                         Text(ByteFormatting.formatBytes(bytes))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 11, weight: .regular))
                             .monospacedDigit()
-                            .foregroundStyle(palette.textSecondary)
+                            .foregroundStyle(palette.textTertiary)
                     }
                     if let dur = entry.durationSeconds {
                         Text(ByteFormatting.formatDuration(dur))
-                            .font(.system(size: 10))
+                            .font(.system(size: 10.5))
                             .monospacedDigit()
-                            .foregroundStyle(palette.textSubtle)
+                            .foregroundStyle(palette.textTertiary)
                     }
                 }
             }
-            .padding(10)
-            .background(selected ? palette.elevated : palette.surface)
+            .padding(11)
+            .background(selected ? (palette.isDark ? palette.elevated : palette.selectedCardFill) : palette.surface)
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                    .stroke(selected ? palette.accentRing : palette.border, lineWidth: 1)
+                    .strokeBorder(selected ? palette.accentRing : palette.border, lineWidth: selected ? 1.5 : hairline)
             )
+            .shadow(color: (!palette.isDark && !selected) ? Color.black.opacity(0.03) : Color.clear, radius: 2, y: 1)
         }
         .buttonStyle(.plain)
     }
@@ -233,10 +257,10 @@ struct LibraryReaderView: View {
                         VStack(spacing: 4) {
                             Image(systemName: mediaSymbol(entry.mediaType))
                                 .font(.system(size: 20, weight: .light))
-                                .foregroundStyle(selected ? palette.accent : palette.textMuted)
-                            Text(entry.site)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(palette.textSubtle)
+                                .foregroundStyle(selected ? palette.accentText : palette.textSecondary)
+                            Text(LinkDetector.localizedSiteName(entry.site, lang: model.lang))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.textTertiary)
                         }
                     )
 
@@ -247,39 +271,39 @@ struct LibraryReaderView: View {
 
                 HStack {
                     Text(entry.folder.isEmpty ? entry.mediaType : entry.folder)
-                        .font(.system(size: 10))
-                        .foregroundStyle(palette.textMuted)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.textSecondary)
                     Spacer()
                     if let bytes = entry.filesizeBytes {
                         Text(ByteFormatting.formatBytes(bytes))
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .monospacedDigit()
-                            .foregroundStyle(palette.textSubtle)
+                            .foregroundStyle(palette.textTertiary)
                     }
                 }
             }
             .padding(10)
-            .background(selected ? palette.accentSoft : palette.surface)
+            .background(selected ? palette.selectedCardFill : palette.surface)
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                    .stroke(selected ? palette.accentRing : palette.border, lineWidth: 1)
+                    .strokeBorder(selected ? palette.accentRing : palette.border, lineWidth: selected ? 1.5 : hairline)
             )
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - Rich Detail Inspector & Inline Reader
+    // MARK: - Rich Detail Inspector & Inline Rich Markdown Reader
 
     private var inspectorPane: some View {
         ScrollView(.vertical, showsIndicators: false) {
             if let entry = model.selectedHistoryEntry {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
+                    HStack(spacing: 6) {
                         LinearPillBadge(
-                            text: entry.site,
+                            text: LinkDetector.localizedSiteName(entry.site, lang: model.lang),
                             symbol: mediaSymbol(entry.mediaType),
-                            tint: palette.accent,
+                            tint: palette.accentText,
                             background: palette.accentSoft
                         )
                         if !entry.folder.isEmpty {
@@ -293,7 +317,7 @@ struct LibraryReaderView: View {
                     }
 
                     Text(entry.title)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(palette.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -314,7 +338,7 @@ struct LibraryReaderView: View {
                     .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .stroke(palette.border, lineWidth: 1)
+                            .strokeBorder(palette.border, lineWidth: hairline)
                     )
 
                     HStack(spacing: 8) {
@@ -334,18 +358,15 @@ struct LibraryReaderView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(model.t(.libraryArticlePreview))
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(palette.textMuted)
-                            Text(md)
-                                .font(.system(size: 11.5))
                                 .foregroundStyle(palette.textSecondary)
-                                .lineSpacing(3)
-                                .padding(10)
+                            RichMarkdownArticleView(markdown: md)
+                                .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(palette.elevated)
                                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                        .stroke(palette.border, lineWidth: 1)
+                                        .strokeBorder(palette.border, lineWidth: hairline)
                                 )
                         }
                     }
@@ -354,18 +375,19 @@ struct LibraryReaderView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(model.t(.libraryTranscriptSummary))
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(palette.accent)
+                                .foregroundStyle(palette.accentText)
                             Text(summary)
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(palette.textSecondary)
-                                .lineSpacing(3)
-                                .padding(10)
+                                .lineSpacing(4)
+                                .textSelection(.enabled)
+                                .padding(12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(palette.accentSoft)
                                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                        .stroke(palette.accent.opacity(0.3), lineWidth: 1)
+                                        .strokeBorder(palette.accent.opacity(0.28), lineWidth: hairline)
                                 )
                         }
                     }
@@ -382,12 +404,12 @@ struct LibraryReaderView: View {
         HStack {
             Text(key)
                 .font(.system(size: 11))
-                .foregroundStyle(palette.textSubtle)
+                .foregroundStyle(palette.textTertiary)
             Spacer()
             Text(value)
                 .font(.system(size: 11, weight: .medium))
                 .monospacedDigit()
-                .foregroundStyle(palette.textSecondary)
+                .foregroundStyle(palette.textPrimary)
                 .lineLimit(1)
         }
     }
@@ -400,5 +422,114 @@ struct LibraryReaderView: View {
         case "photo": return "photo"
         default: return "film"
         }
+    }
+}
+
+// MARK: - Rich Markdown Renderer (Headings, Bullet Lists, Inline Styling, Zero Raw `#` / Backticks)
+
+private enum MarkdownBlock: Identifiable {
+    case heading(id: Int, level: Int, text: String)
+    case bullet(id: Int, text: String)
+    case paragraph(id: Int, text: String)
+
+    var id: Int {
+        switch self {
+        case .heading(let id, _, _), .bullet(let id, _), .paragraph(let id, _):
+            return id
+        }
+    }
+}
+
+struct RichMarkdownArticleView: View {
+    @Environment(\.lgPalette) private var palette
+    let markdown: String
+
+    private var blocks: [MarkdownBlock] {
+        var result: [MarkdownBlock] = []
+        var paragraphLines: [String] = []
+        var nextID = 0
+
+        func flushParagraph() {
+            guard !paragraphLines.isEmpty else { return }
+            let joined = paragraphLines.joined(separator: " ")
+            result.append(.paragraph(id: nextID, text: joined))
+            nextID += 1
+            paragraphLines.removeAll()
+        }
+
+        for rawLine in markdown.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                flushParagraph()
+                continue
+            }
+            if trimmed.hasPrefix("### ") {
+                flushParagraph()
+                result.append(.heading(id: nextID, level: 3, text: String(trimmed.dropFirst(4))))
+                nextID += 1
+            } else if trimmed.hasPrefix("## ") {
+                flushParagraph()
+                result.append(.heading(id: nextID, level: 2, text: String(trimmed.dropFirst(3))))
+                nextID += 1
+            } else if trimmed.hasPrefix("# ") {
+                flushParagraph()
+                result.append(.heading(id: nextID, level: 1, text: String(trimmed.dropFirst(2))))
+                nextID += 1
+            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                flushParagraph()
+                result.append(.bullet(id: nextID, text: String(trimmed.dropFirst(2))))
+                nextID += 1
+            } else {
+                paragraphLines.append(trimmed)
+            }
+        }
+        flushParagraph()
+        return result
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(blocks) { block in
+                switch block {
+                case .heading(_, let level, let text):
+                    inlineText(text)
+                        .font(.system(size: level == 1 ? 15 : 13.5, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
+                        .lineSpacing(3)
+                        .padding(.top, level == 1 ? 2 : 4)
+                case .bullet(_, let text):
+                    HStack(alignment: .top, spacing: 7) {
+                        Text("•")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.accentText)
+                            .padding(.top, 0.5)
+                        inlineText(text)
+                            .font(.system(size: 13))
+                            .foregroundStyle(palette.textSecondary)
+                            .lineSpacing(5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 4)
+                case .paragraph(_, let text):
+                    inlineText(text)
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.textSecondary)
+                        .lineSpacing(5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    private func inlineText(_ source: String) -> Text {
+        if let attributed = try? AttributedString(
+            markdown: source,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return Text(attributed)
+        }
+        let cleaned = source.replacingOccurrences(of: "`", with: "")
+        return Text(cleaned)
     }
 }

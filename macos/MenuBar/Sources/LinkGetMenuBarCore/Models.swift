@@ -129,6 +129,29 @@ public enum TelegramMediaFilter: String, CaseIterable, Codable, Sendable, Identi
     public var id: String { rawValue }
 }
 
+public enum LibrarySortOrder: String, CaseIterable, Codable, Sendable, Identifiable {
+    case newest
+    case largest
+    case title
+
+    public var id: String { rawValue }
+}
+
+public enum DoctorLoadState: String, Codable, Sendable, Equatable {
+    case unknown
+    case checking
+    case ready
+    case failed
+}
+
+public enum InboxInspectorTab: String, CaseIterable, Codable, Sendable, Identifiable {
+    case formats
+    case gallery
+    case collection
+
+    public var id: String { rawValue }
+}
+
 public enum MCPClientTarget: String, CaseIterable, Codable, Sendable, Identifiable {
     case claudeDesktop = "Claude Desktop"
     case cursor = "Cursor"
@@ -659,17 +682,17 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 symbolName: "play.rectangle.on.rectangle",
                 authKind: .weixinZeroF12,
                 state: .disconnected,
-                detailZH: "零 F12 腾讯元宝扫码自动捕获 hy_token",
-                detailEN: "Zero-F12 Tencent Yuanbao QR capture"
+                detailZH: "微信扫码一次即可解析视频号，免抓包",
+                detailEN: "One-time WeChat QR scan to save Channels videos"
             ),
             PlatformAccountStatus(
                 key: "bilibili",
-                nameZH: "B站 (Bilibili)",
+                nameZH: "B站",
                 nameEN: "Bilibili",
                 symbolName: "tv",
                 authKind: .qrLogin,
                 state: .disconnected,
-                detailZH: "解锁 4K HDR、杜比全景声与大会员流",
+                detailZH: "解锁 4K HDR、杜比音频与大会员清晰度",
                 detailEN: "Unlocks 4K HDR, Dolby Audio & VIP streams"
             ),
             PlatformAccountStatus(
@@ -679,8 +702,8 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 symbolName: "cloud",
                 authKind: .qrLogin,
                 state: .disconnected,
-                detailZH: "支持分享文件树浏览与高速下载",
-                detailEN: "Share file tree browsing & fast downloads"
+                detailZH: "浏览网盘分享目录并一键高速下载",
+                detailEN: "Browse shared folders and download quickly"
             ),
             PlatformAccountStatus(
                 key: "quark",
@@ -689,8 +712,8 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 symbolName: "sparkles.rectangle.stack",
                 authKind: .qrLogin,
                 state: .disconnected,
-                detailZH: "扫码授权访问夸克分享与目录检索",
-                detailEN: "QR sign-in for Quark share trees"
+                detailZH: "扫码连接夸克网盘，浏览并下载分享文件",
+                detailEN: "QR sign-in to browse and save Quark shares"
             ),
             PlatformAccountStatus(
                 key: "pan123",
@@ -699,8 +722,8 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 symbolName: "folder.badge.gearshape",
                 authKind: .qrLogin,
                 state: .disconnected,
-                detailZH: "高速免限速网盘分享下载",
-                detailEN: "High-speed cloud share transfers"
+                detailZH: "支持 123云盘分享链接高速直连下载",
+                detailEN: "High-speed direct downloads for 123Pan shares"
             ),
             PlatformAccountStatus(
                 key: "pikpak",
@@ -709,8 +732,8 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 symbolName: "bolt.horizontal.circle",
                 authKind: .qrLogin,
                 state: .disconnected,
-                detailZH: "海外云盘分享解析与离线直连",
-                detailEN: "Global cloud share tree & direct transfer"
+                detailZH: "解析海外云盘分享文件并支持离线直连",
+                detailEN: "Browse cloud shares with direct downloads"
             ),
             PlatformAccountStatus(
                 key: "mega",
@@ -719,9 +742,9 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 symbolName: "lock.icloud",
                 authKind: .qrLogin,
                 state: .connected,
-                accountLabel: "Public Share Ready",
-                detailZH: "支持端到端加密公开链接免登录解密",
-                detailEN: "E2E-encrypted public links work out of the box"
+                accountLabel: "",
+                detailZH: "公开加密分享链接免登录即可直接保存",
+                detailEN: "Encrypted public links work out of the box"
             ),
             PlatformAccountStatus(
                 key: "telegram",
@@ -730,8 +753,8 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 symbolName: "paperplane",
                 authKind: .telegramDual,
                 state: .needsSetup,
-                detailZH: "只读频道/群组/收藏夹媒体扫描（拒绝 1:1 私聊）",
-                detailEN: "Read-only channels/groups/Saved (refuses 1:1 DMs)"
+                detailZH: "只读扫描频道、群组与收藏夹，不访问私聊",
+                detailEN: "Read-only channels, groups & Saved (no DMs)"
             ),
             PlatformAccountStatus(
                 key: "gdrive",
@@ -740,18 +763,20 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 symbolName: "externaldrive.badge.icloud",
                 authKind: .gdriveWizard,
                 state: .needsSetup,
-                detailZH: "最小 drive.file PKCE 权限自动归档备份",
-                detailEN: "Minimal drive.file PKCE backup archive"
+                detailZH: "仅授权专属备份目录，自动同步下载记录",
+                detailEN: "Dedicated backup folder with automatic sync"
             ),
         ]
     }
 }
 
 public enum QRPollingPhase: String, Codable, Sendable, Equatable {
+    case loading
     case waiting
     case scanned
     case confirmed
     case expired
+    case failed
 }
 
 public struct QRLoginSessionState: Equatable, Codable, Sendable {
@@ -761,14 +786,16 @@ public struct QRLoginSessionState: Equatable, Codable, Sendable {
     public var phase: QRPollingPhase
     public var remainingSeconds: Int
     public var accountLabel: String
+    public var errorMessage: String
 
     public init(
         platformKey: String,
         platformTitle: String,
         qrPayloadURL: String,
-        phase: QRPollingPhase = .waiting,
+        phase: QRPollingPhase = .loading,
         remainingSeconds: Int = 180,
-        accountLabel: String = ""
+        accountLabel: String = "",
+        errorMessage: String = ""
     ) {
         self.platformKey = platformKey
         self.platformTitle = platformTitle
@@ -776,6 +803,19 @@ public struct QRLoginSessionState: Equatable, Codable, Sendable {
         self.phase = phase
         self.remainingSeconds = max(0, remainingSeconds)
         self.accountLabel = accountLabel
+        self.errorMessage = errorMessage
+    }
+
+    public var hasValidPayload: Bool {
+        let trimmed = qrPayloadURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("linkget.local") else { return false }
+        return trimmed.contains("://")
+    }
+
+    public var formattedCountdown: String {
+        let m = remainingSeconds / 60
+        let s = remainingSeconds % 60
+        return String(format: "%d:%02d", m, s)
     }
 }
 

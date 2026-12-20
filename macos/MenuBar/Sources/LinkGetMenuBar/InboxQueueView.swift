@@ -4,12 +4,31 @@ import UniformTypeIdentifiers
 
 struct InboxQueueView: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var model: AppModel
+    @FocusState private var isURLFocused: Bool
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                headerSection
+                WorkspacePageHeader(
+                    title: model.t(.navInbox),
+                    subtitle: model.t(.inboxSubtitle)
+                ) {
+                    Button {
+                        Task { await model.scanClipboardQR() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "qrcode.viewfinder")
+                                .font(.system(size: 11.5))
+                            Text(model.t(.scanClipboardQR))
+                        }
+                    }
+                    .buttonStyle(LinearGhostButtonStyle(compact: true))
+                }
+
                 quickCaptureCard
 
                 if let diag = model.activeDiagnosis {
@@ -23,49 +42,15 @@ struct InboxQueueView: View {
                     )
                 }
 
-                if let summary = model.inspectSummary {
-                    if !summary.formats.isEmpty {
-                        formatCardsSection(summary)
-                    }
-                    if !summary.galleryItems.isEmpty {
-                        galleryMultiSelectSection(summary.galleryItems)
-                    }
-                    if let collection = summary.collection, !collection.episodes.isEmpty {
-                        collectionSelectorSection(collection)
-                    }
+                if model.isInspectBoundToCurrentURL, let summary = model.inspectSummary {
+                    tabbedInspectorSection(summary)
                 }
 
                 downloadQueueSection
             }
-            .padding(20)
+            .padding(22)
         }
         .background(palette.canvas)
-    }
-
-    // MARK: - Header
-
-    private var headerSection: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.t(.navInbox))
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
-                Text(model.t(.inboxSubtitle))
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.textMuted)
-            }
-            Spacer()
-            Button {
-                Task { await model.scanClipboardQR() }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "qrcode.viewfinder")
-                        .font(.system(size: 11.5))
-                    Text(model.t(.scanClipboardQR))
-                }
-            }
-            .buttonStyle(LinearGhostButtonStyle(compact: true))
-        }
     }
 
     // MARK: - Quick Capture Command Card
@@ -73,29 +58,35 @@ struct InboxQueueView: View {
     private var quickCaptureCard: some View {
         LinearSurfaceCard(elevated: false, highlighted: model.isDropTargeted, padding: 14) {
             VStack(alignment: .leading, spacing: 11) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Image(systemName: model.detectedInputLink?.symbolName ?? "link")
                         .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(model.detectedInputLink != nil ? palette.accent : palette.textSubtle)
+                        .foregroundStyle(model.detectedInputLink != nil ? palette.accentText : palette.textTertiary)
 
-                    TextField(model.t(.inputPlaceholder), text: $model.urlInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13))
-                        .foregroundStyle(palette.textPrimary)
-                        .onSubmit { model.startQuickSave() }
+                    TextField(
+                        "",
+                        text: $model.urlInput,
+                        prompt: Text(model.t(.inputPlaceholder)).foregroundColor(palette.textTertiary)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.textPrimary)
+                    .focused($isURLFocused)
+                    .onSubmit { model.startQuickSave() }
 
                     if let detected = model.detectedInputLink {
                         LinearPillBadge(
-                            text: detected.site,
+                            text: detected.localizedSiteName(lang: model.lang),
                             symbol: detected.symbolName,
-                            tint: palette.accent,
+                            tint: palette.accentText,
                             background: palette.accentSoft
                         )
                         if let code = detected.passcode {
                             LinearPillBadge(
                                 text: "\(model.t(.passcodeBadge)): \(code)",
-                                tint: palette.green,
-                                background: palette.greenSoft
+                                tint: palette.textSecondary,
+                                background: palette.surface,
+                                borderColor: palette.border
                             )
                         }
                     }
@@ -104,6 +95,7 @@ struct InboxQueueView: View {
                         Task { await model.runInspect() }
                     }
                     .buttonStyle(LinearGhostButtonStyle(compact: true))
+                    .disabled(model.currentNormalizedURL.isEmpty)
 
                     Button {
                         model.startQuickSave()
@@ -111,10 +103,12 @@ struct InboxQueueView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.down.circle.fill")
                                 .font(.system(size: 12))
-                            Text(model.t(.startSave))
+                            Text(model.primarySaveButtonTitle)
+                                .lineLimit(1)
                         }
                     }
                     .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+                    .disabled(!model.canStartQuickSave)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -122,64 +116,28 @@ struct InboxQueueView: View {
                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .stroke(palette.border, lineWidth: 1)
+                        .strokeBorder(isURLFocused ? palette.accentRing : palette.border, lineWidth: isURLFocused ? 1.5 : hairline)
                 )
 
                 HStack(spacing: 10) {
-                    // Mode pills
-                    HStack(spacing: 3) {
-                        ForEach(QuickSaveMode.allCases) { mode in
-                            let selected = model.options.mode == mode
-                            Button {
-                                model.options.mode = mode
-                            } label: {
-                                Text(L10n.modeLabel(mode, lang: model.lang))
-                                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                                    .foregroundStyle(selected ? palette.textPrimary : palette.textMuted)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(selected ? palette.hover : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(2)
-                    .background(palette.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .stroke(palette.border, lineWidth: 1)
+                    LinearSegmentedControl(
+                        options: QuickSaveMode.allCases.map {
+                            LinearSegmentedOption(value: $0, title: L10n.modeLabel($0, lang: model.lang))
+                        },
+                        selection: $model.options.mode,
+                        compact: true
                     )
 
-                    Spacer()
+                    Spacer(minLength: 8)
 
-                    // Destination pills
-                    HStack(spacing: 2) {
-                        ForEach(SaveDestination.allCases) { dest in
-                            let active = model.options.destination == dest
-                            Button {
-                                model.options.destination = dest
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: dest == .photos ? "photo" : "folder")
-                                        .font(.system(size: 10))
-                                    Text(L10n.destinationLabel(dest, lang: model.lang))
-                                        .font(.system(size: 11, weight: active ? .semibold : .medium))
-                                }
-                                .foregroundStyle(active ? palette.textPrimary : palette.textMuted)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(active ? palette.hover : Color.clear)
-                                .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(2)
-                    .background(palette.elevated)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+                    LinearSegmentedControl(
+                        options: [
+                            LinearSegmentedOption(value: SaveDestination.photos, title: model.t(.destPhotos), symbol: "photo"),
+                            LinearSegmentedOption(value: SaveDestination.folder, title: model.t(.destFolder), symbol: "folder"),
+                        ],
+                        selection: $model.options.destination,
+                        compact: true
+                    )
                 }
             }
         }
@@ -188,96 +146,161 @@ struct InboxQueueView: View {
         }
     }
 
-    // MARK: - U11: Interactive Quality / Format Cards
+    // MARK: - Unified Tabbed Inspector (Never Stacks All 3 Pickers -> Queue Always Above the Fold)
 
-    private func formatCardsSection(_ summary: InspectSummary) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(model.t(.formatCardsTitle))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
-                Text("· \(summary.title)")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(palette.textMuted)
-                    .lineLimit(1)
-                Spacer()
-                if !summary.durationText.isEmpty {
-                    Text(summary.durationText)
-                        .font(.system(size: 11, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(palette.textSubtle)
-                }
-            }
+    private func tabbedInspectorSection(_ summary: InspectSummary) -> some View {
+        let tabs = model.availableInspectorTabs
+        let activeTab = tabs.contains(model.inspectorTab) ? model.inspectorTab : (tabs.first ?? .formats)
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 156), spacing: 10)], spacing: 10) {
-                ForEach(summary.formats) { fmt in
-                    let isSelected = model.selectedFormatID == fmt.id
-                    Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            model.selectedFormatID = fmt.id
-                        }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(fmt.label)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(palette.textPrimary)
-                                Spacer()
-                                if let hdr = fmt.hdrTag {
-                                    LinearPillBadge(text: hdr, tint: palette.amber, background: palette.amberSoft)
-                                } else if fmt.isRecommended {
-                                    LinearPillBadge(text: "REC", tint: palette.accent, background: palette.accentSoft)
-                                }
-                            }
-
-                            HStack(spacing: 6) {
-                                if let codec = fmt.vcodec {
-                                    Text(codec)
-                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(palette.textSecondary)
-                                }
-                                if let fps = fmt.fps {
-                                    Text("\(fps)fps")
-                                        .font(.system(size: 10.5))
-                                        .monospacedDigit()
-                                        .foregroundStyle(palette.textMuted)
-                                }
-                                Spacer()
-                                if let bytes = fmt.filesizeBytes {
-                                    Text(ByteFormatting.formatBytes(bytes))
-                                        .font(.system(size: 11, weight: .medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(isSelected ? palette.accent : palette.textMuted)
-                                }
-                            }
-                        }
-                        .padding(11)
-                        .background(isSelected ? palette.accentSoft : palette.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                                .stroke(isSelected ? palette.accentRing : palette.border, lineWidth: 1)
+        return LinearSurfaceCard(elevated: false, padding: 13) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 10) {
+                    if tabs.count > 1 {
+                        LinearSegmentedControl(
+                            options: tabs.map { tab in
+                                LinearSegmentedOption(value: tab, title: inspectorTabTitle(tab, summary: summary))
+                            },
+                            selection: Binding(
+                                get: { activeTab },
+                                set: { model.inspectorTab = $0 }
+                            ),
+                            compact: true
                         )
+                    } else {
+                        Text(inspectorTabTitle(activeTab, summary: summary))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(palette.textPrimary)
                     }
-                    .buttonStyle(.plain)
+
+                    Text(summary.title)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    if !summary.durationText.isEmpty {
+                        Text(summary.durationText)
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.textTertiary)
+                    }
+                }
+
+                switch activeTab {
+                case .formats:
+                    formatCardsGrid(summary.formats)
+                case .gallery:
+                    galleryMultiSelectContent(summary.galleryItems)
+                case .collection:
+                    if let collection = summary.collection {
+                        collectionSelectorContent(collection)
+                    }
                 }
             }
         }
     }
 
-    // MARK: - U12: Gallery Multi-Select Thumbnail Grid
+    private func inspectorTabTitle(_ tab: InboxInspectorTab, summary: InspectSummary) -> String {
+        let zh = model.lang.isChinese
+        switch tab {
+        case .formats:
+            return zh ? "画质" : "Quality"
+        case .gallery:
+            return zh ? "图集 (\(summary.galleryItems.count))" : "Gallery (\(summary.galleryItems.count))"
+        case .collection:
+            let count = summary.collection?.episodes.count ?? 0
+            return zh ? "合集 (\(count))" : "Episodes (\(count))"
+        }
+    }
 
-    private func galleryMultiSelectSection(_ items: [GalleryMediaItem]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    // MARK: - U11: Interactive Quality / Format Cards (Pixel-Aligned Row Heights)
+
+    private func formatCardsGrid(_ formats: [FormatEntry]) -> some View {
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: min(4, max(1, formats.count)))
+        return LazyVGrid(columns: cols, spacing: 10) {
+            ForEach(formats) { fmt in
+                let isSelected = model.selectedFormatID == fmt.id
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        model.selectedFormatID = fmt.id
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 4) {
+                            Text(fmt.label)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(palette.textPrimary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 4)
+                            if let hdr = fmt.hdrTag {
+                                LinearPillBadge(text: hdr, tint: palette.amberText, background: palette.amberSoft)
+                            } else if fmt.isRecommended {
+                                LinearPillBadge(
+                                    text: model.lang.isChinese ? "推荐" : "Best",
+                                    tint: palette.accentText,
+                                    background: palette.accentSoft
+                                )
+                            }
+                        }
+                        .frame(minHeight: 20, alignment: .center)
+
+                        HStack(spacing: 5) {
+                            if let codec = fmt.vcodec {
+                                Text(codec)
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(palette.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            if let fps = fmt.fps {
+                                Text("\(fps)fps")
+                                    .font(.system(size: 10.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(palette.textTertiary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if let bytes = fmt.filesizeBytes {
+                                Text(ByteFormatting.formatBytes(bytes))
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isSelected ? palette.accentText : palette.textSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        .frame(minHeight: 15, alignment: .center)
+                    }
+                    .padding(11)
+                    .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                    .background(isSelected ? palette.selectedCardFill : palette.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? palette.accentRing : palette.border,
+                                lineWidth: isSelected ? 1.5 : hairline
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - U12: Gallery Multi-Select Thumbnail Grid (Zero CLI Flag Jargon)
+
+    private func galleryMultiSelectContent(_ items: [GalleryMediaItem]) -> some View {
+        let countText = model.lang.isChinese
+            ? "已选 \(model.selectedGalleryIndices.count) / \(items.count) 张"
+            : "\(model.selectedGalleryIndices.count) of \(items.count) selected"
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text(model.t(.galleryGridTitle))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
-
-                let rangeText = ByteFormatting.compactIndexRange(model.selectedGalleryIndices)
                 LinearPillBadge(
-                    text: "\(model.t(.gallerySelectedCount)) \(model.selectedGalleryIndices.count)/\(items.count)" + (rangeText.isEmpty ? "" : " · --items \(rangeText)"),
-                    tint: palette.accent,
+                    text: countText,
+                    tint: palette.accentText,
                     background: palette.accentSoft
                 )
                 Spacer()
@@ -305,26 +328,26 @@ struct InboxQueueView: View {
                             ZStack(alignment: .topTrailing) {
                                 RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
                                     .fill(palette.elevated)
-                                    .frame(height: 52)
+                                    .frame(height: 50)
                                     .overlay(
-                                        Image(systemName: item.mediaType == "gif" ? "sparkles.rectangle.stack" : "photo")
-                                            .font(.system(size: 16, weight: .light))
-                                            .foregroundStyle(checked ? palette.accent : palette.textSubtle)
+                                        Image(systemName: item.mediaType == "gif" ? "play.rectangle" : "photo")
+                                            .font(.system(size: 15, weight: .light))
+                                            .foregroundStyle(checked ? palette.accentText : palette.textTertiary)
                                     )
 
                                 HStack {
                                     Text("#\(item.index)")
                                         .font(.system(size: 9.5, weight: .semibold))
                                         .monospacedDigit()
-                                        .foregroundStyle(palette.textMuted)
+                                        .foregroundStyle(palette.textSecondary)
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 2)
-                                        .background(palette.surface.opacity(0.88))
+                                        .background(Capsule().fill(palette.surface.opacity(0.9)))
                                         .clipShape(Capsule())
                                     Spacer()
                                     Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                                         .font(.system(size: 12))
-                                        .foregroundStyle(checked ? palette.accent : palette.textSubtle)
+                                        .foregroundStyle(checked ? palette.accent : palette.textTertiary)
                                 }
                                 .padding(5)
                             }
@@ -336,15 +359,19 @@ struct InboxQueueView: View {
                             Text(item.dimensions)
                                 .font(.system(size: 9.5))
                                 .monospacedDigit()
-                                .foregroundStyle(palette.textSubtle)
+                                .foregroundStyle(palette.textTertiary)
                                 .lineLimit(1)
                         }
                         .padding(6)
-                        .background(checked ? palette.accentSoft : palette.surface)
+                        .padding(.bottom, 4)
+                        .background(checked ? palette.selectedCardFill : palette.surface)
                         .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                .stroke(checked ? palette.accentRing : palette.border, lineWidth: 1)
+                                .strokeBorder(
+                                    checked ? palette.accentRing : palette.border,
+                                    lineWidth: checked ? 1.5 : hairline
+                                )
                         )
                     }
                     .buttonStyle(.plain)
@@ -353,120 +380,117 @@ struct InboxQueueView: View {
         }
     }
 
-    // MARK: - U13: Collection / Playlist Episode Selector
+    // MARK: - U13: Collection / Playlist Episode Selector (Wider Filter + Real Wiring)
 
-    private func collectionSelectorSection(_ collection: CollectionSummary) -> some View {
-        let filteredEpisodes = collection.episodes.filter { ep in
-            if model.collectionAfterCurrent, let cur = collection.currentIndex, ep.index < cur {
-                return false
-            }
-            let q = model.collectionFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !q.isEmpty && !ep.title.lowercased().contains(q) {
-                return false
-            }
-            return true
-        }
+    private func collectionSelectorContent(_ collection: CollectionSummary) -> some View {
+        let filteredEpisodes = model.filteredCollectionEpisodes
+        let selectedCount = model.effectiveSelectedEpisodeIndices.count
+        let countText = model.lang.isChinese
+            ? "已选 \(selectedCount) / \(filteredEpisodes.count) 集"
+            : "\(selectedCount) of \(filteredEpisodes.count) selected"
 
-        return LinearSurfaceCard(elevated: false, padding: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text(model.t(.collectionTitle))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(palette.textPrimary)
-                    Text("· \(collection.title)")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(palette.textMuted)
-                        .lineLimit(1)
-                    Spacer()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                LinearPillBadge(
+                    text: countText,
+                    tint: palette.accentText,
+                    background: palette.accentSoft
+                )
 
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(palette.textSubtle)
-                        TextField(model.t(.collectionFilterPlaceholder), text: $model.collectionFilter)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(palette.textPrimary)
-                            .frame(width: 150)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(palette.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
-                            .stroke(palette.border, lineWidth: 1)
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.textTertiary)
+                    TextField(
+                        "",
+                        text: $model.collectionFilter,
+                        prompt: Text(model.t(.collectionFilterPlaceholder)).foregroundColor(palette.textTertiary)
                     )
-
-                    Toggle(isOn: $model.collectionAfterCurrent) {
-                        Text(model.t(.collectionAfterCurrent))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(palette.textSecondary)
-                    }
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(palette.textPrimary)
+                    .frame(minWidth: 196, maxWidth: 230)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(palette.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
+                        .strokeBorder(palette.border, lineWidth: hairline)
+                )
 
-                VStack(spacing: 4) {
-                    ForEach(filteredEpisodes) { ep in
-                        let checked = model.selectedEpisodeIndices.contains(ep.index)
-                        Button {
-                            if checked {
-                                model.selectedEpisodeIndices.remove(ep.index)
-                            } else {
-                                model.selectedEpisodeIndices.insert(ep.index)
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(checked ? palette.accent : palette.textSubtle)
+                Toggle(isOn: $model.collectionAfterCurrent) {
+                    Text(model.t(.collectionAfterCurrent))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.textSecondary)
+                }
+                .toggleStyle(.checkbox)
+                .tint(palette.accent)
+                .controlSize(.small)
+            }
 
-                                Text(String(format: "P%02d", ep.index))
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(ep.isCurrent ? palette.accent : palette.textMuted)
-                                    .frame(width: 28, alignment: .leading)
-
-                                Text(ep.title)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(palette.textPrimary)
-                                    .lineLimit(1)
-
-                                if ep.isCurrent {
-                                    LinearPillBadge(
-                                        text: model.lang.isChinese ? "当前" : "Current",
-                                        tint: palette.accent,
-                                        background: palette.accentSoft
-                                    )
-                                }
-
-                                Spacer()
-
-                                Text(ep.durationText)
-                                    .font(.system(size: 11))
-                                    .monospacedDigit()
-                                    .foregroundStyle(palette.textSubtle)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(checked ? palette.elevated : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+            VStack(spacing: 4) {
+                ForEach(filteredEpisodes) { ep in
+                    let checked = model.selectedEpisodeIndices.contains(ep.index)
+                    Button {
+                        if checked {
+                            model.selectedEpisodeIndices.remove(ep.index)
+                        } else {
+                            model.selectedEpisodeIndices.insert(ep.index)
                         }
-                        .buttonStyle(.plain)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: checked ? "checkmark.square.fill" : "square")
+                                .font(.system(size: 12))
+                                .foregroundStyle(checked ? palette.accent : palette.textTertiary)
+
+                            Text(String(format: "P%02d", ep.index))
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(ep.isCurrent ? palette.accentText : palette.textSecondary)
+                                .frame(width: 28, alignment: .leading)
+
+                            Text(ep.title)
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.textPrimary)
+                                .lineLimit(1)
+
+                            if ep.isCurrent {
+                                LinearPillBadge(
+                                    text: model.lang.isChinese ? "当前" : "Current",
+                                    tint: palette.accentText,
+                                    background: palette.accentSoft
+                                )
+                            }
+
+                            Spacer()
+
+                            Text(ep.durationText)
+                                .font(.system(size: 11))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.textTertiary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(checked ? palette.elevated : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
     }
 
-    // MARK: - Download Queue
+    // MARK: - Download Queue (Always Prominently Visible Above the Fold)
 
     private var downloadQueueSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(model.t(.queueSectionTitle))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(palette.textPrimary)
                 LinearPillBadge(
                     text: "\(model.state.tasks.count)",
@@ -495,7 +519,7 @@ struct InboxQueueView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     Circle()
-                        .fill(statusColor(task.status))
+                        .fill(statusDotColor(task.status))
                         .frame(width: 7, height: 7)
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -504,18 +528,18 @@ struct InboxQueueView: View {
                             .foregroundStyle(palette.textPrimary)
                             .lineLimit(1)
                         HStack(spacing: 6) {
-                            Text(task.site)
-                                .foregroundStyle(palette.textMuted)
+                            Text(LinkDetector.localizedSiteName(task.site, lang: model.lang))
+                                .foregroundStyle(palette.textSecondary)
                             Text("·")
-                                .foregroundStyle(palette.textSubtle)
+                                .foregroundStyle(palette.textTertiary)
                             Text(L10n.taskStatusLabel(task.status, lang: model.lang))
-                                .foregroundStyle(statusColor(task.status))
+                                .foregroundStyle(statusTextColor(task.status))
                             if !task.sizeText.isEmpty {
                                 Text("·")
-                                    .foregroundStyle(palette.textSubtle)
+                                    .foregroundStyle(palette.textTertiary)
                                 Text(task.sizeText)
                                     .monospacedDigit()
-                                    .foregroundStyle(palette.textSubtle)
+                                    .foregroundStyle(palette.textTertiary)
                             }
                         }
                         .font(.system(size: 11))
@@ -533,12 +557,12 @@ struct InboxQueueView: View {
                                 Text("ETA \(task.etaText)")
                                     .font(.system(size: 11))
                                     .monospacedDigit()
-                                    .foregroundStyle(palette.textMuted)
+                                    .foregroundStyle(palette.textTertiary)
                             }
                             Text("\(Int((task.progress * 100).rounded()))%")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .monospacedDigit()
-                                .foregroundStyle(palette.accent)
+                                .foregroundStyle(palette.accentText)
                             Button(model.t(.cancelAction)) { model.cancelTask(task) }
                                 .buttonStyle(LinearGhostButtonStyle(compact: true))
                         }
@@ -570,12 +594,21 @@ struct InboxQueueView: View {
         }
     }
 
-    private func statusColor(_ status: TaskStatus) -> Color {
+    private func statusDotColor(_ status: TaskStatus) -> Color {
         switch status {
         case .running, .queued: return palette.accent
         case .completed: return palette.green
         case .failed: return palette.red
-        case .cancelled: return palette.textSubtle
+        case .cancelled: return palette.textTertiary
+        }
+    }
+
+    private func statusTextColor(_ status: TaskStatus) -> Color {
+        switch status {
+        case .running, .queued: return palette.accentText
+        case .completed: return palette.greenText
+        case .failed: return palette.redText
+        case .cancelled: return palette.textTertiary
         }
     }
 }

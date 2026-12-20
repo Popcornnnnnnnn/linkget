@@ -56,7 +56,7 @@ public enum MCPToolCatalog {
 
         // Articles & Comments (3)
         MCPToolDescriptor(name: "fetch_comments", group: .articles, readOnly: false, summaryZH: "拉取并导出 B站 / YouTube 评论（HTML/XLSX/CSV/MD）", summaryEN: "Fetch & export Bilibili / YouTube comments"),
-        MCPToolDescriptor(name: "search_library", group: .articles, readOnly: true, summaryZH: "本地 SQLite FTS5 媒体库秒级全文搜索", summaryEN: "SQLite FTS5 full-text search across local library"),
+        MCPToolDescriptor(name: "search_library", group: .articles, readOnly: true, summaryZH: "秒级全文检索已保存的视频、文章与 AI 摘要", summaryEN: "Instant full-text search across saved videos, articles & summaries"),
         MCPToolDescriptor(name: "get_history", group: .articles, readOnly: true, summaryZH: "按平台、收藏夹与状态查询历史下载记录", summaryEN: "Query recent parsed and downloaded library items"),
 
         // AI Read (4)
@@ -71,7 +71,7 @@ public enum MCPToolCatalog {
         MCPToolDescriptor(name: "pan_parse_share", group: .cloud, readOnly: true, summaryZH: "解析网盘文件树、.torrent 种子与只读 TG 频道", summaryEN: "Parse cloud share trees, .torrent & read-only TG links"),
 
         // Diagnostics & Setup (4)
-        MCPToolDescriptor(name: "doctor", group: .diagnostics, readOnly: true, summaryZH: "全面环境体检（ffmpeg/yt-dlp/deno/pan-engine）", summaryEN: "Inspect local runtime tools & environment health"),
+        MCPToolDescriptor(name: "doctor", group: .diagnostics, readOnly: true, summaryZH: "全面环境体检（ffmpeg/yt-dlp/deno 与网盘组件）", summaryEN: "Inspect local runtime tools & environment health"),
         MCPToolDescriptor(name: "get_setup_guide", group: .diagnostics, readOnly: true, summaryZH: "获取双语零术语平台配置向导", summaryEN: "Return bilingual step-by-step platform setup guides"),
         MCPToolDescriptor(name: "diagnose_error", group: .diagnostics, readOnly: true, summaryZH: "将原始错误翻译为 24 类可操作诊断卡片", summaryEN: "Translate raw failures into 24 actionable diagnosis cards"),
         MCPToolDescriptor(name: "clean_stages", group: .diagnostics, readOnly: false, summaryZH: "安全清理临时暂存文件（严格保护照片原件）", summaryEN: "Safely prune staging files while protecting Photos originals"),
@@ -174,10 +174,10 @@ public enum HelpCatalog {
             id: "help-weixin",
             categoryZH: "账号登录",
             categoryEN: "Accounts",
-            titleZH: "微信视频号零 F12 扫码登录",
-            titleEN: "Zero-F12 WeChat Channels QR Login",
-            summaryZH: "在「账号与引导」点击腾讯元宝一键扫码，无需开发者工具即可自动捕获并加密保存 hy_token。",
-            summaryEN: "Use Yuanbao QR login in Accounts to capture and encrypt hy_token without browser DevTools.",
+            titleZH: "微信视频号一键扫码登录",
+            titleEN: "One-Click WeChat Channels QR Login",
+            summaryZH: "在「账号与引导」中微信扫码一次即可解析视频号，免抓包，凭据安全保存在本机钥匙串。",
+            summaryEN: "Scan once with WeChat in Accounts to save Channels videos without any browser DevTools.",
             commandExample: "linkget auth weixin --browser-login"
         ),
         HelpTopic(

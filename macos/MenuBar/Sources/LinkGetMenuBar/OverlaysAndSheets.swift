@@ -2,16 +2,20 @@ import LinkGetMenuBarCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - U08: 24-Code Human Error Diagnosis Card
+// MARK: - U08: 24-Code Human Error Diagnosis Card (Zero Raw Snake-Case / CLI Exposure by Default)
 
 struct ErrorDiagnosisCardView: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     let card: DiagnosisCard
     let lang: ResolvedLanguage
     var compact: Bool = false
     let onFix: () -> Void
     let onCopyCommand: () -> Void
     var onDismiss: (() -> Void)? = nil
+    @State private var showTechnicalDetails: Bool = false
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 10) {
@@ -19,18 +23,14 @@ struct ErrorDiagnosisCardView: View {
                 LinearPillBadge(
                     text: L10n.text(.diagnosisBadge, lang: lang),
                     symbol: "exclamationmark.triangle.fill",
-                    tint: palette.amber,
+                    tint: palette.amberText,
                     background: palette.amberSoft
                 )
-                Text(card.code)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(palette.textSubtle)
-                    .lineLimit(1)
                 Spacer()
                 if card.retryable {
                     LinearPillBadge(
                         text: L10n.text(.diagnosisRetryable, lang: lang),
-                        tint: palette.textMuted,
+                        tint: palette.textSecondary,
                         background: palette.hover
                     )
                 }
@@ -38,7 +38,7 @@ struct ErrorDiagnosisCardView: View {
                     Button(action: onDismiss) {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(palette.textSubtle)
+                            .foregroundStyle(palette.textTertiary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -51,7 +51,7 @@ struct ErrorDiagnosisCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text(card.plainReason)
-                    .font(.system(size: compact ? 11 : 12))
+                    .font(.system(size: compact ? 11.5 : 12))
                     .foregroundStyle(palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -59,14 +59,14 @@ struct ErrorDiagnosisCardView: View {
             if !compact && !card.steps.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text(.diagnosisStepsTitle, lang: lang))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(palette.textMuted)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.textSecondary)
                     ForEach(Array(card.steps.enumerated()), id: \.offset) { idx, step in
                         HStack(alignment: .top, spacing: 6) {
                             Text("\(idx + 1).")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.system(size: 11, weight: .semibold))
                                 .monospacedDigit()
-                                .foregroundStyle(palette.accent)
+                                .foregroundStyle(palette.accentText)
                             Text(step)
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(palette.textSecondary)
@@ -82,7 +82,7 @@ struct ErrorDiagnosisCardView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "wand.and.stars")
                             .font(.system(size: 11))
-                        Text(L10n.text(.diagnosisOneClickFix, lang: lang))
+                        Text(card.primaryActionLabel(lang: lang))
                     }
                 }
                 .buttonStyle(LinearPrimaryButtonStyle(compact: true))
@@ -91,32 +91,61 @@ struct ErrorDiagnosisCardView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "terminal")
                             .font(.system(size: 10.5))
-                        Text(compact ? L10n.text(.diagnosisCopyCommand, lang: lang) : card.suggestedCommand)
-                            .font(.system(size: 10.5, design: compact ? .default : .monospaced))
-                            .lineLimit(1)
+                        Text(L10n.text(.diagnosisCopyCommand, lang: lang))
                     }
                 }
                 .buttonStyle(LinearGhostButtonStyle(compact: true))
                 Spacer()
             }
+
+            DisclosureGroup(isExpanded: $showTechnicalDetails) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(lang.isChinese ? "错误标识：" : "Code:")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(palette.textTertiary)
+                        Text(card.code)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                    HStack(spacing: 6) {
+                        Text(lang.isChinese ? "终端命令：" : "Command:")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(palette.textTertiary)
+                        Text(card.suggestedCommand)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(palette.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.top, 6)
+            } label: {
+                Text(L10n.text(.technicalDetails, lang: lang))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(palette.textTertiary)
+            }
         }
-        .padding(compact ? 10 : 14)
-        .background(palette.elevated)
+        .padding(compact ? 11 : 14)
+        .background(palette.surface)
         .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                .stroke(palette.amber.opacity(0.40), lineWidth: 1)
+                .strokeBorder(palette.amber.opacity(0.40), lineWidth: hairline)
         )
+        .shadow(color: palette.isDark ? Color.clear : Color.black.opacity(0.04), radius: 3, y: 1)
     }
 }
 
-// MARK: - U04: Global ⌘K Command Palette Overlay
+// MARK: - U04: Global ⌘K Command Palette Overlay (Uncapped + ScrollViewReader + Compact ~34pt Rows)
 
 struct CommandPaletteOverlay: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var model: AppModel
     @State private var selectedIndex: Int = 0
     @FocusState private var isSearchFocused: Bool
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     private var items: [PaletteItem] {
         model.commandPaletteItems(matching: model.commandPaletteQuery)
@@ -124,7 +153,7 @@ struct CommandPaletteOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(palette.isDark ? 0.58 : 0.24)
+            Color.black.opacity(palette.isDark ? 0.62 : 0.28)
                 .ignoresSafeArea()
                 .onTapGesture {
                     model.isCommandPaletteOpen = false
@@ -134,80 +163,96 @@ struct CommandPaletteOverlay: View {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(palette.textMuted)
+                        .foregroundStyle(palette.textSecondary)
 
-                    TextField(model.t(.paletteSearchPlaceholder), text: $model.commandPaletteQuery)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14))
-                        .foregroundStyle(palette.textPrimary)
-                        .focused($isSearchFocused)
-                        .onSubmit {
-                            executeSelected()
-                        }
+                    TextField(
+                        "",
+                        text: $model.commandPaletteQuery,
+                        prompt: Text(model.t(.paletteSearchPlaceholder)).foregroundColor(palette.textTertiary)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(palette.textPrimary)
+                    .focused($isSearchFocused)
+                    .onSubmit {
+                        executeSelected()
+                    }
 
                     LinearKeyCap(label: "ESC")
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 13)
+                .padding(.vertical, 12)
 
                 LinearHairlineDivider()
 
                 if items.isEmpty {
                     LinearEmptyState(symbol: "magnifyingglass", message: model.t(.paletteNoMatches))
                 } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            ForEach(Array(items.prefix(12).enumerated()), id: \.element.id) { idx, item in
-                                if idx == 0 || items[idx - 1].group != item.group {
-                                    Text(model.t(item.group))
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(palette.textSubtle)
-                                        .padding(.horizontal, 12)
-                                        .padding(.top, idx == 0 ? 6 : 10)
-                                        .padding(.bottom, 3)
-                                }
-
-                                let isSelected = idx == selectedIndex
-                                Button {
-                                    item.action()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: item.symbol)
-                                            .font(.system(size: 12.5, weight: .medium))
-                                            .foregroundStyle(isSelected ? palette.accent : palette.textMuted)
-                                            .frame(width: 18)
-
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(item.title)
-                                                .font(.system(size: 12.5, weight: .medium))
-                                                .foregroundStyle(palette.textPrimary)
-                                                .lineLimit(1)
-                                            Text(item.subtitle)
-                                                .font(.system(size: 10.5))
-                                                .foregroundStyle(palette.textSubtle)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                        if let shortcut = item.shortcut {
-                                            LinearKeyCap(label: shortcut)
-                                        } else if isSelected {
-                                            LinearKeyCap(label: "↵")
-                                        }
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: true) {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                                    if idx == 0 || items[idx - 1].group != item.group {
+                                        Text(model.t(item.group))
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(palette.textTertiary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.top, idx == 0 ? 5 : 9)
+                                            .padding(.bottom, 2)
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(isSelected ? palette.hover : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .onHover { inside in
-                                    if inside { selectedIndex = idx }
+
+                                    let isSelected = idx == selectedIndex
+                                    Button {
+                                        item.action()
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: item.symbol)
+                                                .font(.system(size: 12.5, weight: .medium))
+                                                .foregroundStyle(isSelected ? palette.accentText : palette.textSecondary)
+                                                .frame(width: 18)
+
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(item.title)
+                                                    .font(.system(size: 12.5, weight: .medium))
+                                                    .foregroundStyle(palette.textPrimary)
+                                                    .lineLimit(1)
+                                                if !item.subtitle.isEmpty {
+                                                    Text(item.subtitle)
+                                                        .font(.system(size: 10.5))
+                                                        .foregroundStyle(palette.textTertiary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer(minLength: 8)
+                                            if let shortcut = item.shortcut {
+                                                LinearKeyCap(label: shortcut)
+                                            } else if isSelected {
+                                                LinearKeyCap(label: "↵")
+                                            }
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: item.subtitle.isEmpty ? 34 : 40)
+                                        .background(isSelected ? palette.hover : Color.clear)
+                                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .id(item.id)
+                                    .onHover { inside in
+                                        if inside { selectedIndex = idx }
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
                         }
-                        .padding(8)
+                        .frame(maxHeight: 356)
+                        .onChange(of: selectedIndex) { newIdx in
+                            guard items.indices.contains(newIdx) else { return }
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                proxy.scrollTo(items[newIdx].id, anchor: .center)
+                            }
+                        }
                     }
-                    .frame(maxHeight: 330)
                 }
 
                 LinearHairlineDivider()
@@ -217,19 +262,19 @@ struct CommandPaletteOverlay: View {
                         LinearKeyCap(label: "↑↓")
                         Text(model.lang.isChinese ? "选择" : "Navigate")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(palette.textSubtle)
+                            .foregroundStyle(palette.textTertiary)
                     }
                     HStack(spacing: 4) {
                         LinearKeyCap(label: "↵")
                         Text(model.lang.isChinese ? "执行" : "Run")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(palette.textSubtle)
+                            .foregroundStyle(palette.textTertiary)
                     }
                     Spacer()
-                    Text("\(items.count)")
+                    Text(model.lang.isChinese ? "\(items.count) 项命令" : "\(items.count) commands")
                         .font(.system(size: 10.5))
                         .monospacedDigit()
-                        .foregroundStyle(palette.textSubtle)
+                        .foregroundStyle(palette.textTertiary)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -238,11 +283,19 @@ struct CommandPaletteOverlay: View {
             .frame(width: 540)
             .background(palette.surface)
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous))
+            .overlay(alignment: .top) {
+                if palette.isDark {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.12))
+                        .frame(height: hairline)
+                        .padding(.horizontal, LGRadius.lg)
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous)
-                    .stroke(palette.borderHover, lineWidth: 1)
+                    .strokeBorder(palette.borderHover, lineWidth: hairline)
             )
-            .shadow(color: Color.black.opacity(palette.isDark ? 0.55 : 0.16), radius: 28, y: 12)
+            .shadow(color: Color.black.opacity(palette.isDark ? 0.58 : 0.18), radius: 28, y: 12)
             .onAppear {
                 selectedIndex = 0
                 isSearchFocused = true
@@ -263,47 +316,53 @@ struct CommandPaletteOverlay: View {
     }
 
     private func moveSelection(_ delta: Int) {
-        let count = min(items.count, 12)
+        let count = items.count
         guard count > 0 else { return }
         selectedIndex = (selectedIndex + delta + count) % count
     }
 
     private func executeSelected() {
-        let list = Array(items.prefix(12))
+        let list = items
         guard list.indices.contains(selectedIndex) else { return }
         list[selectedIndex].action()
     }
 }
 
-// MARK: - U06: First-Run 3-Step Welcome Overlay
+// MARK: - U06: Consumer-First 3-Step Welcome Overlay
 
 struct OnboardingOverlay: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var model: AppModel
+    @State private var showComponentDetails: Bool = false
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
+
+    private var isEnvHealthy: Bool {
+        model.doctorLoadState == .ready && (model.doctorStatus?.healthy == true)
+    }
 
     var body: some View {
         ZStack {
-            Color.black.opacity(palette.isDark ? 0.62 : 0.25)
+            Color.black.opacity(palette.isDark ? 0.62 : 0.28)
                 .ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 18) {
-                // Header + Step indicator
+                // Header + High-contrast 3-bar step indicator (no redundant "第 1 / 3 步" clutter)
                 HStack(spacing: 10) {
                     LinkGetLogoGlyph(size: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.t(.onboardingTitle))
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(palette.textPrimary)
-                        Text(model.lang.isChinese ? "第 \(model.onboardingStep + 1) / 3 步" : "Step \(model.onboardingStep + 1) / 3")
-                            .font(.system(size: 11, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.textMuted)
-                    }
+                    Text(model.t(.onboardingTitle))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
                     Spacer()
                     HStack(spacing: 6) {
                         ForEach(0..<3, id: \.self) { step in
                             Capsule()
-                                .fill(step == model.onboardingStep ? palette.accent : palette.hover)
+                                .fill(
+                                    step == model.onboardingStep
+                                        ? palette.accent
+                                        : (palette.isDark ? Color.white.opacity(0.24) : Color.black.opacity(0.14))
+                                )
                                 .frame(width: step == model.onboardingStep ? 24 : 10, height: 4)
                         }
                     }
@@ -314,14 +373,14 @@ struct OnboardingOverlay: View {
                 // Step content
                 Group {
                     if model.onboardingStep == 0 {
-                        step1Environment
+                        step1ConsumerWelcome
                     } else if model.onboardingStep == 1 {
                         step2Destination
                     } else {
-                        step3Tips
+                        step3OptionalAccounts
                     }
                 }
-                .frame(minHeight: 210, alignment: .topLeading)
+                .frame(minHeight: 224, alignment: .topLeading)
 
                 LinearHairlineDivider()
 
@@ -364,81 +423,192 @@ struct OnboardingOverlay: View {
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous)
-                    .stroke(palette.borderHover, lineWidth: 1)
+                    .strokeBorder(palette.borderHover, lineWidth: hairline)
             )
-            .shadow(color: Color.black.opacity(palette.isDark ? 0.55 : 0.16), radius: 30, y: 14)
+            .shadow(color: Color.black.opacity(palette.isDark ? 0.56 : 0.16), radius: 30, y: 14)
+            .onAppear {
+                if !isEnvHealthy && model.doctorLoadState == .failed {
+                    showComponentDetails = true
+                }
+            }
         }
     }
 
-    private var step1Environment: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(model.t(.onboardingStep1Title))
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(palette.textPrimary)
-            Text(model.t(.onboardingStep1Desc))
-                .font(.system(size: 12))
-                .foregroundStyle(palette.textSecondary)
+    private var step1ConsumerWelcome: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.t(.onboardingStep1Title))
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                Text(model.t(.onboardingStep1Desc))
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSecondary)
+            }
 
-            let checks = model.doctorStatus?.checks ?? [
-                DoctorCheck(name: "linkget", ok: model.resolvedCLIPath != nil, detail: model.resolvedCLIPath ?? "Auto"),
-                DoctorCheck(name: "ffmpeg", ok: true, detail: "Media muxing"),
-                DoctorCheck(name: "yt-dlp", ok: true, detail: "Video engine"),
-                DoctorCheck(name: "linkget-pan", ok: true, detail: "Cloud / BT / TG"),
-            ]
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                ForEach(checks.prefix(6)) { check in
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(check.ok ? palette.green : palette.amber)
-                            .frame(width: 7, height: 7)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(check.name)
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                .foregroundStyle(palette.textPrimary)
-                            Text(check.detail)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(palette.textSubtle)
-                                .lineLimit(1)
-                        }
-                        Spacer()
+            // Quick try-it paste / sample guidance card
+            LinearSurfaceCard(elevated: true, padding: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 14))
+                        .foregroundStyle(palette.accentText)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.lang.isChinese ? "复制任意链接即可开始" : "Copy any link to try it right away")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.textPrimary)
+                        Text(model.lang.isChinese ? "按 ⌥⌘L 或打开菜单栏弹窗，支持拖入 .torrent 与二维码截图" : "Press ⌥⌘L or open the menu bar popover; drop .torrent or QR screenshots anytime")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.textSecondary)
                     }
-                    .padding(10)
-                    .background(palette.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .stroke(palette.border, lineWidth: 1)
-                    )
+                    Spacer()
                 }
             }
 
-            HStack(spacing: 8) {
-                Image(systemName: "network")
-                    .foregroundStyle(palette.accent)
-                TextField(model.t(.settingsProxyPlaceholder), text: $model.state.settings.proxyOverride)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(palette.textPrimary)
+            // Honest collapsed environment status pill + DisclosureGroup
+            VStack(alignment: .leading, spacing: 8) {
+                if let doc = model.doctorStatus, model.doctorLoadState == .ready, doc.healthy {
+                    let readyCount = doc.checks.filter(\.ok).count
+                    let totalCount = doc.checks.count
+                    let summaryLabel = model.lang.isChinese
+                        ? "\(model.t(.envReadySummary))（\(readyCount)/\(totalCount)）"
+                        : "\(model.t(.envReadySummary)) (\(readyCount)/\(totalCount))"
+
+                    DisclosureGroup(isExpanded: $showComponentDetails) {
+                        componentGrid(doc.checks)
+                            .padding(.top, 8)
+                    } label: {
+                        HStack(spacing: 8) {
+                            LinearPillBadge(
+                                text: summaryLabel,
+                                symbol: "checkmark.circle.fill",
+                                tint: palette.greenText,
+                                background: palette.greenSoft
+                            )
+                            Spacer()
+                            Text(model.t(.componentDetails))
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.textTertiary)
+                        }
+                    }
+                } else if model.doctorLoadState == .checking {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(model.t(.doctorChecking))
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                } else if let doc = model.doctorStatus, model.doctorLoadState == .failed {
+                    DisclosureGroup(isExpanded: .constant(true)) {
+                        componentGrid(doc.checks)
+                            .padding(.top, 8)
+                    } label: {
+                        HStack(spacing: 8) {
+                            LinearPillBadge(
+                                text: model.t(.doctorNeedsAttention),
+                                symbol: "exclamationmark.triangle.fill",
+                                tint: palette.amberText,
+                                background: palette.amberSoft
+                            )
+                            Spacer()
+                            Button(model.t(.doctorRunCheck)) {
+                                Task { await model.runDoctor() }
+                            }
+                            .buttonStyle(LinearGhostButtonStyle(compact: true))
+                        }
+                    }
+                } else {
+                    // Honest unchecked state (never fake green tools!)
+                    HStack(spacing: 10) {
+                        LinearPillBadge(
+                            text: model.t(.doctorUnchecked),
+                            symbol: "circle.dashed",
+                            tint: palette.textSecondary,
+                            background: palette.elevated
+                        )
+                        Spacer()
+                        Button(model.t(.doctorRunCheck)) {
+                            Task { await model.runDoctor() }
+                        }
+                        .buttonStyle(LinearGhostButtonStyle(compact: true))
+                    }
+                }
             }
-            .padding(9)
-            .background(palette.elevated)
+            .padding(11)
+            .background(palette.elevated.opacity(0.65))
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .stroke(palette.border, lineWidth: 1)
+                    .strokeBorder(palette.border, lineWidth: hairline)
             )
+
+            // Labeled optional proxy input
+            VStack(alignment: .leading, spacing: 6) {
+                Text(model.t(.proxyOptionalLabel))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(palette.textSecondary)
+                HStack(spacing: 8) {
+                    Image(systemName: "network")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.textTertiary)
+                    TextField(
+                        "",
+                        text: $model.state.settings.proxyOverride,
+                        prompt: Text(model.t(.settingsProxyPlaceholder)).foregroundColor(palette.textTertiary)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(palette.textPrimary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(palette.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .strokeBorder(palette.border, lineWidth: hairline)
+                )
+            }
+        }
+    }
+
+    private func componentGrid(_ checks: [DoctorCheck]) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+            ForEach(checks.prefix(6)) { check in
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(check.ok ? palette.green : palette.amber)
+                        .frame(width: 6.5, height: 6.5)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(check.name)
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(palette.textPrimary)
+                        Text(check.detail)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(palette.textTertiary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .padding(8)
+                .background(palette.surface)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .strokeBorder(palette.border, lineWidth: hairline)
+                )
+            }
         }
     }
 
     private var step2Destination: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(model.t(.onboardingStep2Title))
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(palette.textPrimary)
-            Text(model.t(.onboardingStep2Desc))
-                .font(.system(size: 12))
-                .foregroundStyle(palette.textSecondary)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.t(.onboardingStep2Title))
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                Text(model.t(.onboardingStep2Desc))
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSecondary)
+            }
 
             HStack(spacing: 12) {
                 destinationOptionCard(
@@ -472,8 +642,23 @@ struct OnboardingOverlay: View {
                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .stroke(palette.border, lineWidth: 1)
+                        .strokeBorder(palette.border, lineWidth: hairline)
                 )
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.shield")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.greenText)
+                    Text(model.lang.isChinese
+                         ? "首次保存到「照片」时，macOS 会请求一次自动化授权，可随时在系统设置中管理。"
+                         : "macOS asks once for Photos automation permission on your first save.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.textSecondary)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
             }
         }
     }
@@ -489,153 +674,227 @@ struct OnboardingOverlay: View {
                 HStack {
                     Image(systemName: symbol)
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(selected ? palette.accent : palette.textMuted)
+                        .foregroundStyle(selected ? palette.accentText : palette.textSecondary)
                     Spacer()
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? palette.accent : palette.textSubtle)
+                        .foregroundStyle(selected ? palette.accent : palette.textTertiary)
                 }
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(palette.textPrimary)
                 Text(desc)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(palette.textMuted)
+                    .foregroundStyle(palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 122, alignment: .topLeading)
-            .background(selected ? palette.accentSoft : palette.elevated)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+            .background(selected ? palette.selectedCardFill : palette.elevated)
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                    .stroke(selected ? palette.accentRing : palette.border, lineWidth: 1)
+                    .strokeBorder(selected ? palette.accentRing : palette.border, lineWidth: selected ? 1.5 : hairline)
             )
         }
         .buttonStyle(.plain)
     }
 
-    private var step3Tips: some View {
+    private var step3OptionalAccounts: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.t(.onboardingStep3Title))
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(palette.textPrimary)
-            Text(model.t(.onboardingStep3Desc))
-                .font(.system(size: 12))
-                .foregroundStyle(palette.textSecondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.t(.onboardingStep3Title))
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                Text(model.t(.onboardingStep3Desc))
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSecondary)
+            }
 
-            LinearSurfaceCard(elevated: true, padding: 12) {
-                HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                optionalPlatformCard(
+                    symbol: "play.rectangle.on.rectangle",
+                    title: model.lang.isChinese ? "微信视频号" : "WeChat Channels",
+                    desc: model.lang.isChinese ? "微信扫码一次即可保存视频号" : "One-time QR scan for Channels",
+                    actionLabel: model.t(.weixinZeroF12Action)
+                ) {
+                    model.completeOnboarding()
+                    model.openWorkspace(section: .accounts)
+                }
+                optionalPlatformCard(
+                    symbol: "tv",
+                    title: model.lang.isChinese ? "B站 4K" : "Bilibili 4K",
+                    desc: model.lang.isChinese ? "扫码解锁 4K HDR 与大会员" : "Unlock 4K HDR & VIP quality",
+                    actionLabel: model.t(.qrLoginAction)
+                ) {
+                    model.completeOnboarding()
+                    model.openWorkspace(section: .accounts)
+                }
+                optionalPlatformCard(
+                    symbol: "cloud",
+                    title: model.lang.isChinese ? "网盘分享" : "Cloud Drives",
+                    desc: model.lang.isChinese ? "百度、夸克等分享目录直连" : "Browse Baidu, Quark & more",
+                    actionLabel: model.t(.setupWizardAction)
+                ) {
+                    model.completeOnboarding()
+                    model.openWorkspace(section: .accounts)
+                }
+            }
+
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
                     LinearKeyCap(label: model.state.settings.hotkey.displayLabel)
-                    Text(model.t(.onboardingHotkeyTip))
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.textPrimary)
-                    Spacer()
+                    Text(model.lang.isChinese ? "全局捕获链接" : "Global capture")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.textSecondary)
                 }
-            }
-
-            LinearSurfaceCard(elevated: true, padding: 12) {
-                HStack(spacing: 12) {
-                    Image(systemName: "arrow.down.doc")
-                        .font(.system(size: 14))
-                        .foregroundStyle(palette.accent)
-                    Text(model.t(.onboardingDropTip))
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.textPrimary)
-                    Spacer()
-                }
-            }
-
-            LinearSurfaceCard(elevated: true, padding: 12) {
-                HStack(spacing: 12) {
+                HStack(spacing: 6) {
                     LinearKeyCap(label: "⌘K")
-                    Text(model.lang.isChinese ? "随时唤起全局命令面板，秒切视图与账号" : "Open Command Palette anytime to jump across views and tools")
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.textPrimary)
-                    Spacer()
+                    Text(model.lang.isChinese ? "打开命令面板" : "Command Palette")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.textSecondary)
                 }
+                Spacer()
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(palette.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
         }
+    }
+
+    private func optionalPlatformCard(symbol: String, title: String, desc: String, actionLabel: String, action: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(palette.accentText)
+            Text(title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+                .lineLimit(1)
+            Text(desc)
+                .font(.system(size: 11))
+                .foregroundStyle(palette.textSecondary)
+                .lineLimit(2)
+                .frame(minHeight: 28, alignment: .topLeading)
+            Spacer(minLength: 0)
+            Button(actionLabel, action: action)
+                .buttonStyle(LinearGhostButtonStyle(compact: true))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
+        .background(palette.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                .strokeBorder(palette.border, lineWidth: hairline)
+        )
     }
 }
 
-// MARK: - U07: Native CoreImage QR Login Sheet
+// MARK: - U07: Honest Native CoreImage QR Login Sheet (Zero Fake QR, Quiet Secondary Close)
 
 struct QRLoginSheetView: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     let session: QRLoginSessionState
     let lang: ResolvedLanguage
     let onRefresh: () -> Void
     let onClose: () -> Void
 
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
+
     private var phaseLabel: String {
         switch session.phase {
+        case .loading: return L10n.text(.qrStateLoading, lang: lang)
         case .waiting: return L10n.text(.qrStateWaiting, lang: lang)
         case .scanned: return L10n.text(.qrStateScanned, lang: lang)
         case .confirmed: return L10n.text(.qrStateConfirmed, lang: lang)
         case .expired: return L10n.text(.qrStateExpired, lang: lang)
+        case .failed: return L10n.text(.qrStateFailed, lang: lang)
         }
     }
 
-    private var phaseColor: Color {
+    private var phaseDotColor: Color {
         switch session.phase {
-        case .waiting: return palette.accent
+        case .loading, .waiting: return palette.accent
         case .scanned: return palette.amber
         case .confirmed: return palette.green
-        case .expired: return palette.red
+        case .expired, .failed: return palette.red
         }
+    }
+
+    private var countdownText: String {
+        let formatted = session.formattedCountdown
+        return lang.isChinese ? "\(formatted) 后过期" : "Expires in \(formatted)"
     }
 
     var body: some View {
         VStack(spacing: 16) {
-            HStack {
+            HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.platformTitle)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(palette.textPrimary)
                     Text(L10n.text(.qrSheetTitle, lang: lang))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(palette.textMuted)
+                        .foregroundStyle(palette.textSecondary)
                 }
                 Spacer()
                 LinearPillBadge(
-                    text: L10n.text(.accountEncryptedBadge, lang: lang),
+                    text: lang.isChinese ? "钥匙串加密" : "Keychain",
                     symbol: "lock.shield",
-                    tint: palette.green,
+                    tint: palette.greenText,
                     background: palette.greenSoft
                 )
             }
 
-            QRCodeImageView(payload: session.qrPayloadURL, size: 176)
+            // Honest phase-driven center visual (NEVER renders fake QR on loading/expired/failed)
+            qrStageView
 
-            // Polling status & countdown
-            VStack(spacing: 6) {
+            // Status & countdown
+            VStack(spacing: 5) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(phaseColor)
-                        .frame(width: 8, height: 8)
+                        .fill(phaseDotColor)
+                        .frame(width: 7.5, height: 7.5)
                     Text(phaseLabel)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(palette.textPrimary)
                 }
 
-                if session.phase != .confirmed {
-                    Text("\(session.remainingSeconds)\(L10n.text(.qrCountdownSuffix, lang: lang))")
-                        .font(.system(size: 11))
+                if (session.phase == .waiting || session.phase == .scanned) && session.remainingSeconds > 0 {
+                    Text(countdownText)
+                        .font(.system(size: 11.5))
                         .monospacedDigit()
-                        .foregroundStyle(palette.textMuted)
-                } else if !session.accountLabel.isEmpty {
+                        .foregroundStyle(palette.textSecondary)
+                } else if session.phase == .confirmed, !session.accountLabel.isEmpty {
                     Text(session.accountLabel)
                         .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(palette.green)
+                        .foregroundStyle(palette.greenText)
+                } else if session.phase == .failed, !session.errorMessage.isEmpty {
+                    Text(session.errorMessage)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.redText)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
                 }
             }
 
             HStack(spacing: 10) {
-                Button(L10n.text(.qrSimulateConfirm, lang: lang), action: onRefresh)
-                    .buttonStyle(LinearGhostButtonStyle())
+                if session.phase == .expired || session.phase == .failed {
+                    Button(session.phase == .failed ? L10n.text(.retryAction, lang: lang) : L10n.text(.qrSimulateConfirm, lang: lang), action: onRefresh)
+                        .buttonStyle(LinearPrimaryButtonStyle())
+                } else if session.phase == .waiting || session.phase == .scanned {
+                    Button(L10n.text(.qrSimulateConfirm, lang: lang), action: onRefresh)
+                        .buttonStyle(LinearGhostButtonStyle())
+                }
+
                 Spacer()
+
+                // Close is ALWAYS a quiet secondary button with cancelAction shortcut
                 Button(L10n.text(.closeAction, lang: lang), action: onClose)
-                    .buttonStyle(LinearPrimaryButtonStyle())
+                    .buttonStyle(LinearGhostButtonStyle())
+                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(20)
@@ -644,7 +903,74 @@ struct QRLoginSheetView: View {
         .clipShape(RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous)
-                .stroke(palette.borderHover, lineWidth: 1)
+                .strokeBorder(palette.borderHover, lineWidth: hairline)
+        )
+    }
+
+    @ViewBuilder
+    private var qrStageView: some View {
+        switch session.phase {
+        case .loading:
+            qrPlaceholderBox {
+                ProgressView()
+                    .controlSize(.regular)
+                Text(L10n.text(.qrStateLoading, lang: lang))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(palette.textSecondary)
+            }
+        case .waiting, .scanned:
+            if session.hasValidPayload {
+                QRCodeImageView(payload: session.qrPayloadURL, size: 176)
+            } else {
+                qrPlaceholderBox {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 24))
+                        .foregroundStyle(palette.amberText)
+                    Text(L10n.text(.qrStateFailed, lang: lang))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.textSecondary)
+                }
+            }
+        case .expired:
+            qrPlaceholderBox {
+                Image(systemName: "clock.badge.exclamationmark")
+                    .font(.system(size: 28, weight: .light))
+                    .foregroundStyle(palette.amberText)
+                Text(L10n.text(.qrStateExpired, lang: lang))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.textPrimary)
+            }
+        case .failed:
+            qrPlaceholderBox {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 28, weight: .light))
+                    .foregroundStyle(palette.redText)
+                Text(L10n.text(.qrStateFailed, lang: lang))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.textPrimary)
+            }
+        case .confirmed:
+            qrPlaceholderBox {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 36))
+                    .foregroundStyle(palette.green)
+                Text(L10n.text(.qrStateConfirmed, lang: lang))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+            }
+        }
+    }
+
+    private func qrPlaceholderBox<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 10) {
+            content()
+        }
+        .frame(width: 200, height: 200)
+        .background(palette.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                .strokeBorder(palette.border, lineWidth: hairline)
         )
     }
 }
@@ -653,7 +979,10 @@ struct QRLoginSheetView: View {
 
 struct TelegramWizardSheetView: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var model: AppModel
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     private var apiIDValid: Bool {
         model.tgApiIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -674,7 +1003,7 @@ struct TelegramWizardSheetView: View {
                         .foregroundStyle(palette.textPrimary)
                     Text(model.t(.tgWizardSubtitle))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(palette.textMuted)
+                        .foregroundStyle(palette.textSecondary)
                 }
                 Spacer()
                 LinearIconButton(symbol: "xmark") { model.dismissActiveSheet() }
@@ -683,7 +1012,7 @@ struct TelegramWizardSheetView: View {
             LinearSurfaceCard(elevated: true, padding: 10) {
                 HStack(spacing: 10) {
                     Image(systemName: "info.circle")
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.accentText)
                     Text(model.t(.tgWizardBuiltinHint))
                         .font(.system(size: 11.5))
                         .foregroundStyle(palette.textSecondary)
@@ -712,17 +1041,21 @@ struct TelegramWizardSheetView: View {
                             .foregroundStyle(apiIDValid ? palette.green : palette.red)
                     }
                 }
-                TextField("e.g. 20401234", text: $model.tgApiIDInput)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(palette.textPrimary)
-                    .padding(9)
-                    .background(palette.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .stroke(palette.border, lineWidth: 1)
-                    )
+                TextField(
+                    "",
+                    text: $model.tgApiIDInput,
+                    prompt: Text("e.g. 20401234").foregroundColor(palette.textTertiary)
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(palette.textPrimary)
+                .padding(9)
+                .background(palette.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .strokeBorder(palette.border, lineWidth: hairline)
+                )
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -736,29 +1069,34 @@ struct TelegramWizardSheetView: View {
                             .foregroundStyle(apiHashValid ? palette.green : palette.red)
                     }
                 }
-                SecureField("32-character hex", text: $model.tgApiHashInput)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(palette.textPrimary)
-                    .padding(9)
-                    .background(palette.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .stroke(palette.border, lineWidth: 1)
-                    )
+                SecureField(
+                    "",
+                    text: $model.tgApiHashInput,
+                    prompt: Text("32-character hex").foregroundColor(palette.textTertiary)
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(palette.textPrimary)
+                .padding(9)
+                .background(palette.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .strokeBorder(palette.border, lineWidth: hairline)
+                )
             }
 
             if let err = model.tgWizardError {
                 Text(err)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(palette.red)
+                    .foregroundStyle(palette.redText)
             }
 
             HStack {
                 Spacer()
                 Button(model.t(.cancelAction)) { model.dismissActiveSheet() }
                     .buttonStyle(LinearGhostButtonStyle())
+                    .keyboardShortcut(.cancelAction)
                 Button(model.t(.tgWizardSaveAction)) {
                     Task { await model.saveTelegramWizardCredentials() }
                 }
@@ -776,8 +1114,11 @@ struct TelegramWizardSheetView: View {
 
 struct GDriveWizardSheetView: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var model: AppModel
     @State private var isDropOver = false
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -788,7 +1129,7 @@ struct GDriveWizardSheetView: View {
                         .foregroundStyle(palette.textPrimary)
                     Text(model.t(.gdriveWizardSubtitle))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(palette.textMuted)
+                        .foregroundStyle(palette.textSecondary)
                 }
                 Spacer()
                 LinearIconButton(symbol: "xmark") { model.dismissActiveSheet() }
@@ -804,11 +1145,10 @@ struct GDriveWizardSheetView: View {
             }
             .buttonStyle(LinearGhostButtonStyle())
 
-            // Drop zone for client_secret.json
             VStack(spacing: 8) {
                 Image(systemName: "doc.badge.plus")
                     .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(isDropOver ? palette.accent : palette.textMuted)
+                    .foregroundStyle(isDropOver ? palette.accentText : palette.textSecondary)
                 Text(model.t(.gdriveWizardDropClientJSON))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(palette.textPrimary)
@@ -819,11 +1159,11 @@ struct GDriveWizardSheetView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 22)
-            .background(isDropOver ? palette.accentSoft : palette.elevated)
+            .background(isDropOver ? palette.selectedCardFill : palette.elevated)
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                    .stroke(isDropOver ? palette.accentRing : palette.borderHover, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    .strokeBorder(isDropOver ? palette.accentRing : palette.borderHover, style: StrokeStyle(lineWidth: hairline, dash: [5, 4]))
             )
             .onDrop(of: [UTType.fileURL], isTargeted: $isDropOver) { providers in
                 model.handleDrop(providers: providers)
@@ -835,19 +1175,20 @@ struct GDriveWizardSheetView: View {
                         .foregroundStyle(valid ? palette.green : palette.red)
                     Text(valid ? model.t(.gdriveWizardValidBadge) : model.t(.gdriveWizardInvalidBadge))
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(valid ? palette.green : palette.red)
+                        .foregroundStyle(valid ? palette.greenText : palette.redText)
                     Spacer()
                 }
             }
 
             Text(model.t(.gdriveWizardScopeNote))
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(palette.textSubtle)
+                .font(.system(size: 11))
+                .foregroundStyle(palette.textTertiary)
 
             HStack {
                 Spacer()
                 Button(model.t(.closeAction)) { model.dismissActiveSheet() }
-                    .buttonStyle(LinearPrimaryButtonStyle())
+                    .buttonStyle(LinearGhostButtonStyle())
+                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(20)

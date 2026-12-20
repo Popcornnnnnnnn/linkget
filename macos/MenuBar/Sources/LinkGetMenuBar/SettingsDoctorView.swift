@@ -3,7 +3,11 @@ import SwiftUI
 
 struct SettingsDoctorView: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var model: AppModel
+    @State private var showAdvancedDevTools: Bool = false
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     private var filteredHelpTopics: [HelpTopic] {
         HelpCatalog.search(model.helpSearchQuery, lang: model.lang)
@@ -12,16 +16,10 @@ struct SettingsDoctorView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(model.t(.navSettings))
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(palette.textPrimary)
-                        Text(model.t(.settingsSubtitle))
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.textMuted)
-                    }
-                    Spacer()
+                WorkspacePageHeader(
+                    title: model.t(.navSettings),
+                    subtitle: model.t(.settingsSubtitle)
+                ) {
                     Button {
                         model.reopenOnboarding()
                     } label: {
@@ -36,55 +34,59 @@ struct SettingsDoctorView: View {
                 // General & Appearance Preferences
                 LinearSurfaceCard(elevated: false, padding: 14) {
                     VStack(spacing: 12) {
-                        // Language switcher
                         settingRow(title: model.t(.settingsLanguage)) {
-                            segmentedControl(
+                            LinearSegmentedControl(
                                 options: [
-                                    (AppLanguage.system, model.t(.langSystem)),
-                                    (AppLanguage.zh, model.t(.langZh)),
-                                    (AppLanguage.en, model.t(.langEn)),
+                                    LinearSegmentedOption(value: AppLanguage.system, title: model.t(.langSystem)),
+                                    LinearSegmentedOption(value: AppLanguage.zh, title: model.t(.langZh)),
+                                    LinearSegmentedOption(value: AppLanguage.en, title: model.t(.langEn)),
                                 ],
-                                selection: model.state.settings.language
-                            ) { lang in
-                                model.state.settings.language = lang
-                                model.saveSettings()
-                            }
+                                selection: Binding(
+                                    get: { model.state.settings.language },
+                                    set: {
+                                        model.state.settings.language = $0
+                                        model.saveSettings()
+                                    }
+                                ),
+                                compact: true
+                            )
                         }
 
                         LinearHairlineDivider()
 
-                        // Theme switcher
                         settingRow(title: model.t(.settingsTheme)) {
-                            segmentedControl(
+                            LinearSegmentedControl(
                                 options: [
-                                    (AppThemeMode.system, model.t(.themeSystem)),
-                                    (AppThemeMode.dark, model.t(.themeDark)),
-                                    (AppThemeMode.light, model.t(.themeLight)),
+                                    LinearSegmentedOption(value: AppThemeMode.system, title: model.t(.themeSystem)),
+                                    LinearSegmentedOption(value: AppThemeMode.dark, title: model.t(.themeDark)),
+                                    LinearSegmentedOption(value: AppThemeMode.light, title: model.t(.themeLight)),
                                 ],
-                                selection: model.state.settings.theme
-                            ) { theme in
-                                model.state.settings.theme = theme
-                                model.saveSettings()
-                            }
+                                selection: Binding(
+                                    get: { model.state.settings.theme },
+                                    set: {
+                                        model.state.settings.theme = $0
+                                        model.saveSettings()
+                                    }
+                                ),
+                                compact: true
+                            )
                         }
 
                         LinearHairlineDivider()
 
-                        // Launch at Login (SMAppService.mainApp)
+                        // Launch at Login (consumer prose, zero SMAppService jargon)
                         settingRow(title: model.t(.settingsLaunchAtLogin), subtitle: model.t(.settingsLaunchAtLoginHint)) {
                             Toggle("", isOn: Binding(
                                 get: { model.state.settings.launchAtLogin },
                                 set: { model.setLaunchAtLogin($0) }
                             ))
                             .labelsHidden()
-                            .toggleStyle(.switch)
-                            .tint(palette.accent)
-                            .controlSize(.small)
+                            .toggleStyle(LinearSwitchToggleStyle())
                         }
 
                         LinearHairlineDivider()
 
-                        // Global Hotkey & Clipboard Watcher
+                        // Global Hotkey
                         settingRow(title: model.t(.settingsGlobalHotkey)) {
                             HStack(spacing: 8) {
                                 ForEach(HotkeyConfig.presets) { preset in
@@ -96,14 +98,14 @@ struct SettingsDoctorView: View {
                                         Text(preset.displayLabel)
                                             .font(.system(size: 11, weight: active ? .semibold : .medium, design: .rounded))
                                             .monospacedDigit()
-                                            .foregroundStyle(active ? palette.accent : palette.textMuted)
+                                            .foregroundStyle(active ? palette.accentText : palette.textSecondary)
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 4)
                                             .background(active ? palette.accentSoft : palette.elevated)
                                             .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
                                             .overlay(
                                                 RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
-                                                    .stroke(active ? palette.accentRing : palette.border, lineWidth: 1)
+                                                    .strokeBorder(active ? palette.accentRing : palette.border, lineWidth: active ? 1.5 : hairline)
                                             )
                                     }
                                     .buttonStyle(.plain)
@@ -117,142 +119,207 @@ struct SettingsDoctorView: View {
                                     }
                                 ))
                                 .labelsHidden()
-                                .toggleStyle(.switch)
-                                .tint(palette.accent)
-                                .controlSize(.small)
+                                .toggleStyle(LinearSwitchToggleStyle())
                             }
                         }
 
                         LinearHairlineDivider()
 
-                        // Clipboard + Notifications + Sound
-                        HStack(spacing: 18) {
-                            Toggle(model.t(.settingsClipboardWatch), isOn: Binding(
-                                get: { model.state.settings.clipboardWatchEnabled },
-                                set: { model.state.settings.clipboardWatchEnabled = $0; model.saveSettings() }
-                            ))
-                            Toggle(model.t(.settingsNotifications), isOn: Binding(
-                                get: { model.state.settings.notificationsEnabled },
-                                set: { model.state.settings.notificationsEnabled = $0; model.saveSettings() }
-                            ))
-                            Toggle(model.t(.settingsCompletionSound), isOn: Binding(
-                                get: { model.state.settings.completionSoundEnabled },
-                                set: { model.state.settings.completionSoundEnabled = $0; model.saveSettings() }
-                            ))
-                            Spacer()
-                        }
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(palette.textSecondary)
-                        .toggleStyle(.checkbox)
-                        .controlSize(.small)
-
-                        LinearHairlineDivider()
-
-                        // Proxy & CLI Override
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(model.t(.settingsProxy))
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(palette.textMuted)
-                                TextField(model.t(.settingsProxyPlaceholder), text: Binding(
+                        // Network Proxy
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(model.t(.settingsProxy))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(palette.textPrimary)
+                            TextField(
+                                "",
+                                text: Binding(
                                     get: { model.state.settings.proxyOverride },
                                     set: { model.state.settings.proxyOverride = $0; model.saveSettings() }
-                                ))
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(palette.textPrimary)
-                                .padding(7)
-                                .background(palette.elevated)
-                                .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous).stroke(palette.border, lineWidth: 1))
-                            }
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(model.t(.settingsCLIPath))
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(palette.textMuted)
-                                TextField(model.t(.settingsCLIPathPlaceholder), text: Binding(
-                                    get: { model.state.settings.cliPathOverride },
-                                    set: { model.state.settings.cliPathOverride = $0; model.saveSettings() }
-                                ))
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(palette.textPrimary)
-                                .padding(7)
-                                .background(palette.elevated)
-                                .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous).stroke(palette.border, lineWidth: 1))
-                            }
+                                ),
+                                prompt: Text(model.t(.settingsProxyPlaceholder)).foregroundColor(palette.textTertiary)
+                            )
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(palette.textPrimary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7.5)
+                            .background(palette.elevated)
+                            .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous).strokeBorder(palette.border, lineWidth: hairline))
                         }
                     }
                 }
 
-                // Environment Doctor + 1-Click Build pan-engine
+                // Capture & Notifications (consistent vertical switch rows with Indigo tint)
                 LinearSurfaceCard(elevated: false, padding: 14) {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack {
+                        Text(model.t(.captureAndNotifications))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.textPrimary)
+
+                        settingRow(title: model.t(.settingsClipboardWatch)) {
+                            Toggle("", isOn: Binding(
+                                get: { model.state.settings.clipboardWatchEnabled },
+                                set: { model.state.settings.clipboardWatchEnabled = $0; model.saveSettings() }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(LinearSwitchToggleStyle())
+                        }
+
+                        LinearHairlineDivider()
+
+                        settingRow(title: model.t(.settingsNotifications)) {
+                            Toggle("", isOn: Binding(
+                                get: { model.state.settings.notificationsEnabled },
+                                set: { model.state.settings.notificationsEnabled = $0; model.saveSettings() }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(LinearSwitchToggleStyle())
+                        }
+
+                        LinearHairlineDivider()
+
+                        settingRow(title: model.t(.settingsCompletionSound)) {
+                            Toggle("", isOn: Binding(
+                                get: { model.state.settings.completionSoundEnabled },
+                                set: { model.state.settings.completionSoundEnabled = $0; model.saveSettings() }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(LinearSwitchToggleStyle())
+                        }
+                    }
+                }
+
+                // Honest Environment Doctor (Zero False-Positive Green Checks)
+                LinearSurfaceCard(elevated: false, padding: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
                             Text(model.t(.doctorTitle))
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(palette.textPrimary)
-                            if let doc = model.doctorStatus {
-                                LinearPillBadge(
-                                    text: doc.healthy ? model.t(.doctorHealthy) : model.t(.doctorNeedsAttention),
-                                    symbol: doc.healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-                                    tint: doc.healthy ? palette.green : palette.amber,
-                                    background: doc.healthy ? palette.greenSoft : palette.amberSoft
-                                )
-                            }
+                            doctorStateBadge
                             Spacer()
-                            Button {
-                                Task { await model.buildPanEngine() }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "hammer")
-                                    Text(model.t(.doctorBuildPanEngine))
-                                }
-                            }
-                            .buttonStyle(LinearGhostButtonStyle(compact: true))
-
                             Button(model.t(.doctorRunCheck)) {
                                 Task { await model.runDoctor() }
                             }
                             .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+                            .disabled(model.doctorLoadState == .checking)
                         }
 
-                        let checks = model.doctorStatus?.checks ?? [
-                            DoctorCheck(name: "linkget", ok: model.resolvedCLIPath != nil, detail: model.resolvedCLIPath ?? "Not checked"),
-                            DoctorCheck(name: "ffmpeg", ok: true, detail: "Pending check"),
-                            DoctorCheck(name: "yt-dlp", ok: true, detail: "Pending check"),
-                            DoctorCheck(name: "gallery-dl", ok: true, detail: "Pending check"),
-                            DoctorCheck(name: "deno", ok: true, detail: "Pending check"),
-                            DoctorCheck(name: "linkget-pan", ok: true, detail: "Go pan-engine"),
-                        ]
+                        if model.doctorLoadState == .checking {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text(model.t(.doctorChecking))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(palette.textSecondary)
+                            }
+                            .padding(.vertical, 10)
+                        } else if let doc = model.doctorStatus, !doc.checks.isEmpty {
+                            LazyVGrid(
+                                columns: [
+                                    GridItem(.flexible(), spacing: 8),
+                                    GridItem(.flexible(), spacing: 8),
+                                    GridItem(.flexible(), spacing: 8),
+                                ],
+                                spacing: 8
+                            ) {
+                                ForEach(doc.checks) { check in
+                                    HStack(spacing: 8) {
+                                        Circle()
+                                            .fill(check.ok ? palette.green : palette.red)
+                                            .frame(width: 7, height: 7)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(check.name)
+                                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(palette.textPrimary)
+                                            Text(check.detail)
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(palette.textTertiary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(9)
+                                    .background(palette.elevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                                            .strokeBorder(palette.border, lineWidth: hairline)
+                                    )
+                                }
+                            }
+                        } else {
+                            // Honest unchecked state before Doctor runs
+                            HStack(spacing: 10) {
+                                Image(systemName: "stethoscope")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(palette.textTertiary)
+                                Text(model.lang.isChinese
+                                     ? "点击右上角「立即体检」检测本机组件状态。"
+                                     : "Click Run Check to inspect local media tools and network readiness.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(palette.textSecondary)
+                                Spacer()
+                            }
+                            .padding(11)
+                            .background(palette.elevated)
+                            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                        }
 
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                            ForEach(checks) { check in
-                                HStack(spacing: 8) {
-                                    Circle()
-                                        .fill(check.ok ? palette.green : palette.red)
-                                        .frame(width: 7, height: 7)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(check.name)
-                                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        LinearHairlineDivider()
+
+                        // Collapsible Advanced & Developer Tools (CLI override + Cloud Engine repair)
+                        DisclosureGroup(isExpanded: $showAdvancedDevTools) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(model.t(.settingsCLIPath))
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(palette.textSecondary)
+                                    TextField(
+                                        "",
+                                        text: Binding(
+                                            get: { model.state.settings.cliPathOverride },
+                                            set: { model.state.settings.cliPathOverride = $0; model.saveSettings() }
+                                        ),
+                                        prompt: Text(model.t(.settingsCLIPathPlaceholder)).foregroundColor(palette.textTertiary)
+                                    )
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(palette.textPrimary)
+                                    .padding(8)
+                                    .background(palette.elevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous).strokeBorder(palette.border, lineWidth: hairline))
+                                }
+
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(model.t(.doctorBuildPanEngine))
+                                            .font(.system(size: 12, weight: .medium))
                                             .foregroundStyle(palette.textPrimary)
-                                        Text(check.detail)
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(palette.textSubtle)
-                                            .lineLimit(1)
+                                        Text(model.lang.isChinese
+                                             ? "当网盘、磁力或 Telegram 引擎缺失时可重新安装或修复"
+                                             : "Install or repair the local Cloud, Magnet & Telegram transfer engine")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(palette.textSecondary)
                                     }
                                     Spacer()
+                                    Button {
+                                        Task { await model.buildPanEngine() }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "wrench.and.screwdriver")
+                                            Text(model.t(.doctorBuildPanEngine))
+                                        }
+                                    }
+                                    .buttonStyle(LinearGhostButtonStyle(compact: true))
                                 }
-                                .padding(9)
-                                .background(palette.elevated)
-                                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                        .stroke(palette.border, lineWidth: 1)
-                                )
                             }
+                            .padding(.top, 10)
+                        } label: {
+                            Text(model.t(.advancedDevTools))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(palette.textSecondary)
                         }
                     }
                 }
@@ -268,18 +335,22 @@ struct SettingsDoctorView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "magnifyingglass")
                                     .font(.system(size: 11))
-                                    .foregroundStyle(palette.textSubtle)
-                                TextField(model.t(.helpSearchPlaceholder), text: $model.helpSearchQuery)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(palette.textPrimary)
-                                    .frame(width: 210)
+                                    .foregroundStyle(palette.textTertiary)
+                                TextField(
+                                    "",
+                                    text: $model.helpSearchQuery,
+                                    prompt: Text(model.t(.helpSearchPlaceholder)).foregroundColor(palette.textTertiary)
+                                )
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(palette.textPrimary)
+                                .frame(width: 210)
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(palette.elevated)
                             .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous).stroke(palette.border, lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous).strokeBorder(palette.border, lineWidth: hairline))
                         }
 
                         VStack(spacing: 6) {
@@ -287,7 +358,7 @@ struct SettingsDoctorView: View {
                                 HStack(alignment: .top, spacing: 10) {
                                     LinearPillBadge(
                                         text: topic.category(lang: model.lang),
-                                        tint: palette.accent,
+                                        tint: palette.accentText,
                                         background: palette.accentSoft
                                     )
                                     VStack(alignment: .leading, spacing: 2) {
@@ -296,25 +367,28 @@ struct SettingsDoctorView: View {
                                             .foregroundStyle(palette.textPrimary)
                                         Text(topic.summary(lang: model.lang))
                                             .font(.system(size: 11))
-                                            .foregroundStyle(palette.textMuted)
+                                            .foregroundStyle(palette.textSecondary)
                                     }
                                     Spacer()
                                     Button {
                                         model.copyToClipboard(topic.commandExample)
                                     } label: {
-                                        Text(topic.commandExample)
-                                            .font(.system(size: 10, design: .monospaced))
-                                            .foregroundStyle(palette.textSecondary)
-                                            .lineLimit(1)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 4)
-                                            .background(palette.canvas)
-                                            .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous).stroke(palette.border, lineWidth: 1))
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "doc.on.doc")
+                                                .font(.system(size: 9.5))
+                                            Text(model.t(.diagnosisCopyCommand))
+                                                .font(.system(size: 10.5, weight: .medium))
+                                        }
+                                        .foregroundStyle(palette.textSecondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(palette.surface)
+                                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous).strokeBorder(palette.border, lineWidth: hairline))
                                     }
                                     .buttonStyle(.plain)
                                 }
-                                .padding(9)
+                                .padding(10)
                                 .background(palette.elevated)
                                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                             }
@@ -325,6 +399,40 @@ struct SettingsDoctorView: View {
             .padding(22)
         }
         .background(palette.canvas)
+    }
+
+    @ViewBuilder
+    private var doctorStateBadge: some View {
+        switch model.doctorLoadState {
+        case .ready where model.doctorStatus?.healthy == true:
+            LinearPillBadge(
+                text: model.t(.doctorHealthy),
+                symbol: "checkmark.circle.fill",
+                tint: palette.greenText,
+                background: palette.greenSoft
+            )
+        case .checking:
+            LinearPillBadge(
+                text: model.t(.doctorChecking),
+                symbol: "clock",
+                tint: palette.accentText,
+                background: palette.accentSoft
+            )
+        case .failed, .ready:
+            LinearPillBadge(
+                text: model.t(.doctorNeedsAttention),
+                symbol: "exclamationmark.triangle.fill",
+                tint: palette.amberText,
+                background: palette.amberSoft
+            )
+        case .unknown:
+            LinearPillBadge(
+                text: model.t(.doctorUnchecked),
+                symbol: "circle.dashed",
+                tint: palette.textSecondary,
+                background: palette.elevated
+            )
+        }
     }
 
     private func settingRow<Control: View>(
@@ -340,45 +448,11 @@ struct SettingsDoctorView: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(.system(size: 11))
-                        .foregroundStyle(palette.textMuted)
+                        .foregroundStyle(palette.textSecondary)
                 }
             }
             Spacer()
             control()
         }
-    }
-
-    private func segmentedControl<T: Equatable>(
-        options: [(T, String)],
-        selection: T,
-        onSelect: @escaping (T) -> Void
-    ) -> some View {
-        HStack(spacing: 3) {
-            ForEach(Array(options.enumerated()), id: \.offset) { _, pair in
-                let active = pair.0 == selection
-                Button {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        onSelect(pair.0)
-                    }
-                } label: {
-                    Text(pair.1)
-                        .font(.system(size: 11, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? palette.textPrimary : palette.textMuted)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(active ? palette.hover : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
-                                .stroke(active ? palette.borderHover : Color.clear, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(palette.elevated)
-        .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous).stroke(palette.border, lineWidth: 1))
     }
 }

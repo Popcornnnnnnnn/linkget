@@ -9,12 +9,14 @@ import SwiftUI
 enum LGRadius {
     static let xs: CGFloat = 4
     static let sm: CGFloat = 6
+    static let segOuter: CGFloat = 7
+    static let segThumb: CGFloat = 5
     static let md: CGFloat = 8
     static let lg: CGFloat = 12
     static let pill: CGFloat = 9999
 }
 
-// MARK: - Obsidian Dark + Swiss Light Palette
+// MARK: - WCAG AA Contrast Palette (Obsidian Dark + Swiss Light 3-Tier)
 
 struct LinkGetPalette: Equatable {
     let isDark: Bool
@@ -25,6 +27,8 @@ struct LinkGetPalette: Equatable {
     let hover: Color
     let sidebar: Color
     let sidebarActiveFill: Color
+    let segmentedThumb: Color
+    let selectedCardFill: Color
 
     let border: Color
     let borderHover: Color
@@ -32,19 +36,28 @@ struct LinkGetPalette: Equatable {
 
     let textPrimary: Color
     let textSecondary: Color
-    let textMuted: Color
-    let textSubtle: Color
+    let textTertiary: Color
+
+    // Backwards-compatible semantic aliases (guaranteed >= 4.5:1 AA)
+    var textMuted: Color { textSecondary }
+    var textSubtle: Color { textTertiary }
 
     let accent: Color
     let accentHover: Color
     let accentSoft: Color
+    let accentText: Color
 
     let green: Color
     let greenSoft: Color
+    let greenText: Color
+
     let amber: Color
     let amberSoft: Color
+    let amberText: Color
+
     let red: Color
     let redSoft: Color
+    let redText: Color
 
     static let obsidianDark = LinkGetPalette(
         isDark: true,
@@ -53,49 +66,59 @@ struct LinkGetPalette: Equatable {
         elevated: Color(hex: 0x17191E),
         hover: Color(hex: 0x1F2229),
         sidebar: Color(hex: 0x0C0D10),
-        sidebarActiveFill: Color.white.opacity(0.07),
+        sidebarActiveFill: Color.white.opacity(0.08),
+        segmentedThumb: Color(hex: 0x252832),
+        selectedCardFill: Color(hex: 0x5E6AD2).opacity(0.16),
         border: Color.white.opacity(0.08),
-        borderHover: Color.white.opacity(0.15),
+        borderHover: Color.white.opacity(0.16),
         accentRing: Color(hex: 0x5E6AD2),
         textPrimary: Color(hex: 0xF7F8F8),
-        textSecondary: Color(hex: 0xD0D6E0),
-        textMuted: Color(hex: 0x8A8F98),
-        textSubtle: Color(hex: 0x62666D),
+        textSecondary: Color(hex: 0x9BA1AE),
+        textTertiary: Color(hex: 0x858B99),
         accent: Color(hex: 0x5E6AD2),
         accentHover: Color(hex: 0x6D78E0),
         accentSoft: Color(hex: 0x5E6AD2).opacity(0.16),
+        accentText: Color(hex: 0x98A4FF),
         green: Color(hex: 0x46A758),
-        greenSoft: Color(hex: 0x46A758).opacity(0.14),
+        greenSoft: Color(hex: 0x46A758).opacity(0.15),
+        greenText: Color(hex: 0x5EC972),
         amber: Color(hex: 0xE5A00D),
-        amberSoft: Color(hex: 0xE5A00D).opacity(0.14),
+        amberSoft: Color(hex: 0xE5A00D).opacity(0.15),
+        amberText: Color(hex: 0xF4B93A),
         red: Color(hex: 0xE5484D),
-        redSoft: Color(hex: 0xE5484D).opacity(0.14)
+        redSoft: Color(hex: 0xE5484D).opacity(0.15),
+        redText: Color(hex: 0xF47074)
     )
 
     static let swissLight = LinkGetPalette(
         isDark: false,
-        canvas: Color(hex: 0xFAFAFB),
+        canvas: Color(hex: 0xF6F7F9),
         surface: Color(hex: 0xFFFFFF),
-        elevated: Color(hex: 0xF3F4F6),
-        hover: Color(hex: 0xEAECEF),
-        sidebar: Color(hex: 0xF5F6F8),
+        elevated: Color(hex: 0xECEFF3),
+        hover: Color(hex: 0xE2E6EC),
+        sidebar: Color(hex: 0xEFF1F5),
         sidebarActiveFill: Color.black.opacity(0.06),
+        segmentedThumb: Color(hex: 0xFFFFFF),
+        selectedCardFill: Color(hex: 0x5E6AD2).opacity(0.05),
         border: Color.black.opacity(0.08),
         borderHover: Color.black.opacity(0.15),
         accentRing: Color(hex: 0x5E6AD2),
         textPrimary: Color(hex: 0x0F1115),
-        textSecondary: Color(hex: 0x374151),
-        textMuted: Color(hex: 0x4B5563),
-        textSubtle: Color(hex: 0x6B7280),
+        textSecondary: Color(hex: 0x4B5563),
+        textTertiary: Color(hex: 0x5F6B7A),
         accent: Color(hex: 0x5E6AD2),
         accentHover: Color(hex: 0x4F5BC4),
-        accentSoft: Color(hex: 0x5E6AD2).opacity(0.12),
+        accentSoft: Color(hex: 0x5E6AD2).opacity(0.10),
+        accentText: Color(hex: 0x414DAA),
         green: Color(hex: 0x2F8A42),
-        greenSoft: Color(hex: 0x46A758).opacity(0.13),
-        amber: Color(hex: 0xB97C00),
-        amberSoft: Color(hex: 0xE5A00D).opacity(0.15),
+        greenSoft: Color(hex: 0x2F8A42).opacity(0.11),
+        greenText: Color(hex: 0x216B34),
+        amber: Color(hex: 0xC68200),
+        amberSoft: Color(hex: 0xE5A00D).opacity(0.14),
+        amberText: Color(hex: 0x855500),
         red: Color(hex: 0xD13438),
-        redSoft: Color(hex: 0xE5484D).opacity(0.12)
+        redSoft: Color(hex: 0xE5484D).opacity(0.11),
+        redText: Color(hex: 0xB42327)
     )
 
     static func resolve(_ mode: AppThemeMode, systemScheme: ColorScheme) -> LinkGetPalette {
@@ -140,7 +163,6 @@ struct LinkGetLogoGlyph: View {
             Canvas { context, canvasSize in
                 let w = canvasSize.width
                 let h = canvasSize.height
-                // Downward precision arrow + minimal bar
                 var stem = Path()
                 stem.move(to: CGPoint(x: w * 0.50, y: h * 0.24))
                 stem.addLine(to: CGPoint(x: w * 0.50, y: h * 0.64))
@@ -168,7 +190,7 @@ enum QRCodeRenderer {
     private static let context = CIContext()
 
     static func makeNSImage(from payload: String, size: CGFloat = 200) -> NSImage? {
-        guard let data = payload.data(using: .utf8) else { return nil }
+        guard let data = payload.data(using: .utf8), !data.isEmpty else { return nil }
         let filter = CIFilter.qrCodeGenerator()
         filter.setValue(data, forKey: "inputMessage")
         filter.setValue("M", forKey: "inputCorrectionLevel")
@@ -179,14 +201,16 @@ enum QRCodeRenderer {
         let scale = max(1.0, floor((size * 2.0) / extent.width))
         let transformed = outputImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         guard let cgImage = context.createCGImage(transformed, from: transformed.extent) else { return nil }
-        let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: size, height: size))
-        return nsImage
+        return NSImage(cgImage: cgImage, size: NSSize(width: size, height: size))
     }
 }
 
 struct QRCodeImageView: View {
+    @Environment(\.displayScale) private var displayScale
     let payload: String
     var size: CGFloat = 172
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         Group {
@@ -197,8 +221,8 @@ struct QRCodeImageView: View {
                     .scaledToFit()
             } else {
                 Image(systemName: "qrcode")
-                    .font(.system(size: size * 0.5))
-                    .foregroundStyle(.black)
+                    .font(.system(size: size * 0.45))
+                    .foregroundStyle(Color.black.opacity(0.4))
             }
         }
         .frame(width: size, height: size)
@@ -207,8 +231,52 @@ struct QRCodeImageView: View {
         .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .strokeBorder(Color.black.opacity(0.10), lineWidth: hairline)
         )
+    }
+}
+
+// MARK: - Unified Workspace Page Header (Eliminates 2-6pt Cross-View Drift)
+
+struct WorkspacePageHeader<Trailing: View>: View {
+    @Environment(\.lgPalette) private var palette
+    let title: String
+    let subtitle: String
+    @ViewBuilder let trailing: () -> Trailing
+
+    init(
+        title: String,
+        subtitle: String,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            trailing()
+        }
+    }
+}
+
+extension WorkspacePageHeader where Trailing == EmptyView {
+    init(title: String, subtitle: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.trailing = { EmptyView() }
     }
 }
 
@@ -216,10 +284,13 @@ struct QRCodeImageView: View {
 
 struct LinearSurfaceCard<Content: View>: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     var elevated: Bool = false
     var highlighted: Bool = false
     var padding: CGFloat = 12
     @ViewBuilder let content: () -> Content
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         content()
@@ -228,16 +299,28 @@ struct LinearSurfaceCard<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                    .stroke(highlighted ? palette.accentRing : palette.border, lineWidth: 1)
+                    .strokeBorder(
+                        highlighted ? palette.accentRing : palette.border,
+                        lineWidth: highlighted ? 1.5 : hairline
+                    )
+            )
+            .shadow(
+                color: (!palette.isDark && !elevated) ? Color.black.opacity(0.04) : Color.clear,
+                radius: 3,
+                y: 1
             )
     }
 }
 
 struct LinearPillBadge: View {
+    @Environment(\.displayScale) private var displayScale
     let text: String
     var symbol: String? = nil
     var tint: Color
     var background: Color
+    var borderColor: Color? = nil
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -253,42 +336,139 @@ struct LinearPillBadge: View {
         .foregroundStyle(tint)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(background)
+        .background(Capsule().fill(background))
+        .overlay(
+            Capsule()
+                .strokeBorder(borderColor ?? Color.clear, lineWidth: borderColor != nil ? hairline : 0)
+        )
         .clipShape(Capsule())
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+struct LinearSegmentedOption<Value: Hashable>: Identifiable {
+    let value: Value
+    let title: String
+    let symbol: String?
+
+    var id: Value { value }
+
+    init(value: Value, title: String, symbol: String? = nil) {
+        self.value = value
+        self.title = title
+        self.symbol = symbol
+    }
+}
+
+/// Unified Segmented Control (`cornerRadius: 7` outer well, `5` active thumb with crisp Light elevation)
+struct LinearSegmentedControl<Value: Hashable>: View {
+    @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
+    let options: [LinearSegmentedOption<Value>]
+    @Binding var selection: Value
+    var expand: Bool = false
+    var compact: Bool = false
+    var onChange: ((Value) -> Void)? = nil
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { opt in
+                let active = selection == opt.value
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        selection = opt.value
+                        onChange?(opt.value)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        if let symbol = opt.symbol {
+                            Image(systemName: symbol)
+                                .font(.system(size: compact ? 10 : 11, weight: active ? .semibold : .regular))
+                        }
+                        Text(opt.title)
+                            .font(.system(size: compact ? 11 : 11.5, weight: active ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(active ? palette.textPrimary : palette.textSecondary)
+                    .padding(.horizontal, expand ? 6 : (compact ? 8 : 10))
+                    .padding(.vertical, compact ? 4 : 5)
+                    .frame(maxWidth: expand ? .infinity : nil)
+                    .background(
+                        RoundedRectangle(cornerRadius: LGRadius.segThumb, style: .continuous)
+                            .fill(active ? palette.segmentedThumb : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.segThumb, style: .continuous)
+                            .strokeBorder(
+                                active
+                                    ? (palette.isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08))
+                                    : Color.clear,
+                                lineWidth: hairline
+                            )
+                    )
+                    .shadow(
+                        color: (active && !palette.isDark) ? Color.black.opacity(0.06) : Color.clear,
+                        radius: 1.5,
+                        y: 0.5
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: LGRadius.segOuter, style: .continuous)
+                .fill(palette.elevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: LGRadius.segOuter, style: .continuous)
+                .strokeBorder(palette.border, lineWidth: hairline)
+        )
     }
 }
 
 struct LinearKeyCap: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     let label: String
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         Text(label)
             .font(.system(size: 10, weight: .medium, design: .rounded))
             .monospacedDigit()
-            .foregroundStyle(palette.textMuted)
+            .foregroundStyle(palette.textSecondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
             .background(palette.elevated)
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
-                    .stroke(palette.border, lineWidth: 1)
+                    .strokeBorder(palette.border, lineWidth: hairline)
             )
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
 struct LinearPrimaryButtonStyle: ButtonStyle {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
     var compact: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
-            .foregroundStyle(Color.white)
+            .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
+            .foregroundStyle(isEnabled ? Color.white : Color.white.opacity(0.75))
             .padding(.horizontal, compact ? 10 : 14)
             .padding(.vertical, compact ? 5 : 7)
-            .background(configuration.isPressed ? palette.accentHover : palette.accent)
+            .background(
+                isEnabled
+                    ? (configuration.isPressed ? palette.accentHover : palette.accent)
+                    : palette.accent.opacity(0.38)
+            )
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
             .opacity(configuration.isPressed ? 0.92 : 1.0)
             .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
@@ -297,43 +477,58 @@ struct LinearPrimaryButtonStyle: ButtonStyle {
 
 struct LinearGhostButtonStyle: ButtonStyle {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.displayScale) private var displayScale
     var compact: Bool = false
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: compact ? 11 : 12, weight: .medium))
-            .foregroundStyle(palette.textSecondary)
-            .padding(.horizontal, compact ? 8 : 10)
-            .padding(.vertical, compact ? 4 : 6)
-            .background(configuration.isPressed ? palette.hover : palette.elevated)
+            .foregroundStyle(isEnabled ? palette.textPrimary : palette.textTertiary)
+            .padding(.horizontal, compact ? 8 : 11)
+            .padding(.vertical, compact ? 4.5 : 6)
+            .background(
+                configuration.isPressed
+                    ? palette.hover
+                    : (palette.isDark ? palette.elevated : palette.surface)
+            )
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .stroke(configuration.isPressed ? palette.borderHover : palette.border, lineWidth: 1)
+                    .strokeBorder(
+                        configuration.isPressed ? palette.borderHover : palette.border,
+                        lineWidth: hairline
+                    )
             )
+            .opacity(isEnabled ? 1.0 : 0.5)
             .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
 struct LinearIconButton: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     let symbol: String
     var help: String = ""
     var active: Bool = false
     let action: () -> Void
     @State private var hovered = false
 
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
+
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(active ? palette.accent : (hovered ? palette.textPrimary : palette.textMuted))
+                .foregroundStyle(active ? palette.accentText : (hovered ? palette.textPrimary : palette.textSecondary))
                 .frame(width: 26, height: 26)
                 .background(hovered ? palette.hover : (active ? palette.accentSoft : Color.clear))
                 .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .stroke(hovered ? palette.border : Color.clear, lineWidth: 1)
+                        .strokeBorder(hovered ? palette.border : Color.clear, lineWidth: hairline)
                 )
         }
         .buttonStyle(.plain)
@@ -343,19 +538,63 @@ struct LinearIconButton: View {
     }
 }
 
+struct LinearSwitchToggleStyle: ToggleStyle {
+    @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
+
+    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.14)) {
+                configuration.isOn.toggle()
+            }
+        } label: {
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(
+                        configuration.isOn
+                            ? palette.accent
+                            : (palette.isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.14))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                configuration.isOn ? Color.clear : palette.border,
+                                lineWidth: hairline
+                            )
+                    )
+                    .frame(width: 30, height: 17)
+
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 13, height: 13)
+                    .shadow(color: Color.black.opacity(0.18), radius: 1, y: 0.5)
+                    .padding(2)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+    }
+}
+
 struct LinearHairlineDivider: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var displayScale
     var vertical: Bool = false
+
+    private var thickness: CGFloat { 1.0 / max(1.0, displayScale) }
 
     var body: some View {
         if vertical {
             Rectangle()
                 .fill(palette.border)
-                .frame(width: 1)
+                .frame(width: thickness)
         } else {
             Rectangle()
                 .fill(palette.border)
-                .frame(height: 1)
+                .frame(height: thickness)
         }
     }
 }
@@ -388,10 +627,10 @@ struct LinearEmptyState: View {
         VStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.system(size: 20, weight: .light))
-                .foregroundStyle(palette.textSubtle)
+                .foregroundStyle(palette.textTertiary)
             Text(message)
                 .font(.system(size: 12))
-                .foregroundStyle(palette.textMuted)
+                .foregroundStyle(palette.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
