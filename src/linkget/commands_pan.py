@@ -1,20 +1,25 @@
-"""CLI subcommands for Go pan-engine, Telegram, and BitTorrent/Magnet inspection (G27-G30)."""
+"""CLI subcommands for Go pan-engine, Telegram, and BitTorrent/Magnet transfers (G27-G30)."""
 from __future__ import annotations
 
 import argparse
 from dataclasses import asdict
+import getpass
+import json
+import os
 from pathlib import Path
 import sys
+import time
 from typing import Any
 
 if __package__:
-    from . import accounts, agent_output, pan_client, runtime
+    from . import accounts, agent_output, bilibili_auth, pan_client, runtime, secure_store
     from .output import status
 else:
-    import accounts, agent_output, pan_client, runtime
+    import accounts, agent_output, bilibili_auth, pan_client, runtime, secure_store
     from output import status
 
 PAN_COMMANDS = frozenset({"pan", "tg", "bt"})
+CLOUD_LOGIN_PROVIDERS = ("baidu", "quark", "pan123", "pikpak")
 
 OFFLINE_PROVIDER_CATALOG: tuple[dict[str, Any], ...] = (
     {
@@ -128,6 +133,85 @@ def default_pan_bin_path() -> Path:
     return accounts.directory().parent / "bin" / "linkget-pan"
 
 
+def _pan_state_dir() -> Path:
+    return accounts.directory().parent / "pan-state"
+
+
+def _secret_store() -> secure_store.SecretStore:
+    return secure_store.SecretStore(accounts.directory().parent / "secrets")
+
+
+def _provider_secret_name(provider: str) -> str:
+    norm = provider.strip().lower()
+    if norm == "123pan":
+        norm = "pan123"
+    return f"pan_{norm}"
+
+
+def _save_provider_creds(provider: str, updates: dict[str, Any]) -> str:
+    """Persist provider credentials encrypted at rest via LinkGet's SecretStore."""
+    name = _provider_secret_name(provider)
+    store = _secret_store()
+    existing = _load_provider_creds(provider)
+    merged = dict(existing)
+    for k, v in updates.items():
+        if v not in (None, ""):
+            merged[k] = v
+    store.save_secret(name, json.dumps(merged, separators=(",", ":")).encode("utf-8"))
+    return name
+
+
+def _load_provider_creds(provider: str) -> dict[str, Any]:
+    """Load encrypted provider credentials if present; returns empty dict if absent."""
+    name = _provider_secret_name(provider)
+    try:
+        raw = _secret_store().load_secret(name)
+    except (secure_store.SecretStoreError, OSError):
+        return {}
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+
+
+def parse_select_range(spec: str | None) -> list[int] | None:
+    """Parse 1-based user selection spec (e.g. '1,3-5,8') into sorted 0-based indices."""
+    if spec is None or not str(spec).strip():
+        return None
+    indices: set[int] = set()
+    for part in str(spec).split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if "-" in token:
+            pieces = token.split("-", 1)
+            try:
+                start = int(pieces[0].strip())
+                end = int(pieces[1].strip())
+            except ValueError as exc:
+                raise ValueError(f"Invalid selection range {token!r}; expected positive integers like 1,3-5.") from exc
+            if start < 1 or end < start:
+                raise ValueError(f"Invalid selection range {token!r}; start must be >= 1 and <= end.")
+            if end - start > 10000:
+                raise ValueError(f"Selection range {token!r} is too large.")
+            for num in range(start, end + 1):
+                indices.add(num - 1)
+        else:
+            try:
+                num = int(token)
+            except ValueError as exc:
+                raise ValueError(f"Invalid selection index {token!r}; expected positive integer.") from exc
+            if num < 1:
+                raise ValueError(f"Invalid selection index {token!r}; indices are 1-based.")
+            indices.add(num - 1)
+    if not indices:
+        return None
+    return sorted(indices)
+
+
 def _find_ready_binary() -> Path | None:
     local_bin = default_pan_bin_path()
     if local_bin.is_file():
@@ -136,6 +220,22 @@ def _find_ready_binary() -> Path | None:
         return pan_client.locate_pan_binary(auto_build=False)
     except pan_client.PanBinaryNotFoundError:
         return None
+
+
+def _require_ready_binary(*, auto_build: bool = True) -> Path:
+    binary = _find_ready_binary()
+    if binary is not None:
+        return binary
+    if auto_build:
+        return pan_client.build_pan_engine(output_path=default_pan_bin_path())
+    raise pan_client.PanBinaryNotFoundError(
+        "linkget-pan binary not built yet; run `linkget pan build` first."
+    )
+
+
+def _open_pan_client(*, auto_build: bool = True) -> pan_client.PanClient:
+    binary = _require_ready_binary(auto_build=auto_build)
+    return pan_client.PanClient(binary_path=binary, state_dir=_pan_state_dir())
 
 
 def _setup_modes(args) -> None:
@@ -159,6 +259,50 @@ def _detected_to_dict(item: pan_client.DetectedLink) -> dict[str, Any]:
         # Never echo raw Mega decryption keys in plain passcode slots.
         data["passcode"] = ""
     return data
+
+
+def _format_size(num_bytes: int) -> str:
+    size = float(max(0, int(num_bytes or 0)))
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024.0 or unit == "TiB":
+            return f"{int(size)} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024.0
+    return f"{size:.1f} TiB"
+
+
+def _resolve_folder(folder: Path | None) -> Path:
+    dest = folder.expanduser() if folder is not None else Path.cwd()
+    if dest.is_symlink():
+        raise ValueError("Symbolic links are not permitted as output directories.")
+    dest.mkdir(parents=True, exist_ok=True)
+    return dest.resolve()
+
+
+def _resolve_cloud_creds_for_url(url: str) -> tuple[str, dict[str, Any]]:
+    try:
+        det = pan_client.detect_link_fallback(url)
+        provider = det.provider
+    except pan_client.PanUnsupportedLinkError:
+        provider = ""
+    if provider == "123pan":
+        provider = "pan123"
+    if not provider:
+        return "", {}
+    return provider, _load_provider_creds(provider)
+
+
+def _resolve_tg_params(args) -> dict[str, Any]:
+    saved = _load_provider_creds("telegram")
+    api_id = int(getattr(args, "api_id", 0) or os.environ.get("LINKGET_TG_API_ID") or saved.get("api_id") or 0)
+    api_hash = str(getattr(args, "api_hash", "") or os.environ.get("LINKGET_TG_API_HASH") or saved.get("api_hash") or "").strip()
+    proxy_url = str(getattr(args, "proxy", "") or os.environ.get("LINKGET_TG_PROXY") or saved.get("proxy_url") or "").strip()
+    session_b64 = str(saved.get("session_b64") or "").strip()
+    return {
+        "api_id": api_id,
+        "api_hash": api_hash,
+        "proxy_url": proxy_url,
+        "session_b64": session_b64,
+    }
 
 
 def _fallback_parse_share(target: str, *, passcode: str = "", dialog_kind: str = "") -> dict[str, Any]:
@@ -194,7 +338,7 @@ def _run_parse_share(
 ) -> tuple[str, dict[str, Any]]:
     binary = _find_ready_binary()
     if binary is not None:
-        with pan_client.PanClient(binary_path=binary, state_dir=accounts.directory().parent / "pan-state") as client:
+        with pan_client.PanClient(binary_path=binary, state_dir=_pan_state_dir()) as client:
             parsed = client.parse_share(
                 target,
                 passcode=passcode,
@@ -203,6 +347,198 @@ def _run_parse_share(
             )
         return "go", parsed
     return "fallback", _fallback_parse_share(target, passcode=passcode, dialog_kind=dialog_kind)
+
+
+def _render_qr_terminal(qr_url: str, *, title: str, extra_hint: str = "") -> str:
+    qr_ascii = bilibili_auth.render_qr_ascii(qr_url)
+    if not runtime.json_mode():
+        status("QR Login", title, "36")
+        print(qr_ascii)
+        if extra_hint:
+            status("Code", extra_hint, "33")
+        status("URL", qr_url)
+    return qr_ascii
+
+
+def _handle_pan_login(args) -> int:
+    provider = args.provider.strip().lower()
+    if provider == "123pan":
+        provider = "pan123"
+    if provider not in CLOUD_LOGIN_PROVIDERS:
+        raise ValueError(f"Unsupported login provider {args.provider!r}; expected one of: {', '.join(CLOUD_LOGIN_PROVIDERS)}")
+
+    with _open_pan_client(auto_build=True) as client:
+        qr_res = client.pan_login_qr(provider)
+        session_id = str(qr_res.get("session_id") or "")
+        qr_url = str(qr_res.get("qr_url") or qr_res.get("image_url") or "")
+        expires_in = int(qr_res.get("expires_in") or 180)
+        user_code = str(qr_res.get("user_code") or "")
+        qr_ascii = _render_qr_terminal(
+            qr_url,
+            title=f"Scan QR code with {provider} app to sign in",
+            extra_hint=f"User code: {user_code}" if user_code else "",
+        )
+
+        if args.no_poll:
+            payload: dict[str, Any] = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "pan login",
+                "provider": provider,
+                "status": "waiting",
+                "session_id": session_id,
+                "qr_url": qr_url,
+                "qr_ascii": qr_ascii,
+                "expires_in": expires_in,
+            }
+            if user_code:
+                payload["user_code"] = user_code
+            if args.json:
+                agent_output.emit(payload)
+            return 0
+
+        timeout_s = max(1, int(args.timeout or expires_in))
+        poll_interval = max(0.2, float(args.poll_interval or qr_res.get("interval_seconds") or 2.0))
+        deadline = time.monotonic() + timeout_s
+        last_status = "waiting"
+        last_message = ""
+        creds: dict[str, Any] = {}
+
+        while time.monotonic() < deadline:
+            remaining = max(0, int(deadline - time.monotonic()))
+            if not args.json and not runtime.non_interactive():
+                sys.stderr.write(f"\rWaiting for {provider} QR scan ({last_status})... {remaining:3d}s remaining ")
+                sys.stderr.flush()
+            poll = client.pan_login_poll(provider, session_id)
+            last_status = str(poll.get("status") or "waiting")
+            last_message = str(poll.get("message") or "")
+            if last_status == "confirmed":
+                creds = dict(poll.get("credentials") or {})
+                break
+            if last_status in {"expired", "failed"}:
+                break
+            sleep_for = min(poll_interval, max(0.0, deadline - time.monotonic()))
+            if sleep_for > 0:
+                time.sleep(sleep_for)
+
+        if not args.json and not runtime.non_interactive():
+            sys.stderr.write("\r" + " " * 72 + "\r")
+            sys.stderr.flush()
+
+        if last_status != "confirmed":
+            raise RuntimeError(f"{provider} QR login did not complete (status={last_status}{': ' + last_message if last_message else ''})")
+
+        secret_name = _save_provider_creds(provider, creds)
+        account_info: dict[str, Any] = {}
+        try:
+            acct = client.pan_account_check(
+                provider,
+                cookie=str(creds.get("cookie") or ""),
+                bduss=str(creds.get("bduss") or ""),
+                stoken=str(creds.get("stoken") or ""),
+                access_token=str(creds.get("access_token") or ""),
+                account_id=str(creds.get("account_id") or ""),
+            )
+            account_info = dict(acct.get("account") or {})
+            if account_info.get("account_id"):
+                _save_provider_creds(provider, {"account_id": str(account_info["account_id"])})
+        except pan_client.PanEngineError:
+            pass
+
+        payload = {
+            "schema_version": agent_output.SCHEMA_VERSION,
+            "ok": True,
+            "command": "pan login",
+            "provider": provider,
+            "status": "confirmed",
+            "authenticated": True,
+            "stored_secret": secret_name,
+            "account": account_info,
+        }
+        if args.json:
+            agent_output.emit(payload)
+        else:
+            status("Logged in", f"{provider} credentials encrypted in SecretStore ({secret_name})", "32")
+        return 0
+
+
+def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
+    _, creds = _resolve_cloud_creds_for_url(args.url)
+    with _open_pan_client(auto_build=True) as client:
+        common = dict(
+            passcode=args.passcode or "",
+            dir_path=args.dir_path or "",
+            cookie=str(creds.get("cookie") or ""),
+            bduss=str(creds.get("bduss") or ""),
+            stoken=str(creds.get("stoken") or ""),
+            access_token=str(creds.get("access_token") or ""),
+            account_id=str(creds.get("account_id") or ""),
+        )
+        if is_search:
+            res = client.pan_search_files(args.url, args.keyword, **common)
+            cmd_name = "pan search"
+        else:
+            res = client.pan_list_files(args.url, **common)
+            cmd_name = "pan ls"
+
+    items = list(res.get("items") or [])
+    payload = {
+        "schema_version": agent_output.SCHEMA_VERSION,
+        "ok": True,
+        "command": cmd_name,
+        "provider": res.get("provider", ""),
+        "share_id": res.get("share_id", ""),
+        "count": len(items),
+        "items": items,
+    }
+    if is_search:
+        payload["keyword"] = args.keyword
+    if args.json:
+        agent_output.emit(payload)
+    else:
+        for idx, item in enumerate(items, 1):
+            kind = "DIR " if item.get("is_dir") else "FILE"
+            status(f"[{idx}]", f"{kind} {item.get('name', '')} ({_format_size(item.get('size', 0))})")
+    return 0
+
+
+def _handle_pan_get(args) -> int:
+    selected = parse_select_range(args.select)
+    dest_dir = _resolve_folder(args.folder)
+    _, creds = _resolve_cloud_creds_for_url(args.url)
+    with _open_pan_client(auto_build=True) as client:
+        res = client.pan_download(
+            args.url,
+            dest_dir,
+            passcode=args.passcode or "",
+            selected_files=selected,
+            connections=args.connections,
+            speed_limit=args.speed_limit,
+            cookie=str(creds.get("cookie") or ""),
+            bduss=str(creds.get("bduss") or ""),
+            stoken=str(creds.get("stoken") or ""),
+            access_token=str(creds.get("access_token") or ""),
+            account_id=str(creds.get("account_id") or ""),
+        )
+    downloaded = list(res.get("downloaded") or [])
+    payload = {
+        "schema_version": agent_output.SCHEMA_VERSION,
+        "ok": True,
+        "command": "pan get",
+        "provider": res.get("provider", ""),
+        "share_id": res.get("share_id", ""),
+        "dest_dir": str(dest_dir),
+        "count": len(downloaded),
+        "downloaded": downloaded,
+    }
+    if args.json:
+        agent_output.emit(payload)
+    else:
+        for entry in downloaded:
+            status("Downloaded", f"{entry.get('name', '')} -> {entry.get('dest_path', '')}", "32")
+            if entry.get("quota_warning"):
+                status("Notice", str(entry["quota_warning"]), "33")
+    return 0
 
 
 def cmd_pan(argv: list[str]) -> int:
@@ -234,6 +570,39 @@ def cmd_pan(argv: list[str]) -> int:
     p_build.add_argument("--json", action="store_true", help="Print structured JSON output")
     p_build.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
 
+    p_login = sub.add_parser("login", help="Sign in to Baidu, Quark, 123Pan, or PikPak via terminal QR code")
+    p_login.add_argument("provider", choices=CLOUD_LOGIN_PROVIDERS, help="Cloud drive provider")
+    p_login.add_argument("--timeout", type=int, default=180, help="QR poll timeout in seconds")
+    p_login.add_argument("--poll-interval", type=float, default=2.0, help="QR poll interval in seconds")
+    p_login.add_argument("--no-poll", action="store_true", help="Return QR session immediately without polling")
+    p_login.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p_login.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+
+    p_ls = sub.add_parser("ls", help="List files inside a cloud share link")
+    p_ls.add_argument("url", help="Cloud share URL (Baidu, Quark, 123Pan, Mega, PikPak)")
+    p_ls.add_argument("--passcode", default="", help="Optional share extraction passcode")
+    p_ls.add_argument("--dir", dest="dir_path", default="", help="Optional subfolder path")
+    p_ls.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p_ls.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+
+    p_search = sub.add_parser("search", help="Search files recursively inside a cloud share link")
+    p_search.add_argument("url", help="Cloud share URL")
+    p_search.add_argument("keyword", help="Case-insensitive search keyword")
+    p_search.add_argument("--passcode", default="", help="Optional share extraction passcode")
+    p_search.add_argument("--dir", dest="dir_path", default="", help="Optional root subfolder path")
+    p_search.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p_search.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+
+    p_get = sub.add_parser("get", help="Download files from a cloud share link")
+    p_get.add_argument("url", help="Cloud share URL")
+    p_get.add_argument("--passcode", default="", help="Optional share extraction passcode")
+    p_get.add_argument("--select", default=None, help="1-based file index range to download (e.g. 1,3-5)")
+    p_get.add_argument("--folder", type=Path, default=None, help="Destination output directory")
+    p_get.add_argument("--connections", type=int, default=None, help="Parallel HTTP connections per file")
+    p_get.add_argument("--speed-limit", type=int, default=None, help="Speed limit in bytes/sec")
+    p_get.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p_get.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+
     args = parser.parse_args(argv)
     if not args.subcommand:
         parser.print_help()
@@ -244,7 +613,7 @@ def cmd_pan(argv: list[str]) -> int:
         if args.subcommand == "providers":
             binary = _find_ready_binary()
             if binary is not None:
-                with pan_client.PanClient(binary_path=binary, state_dir=accounts.directory().parent / "pan-state") as client:
+                with pan_client.PanClient(binary_path=binary, state_dir=_pan_state_dir()) as client:
                     providers = [asdict(item) for item in client.list_providers()]
                 engine_src = "go"
             else:
@@ -269,7 +638,7 @@ def cmd_pan(argv: list[str]) -> int:
         if args.subcommand == "detect":
             binary = _find_ready_binary()
             if binary is not None:
-                with pan_client.PanClient(binary_path=binary, state_dir=accounts.directory().parent / "pan-state") as client:
+                with pan_client.PanClient(binary_path=binary, state_dir=_pan_state_dir()) as client:
                     raw = client.detect_link(args.text, all_links=bool(args.all_links))
                 engine_src = "go"
             else:
@@ -356,58 +725,454 @@ def cmd_pan(argv: list[str]) -> int:
                 status("Built", str(built), "32")
             return 0
 
+        if args.subcommand == "login":
+            return _handle_pan_login(args)
+
+        if args.subcommand == "ls":
+            return _handle_pan_ls_or_search(args, is_search=False)
+
+        if args.subcommand == "search":
+            return _handle_pan_ls_or_search(args, is_search=True)
+
+        if args.subcommand == "get":
+            return _handle_pan_get(args)
+
         return 0
-    except (OSError, ValueError, RuntimeError, pan_client.PanEngineError) as error:
+    except (OSError, ValueError, RuntimeError, pan_client.PanEngineError, secure_store.SecretStoreError) as error:
         return _emit_error(f"pan {args.subcommand}", args, error)
+
+
+def _handle_tg_login(args) -> int:
+    tg_params = _resolve_tg_params(args)
+    api_id = tg_params["api_id"]
+    api_hash = tg_params["api_hash"]
+    proxy_url = tg_params["proxy_url"]
+
+    # Persist user-supplied API credentials/proxy encrypted at rest when provided.
+    if getattr(args, "api_id", 0) or getattr(args, "api_hash", "") or getattr(args, "proxy", ""):
+        _save_provider_creds(
+            "telegram",
+            {
+                "api_id": api_id or None,
+                "api_hash": api_hash or None,
+                "proxy_url": proxy_url or None,
+            },
+        )
+
+    use_phone = bool(args.phone) or bool(args.code) or bool(args.password)
+    if args.qr and use_phone:
+        raise ValueError("Choose either --qr or --phone for Telegram login, not both.")
+
+    with _open_pan_client(auto_build=True) as client:
+        if use_phone:
+            session_id = str(args.session_id or "")
+            step_status = ""
+            session_b64 = ""
+
+            if not session_id:
+                if not args.phone:
+                    raise ValueError("--phone is required to start phone login.")
+                sent = client.tg_login_phone(
+                    step="send_code",
+                    phone=args.phone,
+                    api_id=api_id,
+                    api_hash=api_hash,
+                    proxy_url=proxy_url,
+                )
+                session_id = str(sent.get("session_id") or "")
+                step_status = str(sent.get("status") or "needs_code")
+                phone_code_hash = str(sent.get("phone_code_hash") or "")
+
+                code = str(args.code or "").strip()
+                if not code and not runtime.non_interactive() and not args.json:
+                    code = input("Enter Telegram login code: ").strip()
+
+                if not code:
+                    payload = {
+                        "schema_version": agent_output.SCHEMA_VERSION,
+                        "ok": True,
+                        "command": "tg login",
+                        "mode": "phone",
+                        "status": step_status,
+                        "session_id": session_id,
+                        "phone_code_hash": phone_code_hash,
+                    }
+                    if args.json:
+                        agent_output.emit(payload)
+                    else:
+                        status("Telegram", f"code sent (session_id={session_id})", "36")
+                    return 0
+
+                verified = client.tg_login_phone(
+                    step="verify_code",
+                    session_id=session_id,
+                    code=code,
+                    phone_code_hash=phone_code_hash,
+                )
+                step_status = str(verified.get("status") or "")
+                session_b64 = str(verified.get("session_b64") or "")
+            elif args.code:
+                verified = client.tg_login_phone(
+                    step="verify_code",
+                    session_id=session_id,
+                    code=args.code,
+                )
+                step_status = str(verified.get("status") or "")
+                session_b64 = str(verified.get("session_b64") or "")
+            elif args.password:
+                step_status = "needs_2fa"
+
+            if step_status == "needs_2fa":
+                pwd = str(args.password or "")
+                if not pwd and not runtime.non_interactive() and not args.json:
+                    pwd = getpass.getpass("Enter Telegram 2FA password: ")
+                if not pwd:
+                    payload = {
+                        "schema_version": agent_output.SCHEMA_VERSION,
+                        "ok": True,
+                        "command": "tg login",
+                        "mode": "phone",
+                        "status": "needs_2fa",
+                        "session_id": session_id,
+                    }
+                    if args.json:
+                        agent_output.emit(payload)
+                    else:
+                        status("Telegram", "2FA password required", "33")
+                    return 0
+                srp = client.tg_login_phone(
+                    step="verify_2fa",
+                    session_id=session_id,
+                    password=pwd,
+                )
+                step_status = str(srp.get("status") or "")
+                session_b64 = str(srp.get("session_b64") or "")
+
+            if step_status != "authorized":
+                raise RuntimeError(f"Telegram phone login incomplete (status={step_status})")
+
+            secret_name = _save_provider_creds(
+                "telegram",
+                {
+                    "api_id": api_id or None,
+                    "api_hash": api_hash or None,
+                    "proxy_url": proxy_url or None,
+                    "session_b64": session_b64,
+                },
+            )
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "tg login",
+                "mode": "phone",
+                "status": "authorized",
+                "authenticated": True,
+                "stored_secret": secret_name,
+            }
+            if args.json:
+                agent_output.emit(payload)
+            else:
+                status("Logged in", f"Telegram session encrypted in SecretStore ({secret_name})", "32")
+            return 0
+
+        # Default: QR login
+        qr_res = client.tg_login_qr(
+            action="start",
+            api_id=api_id,
+            api_hash=api_hash,
+            proxy_url=proxy_url,
+        )
+        session_id = str(qr_res.get("session_id") or "")
+        login_url = str(qr_res.get("login_url") or qr_res.get("qr_url") or "")
+        expires_in = int(qr_res.get("expires_in") or 60)
+        qr_ascii = _render_qr_terminal(login_url, title="Scan QR code in Telegram -> Settings -> Devices -> Link Desktop Device")
+
+        if args.no_poll:
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "tg login",
+                "mode": "qr",
+                "status": "waiting",
+                "session_id": session_id,
+                "login_url": login_url,
+                "qr_ascii": qr_ascii,
+                "expires_in": expires_in,
+            }
+            if args.json:
+                agent_output.emit(payload)
+            return 0
+
+        timeout_s = max(1, int(args.timeout or expires_in))
+        poll_interval = max(0.2, float(args.poll_interval or 2.0))
+        deadline = time.monotonic() + timeout_s
+        last_status = "waiting"
+        session_b64 = ""
+
+        while time.monotonic() < deadline:
+            remaining = max(0, int(deadline - time.monotonic()))
+            if not args.json and not runtime.non_interactive():
+                sys.stderr.write(f"\rWaiting for Telegram QR scan ({last_status})... {remaining:3d}s remaining ")
+                sys.stderr.flush()
+            poll = client.tg_login_qr(action="poll", session_id=session_id)
+            last_status = str(poll.get("status") or "waiting")
+            if last_status == "authorized":
+                session_b64 = str(poll.get("session_b64") or "")
+                break
+            if last_status in {"needs_2fa", "expired"}:
+                break
+            sleep_for = min(poll_interval, max(0.0, deadline - time.monotonic()))
+            if sleep_for > 0:
+                time.sleep(sleep_for)
+
+        if not args.json and not runtime.non_interactive():
+            sys.stderr.write("\r" + " " * 72 + "\r")
+            sys.stderr.flush()
+
+        if last_status == "needs_2fa":
+            pwd = str(args.password or "")
+            if not pwd and not runtime.non_interactive() and not args.json:
+                pwd = getpass.getpass("Enter Telegram 2FA password: ")
+            if pwd:
+                srp = client.tg_login_phone(step="verify_2fa", session_id=session_id, password=pwd)
+                last_status = str(srp.get("status") or "")
+                session_b64 = str(srp.get("session_b64") or "")
+
+        if last_status != "authorized":
+            raise RuntimeError(f"Telegram QR login did not complete (status={last_status})")
+
+        secret_name = _save_provider_creds(
+            "telegram",
+            {
+                "api_id": api_id or None,
+                "api_hash": api_hash or None,
+                "proxy_url": proxy_url or None,
+                "session_b64": session_b64,
+            },
+        )
+        payload = {
+            "schema_version": agent_output.SCHEMA_VERSION,
+            "ok": True,
+            "command": "tg login",
+            "mode": "qr",
+            "status": "authorized",
+            "authenticated": True,
+            "stored_secret": secret_name,
+        }
+        if args.json:
+            agent_output.emit(payload)
+        else:
+            status("Logged in", f"Telegram session encrypted in SecretStore ({secret_name})", "32")
+        return 0
 
 
 def cmd_tg(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="linkget tg",
-        description="Read-only Telegram channel/group/bot/Saved Messages inspection (refuses private 1:1 DMs).",
+        description="Read-only Telegram channel/group/bot/Saved Messages inspection & downloads (refuses private 1:1 DMs).",
     )
     sub = parser.add_subparsers(dest="subcommand")
+
     p_parse = sub.add_parser("parse", help="Parse a Telegram t.me link and enforce privacy policy")
     p_parse.add_argument("url", help="Telegram URL (t.me/<channel>, t.me/c/<id>/<msg>, saved)")
     p_parse.add_argument("--dialog-kind", default="", help="Optional dialog classification hint")
     p_parse.add_argument("--json", action="store_true", help="Print structured JSON output")
     p_parse.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
 
+    p_login = sub.add_parser("login", help="Authenticate read-only Telegram session via QR or phone + 2FA")
+    p_login.add_argument("--qr", action="store_true", help="Sign in with terminal QR code (default)")
+    p_login.add_argument("--phone", default="", help="Sign in with phone number (+E.164)")
+    p_login.add_argument("--code", default="", help="Phone verification code")
+    p_login.add_argument("--password", default="", help="2FA SRP password if enabled")
+    p_login.add_argument("--session-id", default="", help="Continue an existing phone login session")
+    p_login.add_argument("--api-id", type=int, default=0, help="Telegram API ID (stored encrypted)")
+    p_login.add_argument("--api-hash", default="", help="Telegram API hash (stored encrypted)")
+    p_login.add_argument("--proxy", default="", help="Optional IPv4 HTTP/SOCKS5 proxy URL")
+    p_login.add_argument("--timeout", type=int, default=120, help="QR poll timeout in seconds")
+    p_login.add_argument("--poll-interval", type=float, default=2.0, help="QR poll interval in seconds")
+    p_login.add_argument("--no-poll", action="store_true", help="Return QR session immediately without polling")
+    p_login.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p_login.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+
+    p_dlgs = sub.add_parser("dialogs", help="List accessible channels, groups, bots, and Saved Messages (excludes 1:1 DMs)")
+    p_dlgs.add_argument("--limit", type=int, default=100, help="Maximum dialogs to fetch")
+    p_dlgs.add_argument("--api-id", type=int, default=0, help="Optional Telegram API ID override")
+    p_dlgs.add_argument("--api-hash", default="", help="Optional Telegram API hash override")
+    p_dlgs.add_argument("--proxy", default="", help="Optional IPv4 HTTP/SOCKS5 proxy URL")
+    p_dlgs.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p_dlgs.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+
+    p_scan = sub.add_parser("scan", help="Scan media in a Telegram channel, group, bot, or Saved Messages")
+    p_scan.add_argument("target", help="Telegram URL (t.me/<channel>, t.me/c/<id>, saved)")
+    p_scan.add_argument("--type", dest="media_type", choices=("video", "audio", "document", "all"), default="all", help="Media type filter")
+    p_scan.add_argument("--keyword", default="", help="Optional filename/caption keyword filter")
+    p_scan.add_argument("--limit", type=int, default=100, help="Maximum media items to return")
+    p_scan.add_argument("--dialog-kind", default="", help="Optional dialog classification hint")
+    p_scan.add_argument("--api-id", type=int, default=0, help="Optional Telegram API ID override")
+    p_scan.add_argument("--api-hash", default="", help="Optional Telegram API hash override")
+    p_scan.add_argument("--proxy", default="", help="Optional IPv4 HTTP/SOCKS5 proxy URL")
+    p_scan.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p_scan.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+
+    p_get = sub.add_parser("get", help="Download media from a Telegram channel, group, bot, or Saved Messages")
+    p_get.add_argument("target", help="Telegram URL (t.me/<channel>, t.me/<channel>/<msg>, saved)")
+    p_get.add_argument("--select", default=None, help="1-based media index range to download (e.g. 1,3-5)")
+    p_get.add_argument("--folder", type=Path, default=None, help="Destination output directory")
+    p_get.add_argument("--type", dest="media_type", choices=("video", "audio", "document", "all"), default="all", help="Media type filter")
+    p_get.add_argument("--limit", type=int, default=100, help="Maximum scanned items to consider")
+    p_get.add_argument("--lanes", type=int, default=4, help="Parallel chunk download lanes (1-8)")
+    p_get.add_argument("--dialog-kind", default="", help="Optional dialog classification hint")
+    p_get.add_argument("--api-id", type=int, default=0, help="Optional Telegram API ID override")
+    p_get.add_argument("--api-hash", default="", help="Optional Telegram API hash override")
+    p_get.add_argument("--proxy", default="", help="Optional IPv4 HTTP/SOCKS5 proxy URL")
+    p_get.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p_get.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+
     args = parser.parse_args(argv)
     if not args.subcommand:
         parser.print_help()
         return 0
     _setup_modes(args)
+
     try:
-        engine_src, parsed = _run_parse_share(args.url, dialog_kind=args.dialog_kind)
-        if parsed.get("provider") not in {"telegram", None}:
-            raise pan_client.PanUnsupportedLinkError(-32002, "Expected a Telegram link (t.me/... or saved).")
-        payload = {
-            "schema_version": agent_output.SCHEMA_VERSION,
-            "ok": True,
-            "command": "tg parse",
-            "engine": engine_src,
-            "telegram": parsed,
-        }
-        if args.json:
-            agent_output.emit(payload)
-        else:
-            status("Telegram", f"parsed via {engine_src}")
+        if args.subcommand == "parse":
+            engine_src, parsed = _run_parse_share(args.url, dialog_kind=args.dialog_kind)
+            if parsed.get("provider") not in {"telegram", None}:
+                raise pan_client.PanUnsupportedLinkError(-32002, "Expected a Telegram link (t.me/... or saved).")
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "tg parse",
+                "engine": engine_src,
+                "telegram": parsed,
+            }
+            if args.json:
+                agent_output.emit(payload)
+            else:
+                status("Telegram", f"parsed via {engine_src}")
+            return 0
+
+        if args.subcommand == "login":
+            return _handle_tg_login(args)
+
+        if args.subcommand == "dialogs":
+            tgp = _resolve_tg_params(args)
+            with _open_pan_client(auto_build=True) as client:
+                res = client.tg_dialogs(
+                    limit=args.limit,
+                    api_id=tgp["api_id"],
+                    api_hash=tgp["api_hash"],
+                    proxy_url=tgp["proxy_url"],
+                    session_b64=tgp["session_b64"],
+                )
+            dialogs = list(res.get("dialogs") or [])
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "tg dialogs",
+                "private_dm_refused": True,
+                "count": len(dialogs),
+                "dialogs": dialogs,
+            }
+            if args.json:
+                agent_output.emit(payload)
+            else:
+                for idx, dlg in enumerate(dialogs, 1):
+                    status(f"[{idx}]", f"{dlg.get('kind', '')} · {dlg.get('title', '')} (id={dlg.get('id', '')})")
+            return 0
+
+        if args.subcommand == "scan":
+            tgp = _resolve_tg_params(args)
+            with _open_pan_client(auto_build=True) as client:
+                res = client.tg_scan(
+                    args.target,
+                    media_type=args.media_type,
+                    keyword=args.keyword,
+                    limit=args.limit,
+                    dialog_kind=args.dialog_kind,
+                    api_id=tgp["api_id"],
+                    api_hash=tgp["api_hash"],
+                    proxy_url=tgp["proxy_url"],
+                    session_b64=tgp["session_b64"],
+                )
+            items = list(res.get("items") or [])
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "tg scan",
+                "dialog": res.get("dialog"),
+                "count": len(items),
+                "items": items,
+            }
+            if args.json:
+                agent_output.emit(payload)
+            else:
+                for idx, it in enumerate(items, 1):
+                    status(f"[{idx}]", f"{it.get('kind', '')} · {it.get('file_name', '')} ({_format_size(it.get('size', 0))})")
+            return 0
+
+        if args.subcommand == "get":
+            selected = parse_select_range(args.select)
+            dest_dir = _resolve_folder(args.folder)
+            tgp = _resolve_tg_params(args)
+            with _open_pan_client(auto_build=True) as client:
+                res = client.tg_download(
+                    args.target,
+                    dest_dir,
+                    selected_files=selected,
+                    media_type=args.media_type,
+                    limit=args.limit,
+                    lanes=args.lanes,
+                    dialog_kind=args.dialog_kind,
+                    api_id=tgp["api_id"],
+                    api_hash=tgp["api_hash"],
+                    proxy_url=tgp["proxy_url"],
+                    session_b64=tgp["session_b64"],
+                )
+            downloaded = list(res.get("downloaded") or [])
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "tg get",
+                "dialog": res.get("dialog"),
+                "dest_dir": str(dest_dir),
+                "count": len(downloaded),
+                "downloaded": downloaded,
+            }
+            if args.json:
+                agent_output.emit(payload)
+            else:
+                for entry in downloaded:
+                    status("Downloaded", f"{entry.get('file_name', '')} -> {entry.get('output_path', '')}", "32")
+            return 0
+
         return 0
-    except (OSError, ValueError, RuntimeError, pan_client.PanEngineError) as error:
-        return _emit_error("tg parse", args, error)
+    except (OSError, ValueError, RuntimeError, pan_client.PanEngineError, secure_store.SecretStoreError) as error:
+        return _emit_error(f"tg {args.subcommand}", args, error)
 
 
 def cmd_bt(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="linkget bt",
-        description="Inspect Magnet links, .torrent files, and thunder:// URIs (no-upload download-only policy).",
+        description="Inspect & download Magnet links, .torrent files, and thunder:// URIs (strict no-upload policy).",
     )
     sub = parser.add_subparsers(dest="subcommand")
+
     p_insp = sub.add_parser("inspect", help="Inspect a magnet URI, .torrent file, bare infohash, or thunder:// link")
     p_insp.add_argument("target", help="Magnet URI, thunder:// URI, bare infohash, or local .torrent file")
+    p_insp.add_argument("--fetch-remote", action="store_true", help="Fetch live magnet metadata via ut_metadata/DHT/trackers")
     p_insp.add_argument("--json", action="store_true", help="Print structured JSON output")
     p_insp.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
+
+    p_get = sub.add_parser("get", help="Download a magnet URI, .torrent file, bare infohash, or thunder:// link (no seeding)")
+    p_get.add_argument("target", help="Magnet URI, thunder:// URI, bare infohash, or local .torrent file")
+    p_get.add_argument("--select", default=None, help="1-based file index range to download (e.g. 1,3-5)")
+    p_get.add_argument("--folder", type=Path, default=None, help="Destination output directory")
+    p_get.add_argument("--http-tracker-supplement", action="store_true", help="Supplement HTTP public trackers (non-private magnets only)")
+    p_get.add_argument("--udp-blocked", action="store_true", help="Disable DHT/uTP and filter UDP trackers (non-private magnets only)")
+    p_get.add_argument("--speed-limit", type=int, default=None, help="Download speed limit in bytes/sec")
+    p_get.add_argument("--json", action="store_true", help="Print structured JSON output")
+    p_get.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
 
     args = parser.parse_args(argv)
     if not args.subcommand:
@@ -421,26 +1186,58 @@ def cmd_bt(argv: list[str]) -> int:
             raise ValueError("Symbolic links are not permitted for .torrent paths.")
         if expanded.is_file():
             target = str(expanded.resolve())
-        engine_src, parsed = _run_parse_share(target)
-        detected_info = parsed.get("detected") if isinstance(parsed.get("detected"), dict) else {}
-        provider = parsed.get("provider") or detected_info.get("provider")
-        decoded_from = detected_info.get("decoded_from") or ""
-        if provider not in {"torrent", "magnet", "thunder"} and decoded_from != "thunder":
-            raise pan_client.PanUnsupportedLinkError(-32002, "Expected a magnet URI, .torrent file, bare infohash, or thunder:// link.")
-        payload = {
-            "schema_version": agent_output.SCHEMA_VERSION,
-            "ok": True,
-            "command": "bt inspect",
-            "engine": engine_src,
-            "torrent": parsed,
-        }
-        if args.json:
-            agent_output.emit(payload)
-        else:
-            status("BitTorrent", f"inspected via {engine_src} (no-upload policy)")
+
+        if args.subcommand == "inspect":
+            engine_src, parsed = _run_parse_share(target, fetch_remote=bool(args.fetch_remote))
+            detected_info = parsed.get("detected") if isinstance(parsed.get("detected"), dict) else {}
+            provider = parsed.get("provider") or detected_info.get("provider")
+            decoded_from = detected_info.get("decoded_from") or ""
+            if provider not in {"torrent", "magnet", "thunder"} and decoded_from != "thunder":
+                raise pan_client.PanUnsupportedLinkError(-32002, "Expected a magnet URI, .torrent file, bare infohash, or thunder:// link.")
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "bt inspect",
+                "engine": engine_src,
+                "torrent": parsed,
+            }
+            if args.json:
+                agent_output.emit(payload)
+            else:
+                status("BitTorrent", f"inspected via {engine_src} (no-upload policy)")
+            return 0
+
+        if args.subcommand == "get":
+            selected = parse_select_range(args.select)
+            dest_dir = _resolve_folder(args.folder)
+            with _open_pan_client(auto_build=True) as client:
+                res = client.bt_download(
+                    target,
+                    dest_dir,
+                    selected_files=selected,
+                    enable_http_tracker_supplement=bool(args.http_tracker_supplement),
+                    udp_blocked=bool(args.udp_blocked),
+                    speed_limit=args.speed_limit,
+                )
+            report = dict(res.get("report") or {})
+            payload = {
+                "schema_version": agent_output.SCHEMA_VERSION,
+                "ok": True,
+                "command": "bt get",
+                "task_id": res.get("task_id", ""),
+                "dest_dir": str(dest_dir),
+                "report": report,
+            }
+            if args.json:
+                agent_output.emit(payload)
+            else:
+                written = report.get("written_files") or []
+                status("Completed", f"{len(written)} file(s) downloaded to {dest_dir} (uploaded=0, peers dropped)", "32")
+            return 0
+
         return 0
     except (OSError, ValueError, RuntimeError, pan_client.PanEngineError) as error:
-        return _emit_error("bt inspect", args, error)
+        return _emit_error(f"bt {args.subcommand}", args, error)
 
 
 def dispatch_subcommand(tokens: list[str]) -> int | None:

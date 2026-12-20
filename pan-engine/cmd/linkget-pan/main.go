@@ -210,14 +210,17 @@ type rpcNotification struct {
 }
 
 type server struct {
-	stateDir     string
-	queueMgr     *queue.Manager
-	stagingStore *staging.Store
-	downloader   *engine.Downloader
-	outMu        sync.Mutex
-	out          io.Writer
-	shutdownCh   chan struct{}
-	shutdownOnce sync.Once
+	stateDir           string
+	queueMgr           *queue.Manager
+	stagingStore       *staging.Store
+	downloader         *engine.Downloader
+	outMu              sync.Mutex
+	out                io.Writer
+	shutdownCh         chan struct{}
+	shutdownOnce       sync.Once
+	tgMu               sync.Mutex
+	tgSessions         map[string]*activeTGSession
+	tgTransportFactory func(cfg telegram.GotdConfig) (telegram.MTProtoTransport, func(), error)
 }
 
 func newServer(stateDir string, cfg queue.Config, out io.Writer) (*server, error) {
@@ -230,11 +233,13 @@ func newServer(stateDir string, cfg queue.Config, out io.Writer) (*server, error
 	}
 
 	s := &server{
-		stateDir:     stateDir,
-		stagingStore: stStore,
-		downloader:   engine.NewDownloader(nil),
-		out:          out,
-		shutdownCh:   make(chan struct{}),
+		stateDir:           stateDir,
+		stagingStore:       stStore,
+		downloader:         engine.NewDownloader(nil),
+		out:                out,
+		shutdownCh:         make(chan struct{}),
+		tgSessions:         make(map[string]*activeTGSession),
+		tgTransportFactory: defaultTGTransportFactory,
 	}
 
 	qPath := filepath.Join(stateDir, "queue.json")
@@ -279,12 +284,8 @@ func (s *server) executeTask(ctx context.Context, task *queue.Task, globalLimite
 		taskLimiter = engine.NewLimiter(task.SpeedLimit)
 	}
 
-	// Route local .torrent downloads through the clean-room BitTorrent provider.
-	if det.Provider == share.ProviderTorrent && det.Extra["local_file"] == "true" {
-		meta, err := torrent.ParseTorrentFile(det.URL)
-		if err != nil {
-			return err
-		}
+	// Route magnet / .torrent / thunder-magnet downloads through the real anacrolix/torrent engine.
+	if det.Provider == share.ProviderTorrent || det.Provider == share.ProviderMagnet {
 		var peers []torrent.PeerAddr
 		if rawPeers, ok := task.Metadata["peers"]; ok {
 			if b, err := json.Marshal(rawPeers); err == nil {
@@ -293,17 +294,21 @@ func (s *server) executeTask(ctx context.Context, task *queue.Task, globalLimite
 		}
 		enableSupp, _ := task.Metadata["enable_http_tracker_supplement"].(bool)
 		udpBlocked, _ := task.Metadata["udp_blocked"].(bool)
+		disableTrackers, _ := task.Metadata["disable_trackers"].(bool)
+		disableDHT, _ := task.Metadata["disable_dht"].(bool)
 
-		_, err = torrent.Download(ctx, meta, torrent.DownloadOptions{
+		_, err := torrent.DownloadLive(ctx, task.URL, torrent.LiveDownloadOptions{
 			DestDir:       task.DestPath,
 			SelectedFiles: task.SelectedFiles,
 			PolicyOptions: torrent.PolicyOptions{
 				EnableHTTPTrackerSupplement: enableSupp,
 				UDPBlocked:                  udpBlocked,
 			},
-			Peers:      peers,
-			Limiter:    engine.NewCompositeLimiter(taskLimiter, globalLimiter),
-			OnProgress: onProgress,
+			Peers:           peers,
+			SpeedLimit:      task.SpeedLimit,
+			DisableTrackers: disableTrackers,
+			DisableDHT:      disableDHT,
+			OnProgress:      onProgress,
 		})
 		return err
 	}
@@ -387,6 +392,42 @@ func (s *server) handleRequest(req rpcRequest) rpcResponse {
 
 	case "parse_share":
 		return s.handleParseShare(req)
+
+	case "pan_login_qr":
+		return s.handlePanLoginQR(req)
+
+	case "pan_login_poll":
+		return s.handlePanLoginPoll(req)
+
+	case "pan_account_check":
+		return s.handlePanAccountCheck(req)
+
+	case "pan_list_files":
+		return s.handlePanListFiles(req)
+
+	case "pan_search_files":
+		return s.handlePanSearchFiles(req)
+
+	case "pan_download":
+		return s.handlePanDownload(req)
+
+	case "bt_download":
+		return s.handleBTDownload(req)
+
+	case "tg_login_qr":
+		return s.handleTGLoginQR(req)
+
+	case "tg_login_phone":
+		return s.handleTGLoginPhone(req)
+
+	case "tg_dialogs":
+		return s.handleTGDialogs(req)
+
+	case "tg_scan":
+		return s.handleTGScan(req)
+
+	case "tg_download":
+		return s.handleTGDownload(req)
 
 	case "start_download":
 		var p struct {
@@ -622,16 +663,25 @@ func (s *server) handleParseShare(req rpcRequest) rpcResponse {
 
 	switch det.Provider {
 	case share.ProviderMagnet, share.ProviderTorrent:
-		meta, terr := torrent.ParseTarget(rawInput)
+		polOpts := torrent.PolicyOptions{
+			EnableHTTPTrackerSupplement: p.EnableHTTPTrackerSupplement,
+			UDPBlocked:                  p.UDPBlocked,
+			SupplementTrackers:          p.SupplementTrackers,
+		}
+		var meta *torrent.MetaInfo
+		var terr error
+		if p.FetchRemote && det.Provider == share.ProviderMagnet {
+			meta, terr = torrent.FetchMagnetMetadata(ctx, rawInput, torrent.LiveDownloadOptions{
+				PolicyOptions: polOpts,
+			})
+		} else {
+			meta, terr = torrent.ParseTarget(rawInput)
+		}
 		if terr != nil {
 			resp.Error = &rpcError{Code: errCodeInternal, Message: terr.Error()}
 			return resp
 		}
-		pol := torrent.BuildSessionPolicy(meta, torrent.PolicyOptions{
-			EnableHTTPTrackerSupplement: p.EnableHTTPTrackerSupplement,
-			UDPBlocked:                  p.UDPBlocked,
-			SupplementTrackers:          p.SupplementTrackers,
-		})
+		pol := torrent.BuildSessionPolicy(meta, polOpts)
 		resp.Result = map[string]any{
 			"provider":          "torrent",
 			"detected":          det,
@@ -904,9 +954,8 @@ func (s *server) handleParseShare(req rpcRequest) rpcResponse {
 			return resp
 		}
 		if p.FetchRemote {
-			// Enforce explicit API credentials requirement cleanly (never bundled).
-			if err := (telegram.APICredentials{APIID: p.APIID, APIHash: p.APIHash}).Validate(); err != nil {
-				resp.Error = &rpcError{Code: errCodeAuthRequired, Message: err.Error()}
+			if _, cerr := telegram.ResolveAPICredentials(telegram.APICredentials{APIID: p.APIID, APIHash: p.APIHash}); cerr != nil {
+				resp.Error = &rpcError{Code: errCodeAuthRequired, Message: cerr.Error()}
 				return resp
 			}
 		}
@@ -920,7 +969,8 @@ func (s *server) handleParseShare(req rpcRequest) rpcResponse {
 				"read_only":                         true,
 				"ipv4_only":                         true,
 				"private_dm_refused":                true,
-				"explicit_api_credentials_required": true,
+				"explicit_api_credentials_required": !telegram.HasBuiltinAPICredentials(),
+				"has_builtin_credentials":           telegram.HasBuiltinAPICredentials(),
 			},
 		}
 		return resp
@@ -1124,6 +1174,7 @@ func main() {
 
 	serveErr := srv.serve(os.Stdin)
 
+	srv.closeTGSessions()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.queueMgr.Shutdown(ctx)

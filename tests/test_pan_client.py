@@ -17,6 +17,7 @@ import unittest
 
 from linkget.pan_client import (
     DetectedLink,
+    PAN_ENGINE_BUILD_TAGS,
     PanAuthRequiredError,
     PanBinaryNotFoundError,
     PanClient,
@@ -164,6 +165,40 @@ for line in sys.stdin:
         fallback_det = detect_link_smart("https://pan.baidu.com/s/1testXYZ 提取码: abcd", client=client)
         self.assertEqual(fallback_det.provider, "baidu")
         self.assertEqual(fallback_det.passcode, "abcd")
+
+    def test_pan_client_live_rpc_wrappers_and_build_tags(self) -> None:
+        self.assertEqual(PAN_ENGINE_BUILD_TAGS, "nowebtorrent,purego_utp,nosqlite")
+        echo_script = """
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    rid = req.get("id")
+    m = req.get("method")
+    p = req.get("params") or {}
+    if m == "shutdown":
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"status": "shutting_down"}}), flush=True)
+        break
+    print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"echo_method": m, "echo_params": p}}), flush=True)
+"""
+        with PanClient(command=[sys.executable, "-u", "-c", echo_script]) as client:
+            self.assertEqual(client.pan_login_qr("baidu")["echo_method"], "pan_login_qr")
+            self.assertEqual(client.pan_login_poll("baidu", "s1")["echo_params"]["session_id"], "s1")
+            self.assertEqual(client.pan_account_check("quark", cookie="k=v")["echo_method"], "pan_account_check")
+            self.assertEqual(client.pan_list_files("https://pan.quark.cn/s/abc", passcode="1234")["echo_method"], "pan_list_files")
+            self.assertEqual(client.pan_search_files("https://pan.quark.cn/s/abc", "clip")["echo_params"]["keyword"], "clip")
+            self.assertEqual(
+                client.pan_download("https://pan.quark.cn/s/abc", "/tmp/out", selected_files=[0, 2])["echo_params"]["selected_files"],
+                [0, 2],
+            )
+            self.assertEqual(
+                client.bt_download("magnet:?xt=urn:btih:" + "a" * 40, "/tmp/bt", selected_files=[1])["echo_method"],
+                "bt_download",
+            )
+            self.assertEqual(client.tg_login_qr("start", api_id=1, api_hash="h")["echo_method"], "tg_login_qr")
+            self.assertEqual(client.tg_login_phone("send_code", phone="+15551234")["echo_method"], "tg_login_phone")
+            self.assertEqual(client.tg_dialogs(limit=50)["echo_params"]["limit"], 50)
+            self.assertEqual(client.tg_scan("https://t.me/demo", media_type="video", limit=10)["echo_params"]["media_type"], "video")
+            self.assertEqual(client.tg_download("https://t.me/demo", "/tmp/tg", selected_files=[0])["echo_method"], "tg_download")
 
     def test_close_terminates_unresponsive_process_group(self) -> None:
         hung_script = "import time\nwhile True:\n    time.sleep(10)\n"
@@ -436,6 +471,10 @@ class TestRealCompiledGoBinaryIntegration(unittest.TestCase):
                     client.parse_share("https://t.me/friend_handle", dialog_kind="private_dm")
                 with self.assertRaises(PanPolicyRefusedError):
                     client.parse_share("tg://user?id=999999")
+                with self.assertRaises(PanPolicyRefusedError):
+                    client.tg_scan("tg://user?id=999999", api_id=1, api_hash="h")
+                with self.assertRaises(PanAuthRequiredError):
+                    client.tg_dialogs()
 
 
 if __name__ == "__main__":
