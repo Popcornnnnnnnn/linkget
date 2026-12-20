@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,16 +8,25 @@ import type {
   BatchDownloadResponse,
   BrowserOption,
   CleanResponse,
+  CodecPreference,
+  CollectionResponse,
   ConfigResponse,
   DestinationChoice,
+  DetectedLinkBadge,
   DoctorResponse,
   DownloadResponse,
   ExtensionPreferences,
+  FormatOption,
   InspectResponse,
+  LibrarySearchResponse,
   LinkgetErrorInfo,
+  QrScanResponse,
+  QualityPreset,
   ReadSubmitResponse,
   RetryResponse,
   SaveMode,
+  SniffResponse,
+  SubfolderMode,
   TasksResponse,
   UpgradeCheckResponse,
 } from "./types";
@@ -146,10 +155,203 @@ export function resolveInputTarget(raw?: string | null): string | null {
   if (!trimmed) {
     return null;
   }
+  const magnetMatch = trimmed.match(
+    /magnet:\?xt=urn:(?:btih|btmh):[^\s<>"']+/i,
+  );
+  if (magnetMatch) {
+    return magnetMatch[0];
+  }
+  const thunderMatch = trimmed.match(/thunder:\/\/[A-Za-z0-9+/=_-]+/i);
+  if (thunderMatch) {
+    return thunderMatch[0];
+  }
   if (trimmed.startsWith("/") || trimmed.startsWith("~/") || trimmed === "~") {
     return expandHome(trimmed);
   }
   return null;
+}
+
+const PAN_HOST_PROVIDERS: Record<string, string> = {
+  "pan.baidu.com": "Baidu Pan",
+  "yun.baidu.com": "Baidu Pan",
+  "pan.quark.cn": "Quark Pan",
+  "www.123pan.com": "123Pan",
+  "123pan.com": "123Pan",
+  "www.123pan.cn": "123Pan",
+  "123pan.cn": "123Pan",
+  "www.123684.com": "123Pan",
+  "www.123865.com": "123Pan",
+  "www.123912.com": "123Pan",
+  "mega.nz": "Mega",
+  "mypikpak.com": "PikPak",
+  "www.alipan.com": "Alipan",
+  "www.aliyundrive.com": "Alipan",
+};
+
+const PASSCODE_RE =
+  /(?:提取码|访问码|提取密码|密码|pwd|passcode|code)\s*[:：=]?\s*([A-Za-z0-9]{4,8})\b/i;
+
+export function detectPanOrTransferLink(
+  raw?: string | null,
+): DetectedLinkBadge | null {
+  const text = (raw || "").trim();
+  if (!text) {
+    return null;
+  }
+
+  const magnetMatch = text.match(/magnet:\?xt=urn:(?:btih|btmh):[^\s<>"']+/i);
+  if (magnetMatch) {
+    return {
+      kind: "magnet",
+      label: "Magnet / BitTorrent",
+      provider: "BitTorrent",
+      url: magnetMatch[0],
+    };
+  }
+
+  const thunderMatch = text.match(/thunder:\/\/[A-Za-z0-9+/=_-]+/i);
+  if (thunderMatch) {
+    return {
+      kind: "thunder",
+      label: "Thunder Link",
+      provider: "Thunder",
+      url: thunderMatch[0],
+    };
+  }
+
+  const url = extractUrlInput(text);
+  if (!url) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname;
+
+  if (
+    (host === "weixin.qq.com" && pathname.startsWith("/sph/")) ||
+    host === "channels.weixin.qq.com"
+  ) {
+    return {
+      kind: "wechat_channels",
+      label: "WeChat Channels",
+      provider: "WeChat Channels",
+      url,
+    };
+  }
+
+  if (host === "t.me" || host === "telegram.me" || host === "telegram.dog") {
+    return {
+      kind: "telegram",
+      label: "Telegram Media",
+      provider: "Telegram",
+      url,
+    };
+  }
+
+  const panProvider =
+    PAN_HOST_PROVIDERS[host] ||
+    Object.entries(PAN_HOST_PROVIDERS).find(([domain]) =>
+      host.endsWith(`.${domain}`),
+    )?.[1];
+  if (panProvider) {
+    const queryPwd =
+      parsed.searchParams.get("pwd") ||
+      parsed.searchParams.get("code") ||
+      undefined;
+    const textPwd = text.match(PASSCODE_RE)?.[1];
+    const passcode = queryPwd || textPwd || undefined;
+    return {
+      kind: "pan_share",
+      label: passcode ? `${panProvider} (Code: ${passcode})` : panProvider,
+      provider: panProvider,
+      passcode,
+      url,
+    };
+  }
+
+  if (
+    host === "space.bilibili.com" ||
+    (host.endsWith("bilibili.com") &&
+      (pathname.includes("/medialist/") ||
+        pathname.includes("/favlist") ||
+        pathname.includes("/lists/"))) ||
+    (host.endsWith("douyin.com") && pathname.includes("/collection/")) ||
+    (host.endsWith("youtube.com") &&
+      (pathname === "/playlist" ||
+        parsed.searchParams.has("list") ||
+        pathname.startsWith("/@") ||
+        pathname.startsWith("/channel/"))) ||
+    (host.endsWith("tiktok.com") && /^\/@[\w.-]+\/?$/.test(pathname))
+  ) {
+    return {
+      kind: "collection",
+      label: "Collection / Playlist",
+      url,
+    };
+  }
+
+  return null;
+}
+
+export function parseInspectFormats(
+  inspect?: InspectResponse | null,
+): FormatOption[] {
+  const rawList =
+    inspect?.formats ??
+    (Array.isArray(inspect?.metadata?.formats)
+      ? (inspect?.metadata?.formats as FormatOption[])
+      : []);
+  if (!Array.isArray(rawList)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: FormatOption[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    const formatId = String(item.format_id ?? "").trim();
+    if (!formatId || seen.has(formatId)) {
+      continue;
+    }
+    seen.add(formatId);
+    const labelParts: string[] = [];
+    if (item.label && String(item.label).trim()) {
+      labelParts.push(String(item.label).trim());
+    } else {
+      if (item.is_audio_only) {
+        labelParts.push("Audio");
+      } else if (typeof item.height === "number" && item.height > 0) {
+        labelParts.push(`${item.height}p`);
+      } else if (item.resolution) {
+        labelParts.push(String(item.resolution));
+      }
+      if (item.is_dolby_vision) {
+        labelParts.push("DV");
+      } else if (item.is_hdr) {
+        labelParts.push("HDR");
+      }
+      if (item.vcodec) {
+        labelParts.push(String(item.vcodec).toUpperCase());
+      } else if (item.acodec) {
+        labelParts.push(String(item.acodec).toUpperCase());
+      }
+      if (item.container) {
+        labelParts.push(String(item.container).toUpperCase());
+      }
+    }
+    out.push({
+      ...item,
+      format_id: formatId,
+      label: labelParts.join(" · ") || formatId,
+    });
+  }
+  return out;
 }
 
 export function isArticleInspectTarget(res?: InspectResponse | null): boolean {
@@ -339,6 +541,24 @@ export function buildInspectArgs(
   return args;
 }
 
+function sanitizeFlagToken(value: string, fieldName: string): string {
+  // Reject control chars (including CR/LF/NUL) and leading '-' flag injection.
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      throw new Error(`${fieldName} must not contain control characters.`);
+    }
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`${fieldName} must not be empty.`);
+  }
+  if (trimmed.startsWith("-")) {
+    throw new Error(`${fieldName} must not start with '-'.`);
+  }
+  return trimmed;
+}
+
 export interface DownloadOptions {
   mode: Exclude<SaveMode, "read">;
   destination?: DestinationChoice;
@@ -347,10 +567,26 @@ export interface DownloadOptions {
   allowArticlePhotos?: boolean;
   noAssets?: boolean;
   audioFormat?: AudioFormat;
+  quality?: QualityPreset;
+  codec?: CodecPreference;
+  allowHdr?: boolean;
   clip?: string;
+  clipAccurate?: boolean;
   maxDuration?: string;
   maxSize?: string;
   livePhotos?: boolean;
+  saveCover?: boolean;
+  embedCover?: boolean;
+  saveSubs?: boolean;
+  subLangs?: string;
+  embedSubs?: boolean;
+  gif?: boolean;
+  items?: string;
+  subfolder?: SubfolderMode;
+  filenameTemplate?: string;
+  danmaku?: boolean;
+  proxy?: string;
+  uploadGdrive?: boolean;
   browser?: BrowserOption;
 }
 
@@ -362,7 +598,8 @@ export function buildDownloadArgs(
   url: string,
   opts: DownloadOptions,
 ): string[] {
-  const args = [url];
+  const safeUrl = sanitizeFlagToken(url, "URL");
+  const args = [safeUrl];
   if (opts.mode === "article") {
     args.push("--article");
   } else if (opts.mode === "photo" || opts.mode === "video") {
@@ -389,15 +626,69 @@ export function buildDownloadArgs(
     args.push("--article-folder", expandHome(opts.articleFolder));
   }
   if (opts.mode !== "article" && opts.mode !== "photo") {
+    if (opts.quality && opts.quality.trim() && opts.quality.trim() !== "best") {
+      args.push("--quality", sanitizeFlagToken(opts.quality, "quality"));
+    }
+    if (opts.codec) {
+      args.push("--codec", sanitizeFlagToken(opts.codec, "codec"));
+    }
+    if (opts.allowHdr === false) {
+      args.push("--no-hdr");
+    }
     if (opts.clip && opts.clip.trim()) {
-      args.push("--clip", opts.clip.trim());
+      args.push("--clip", sanitizeFlagToken(opts.clip, "clip"));
+    }
+    if (opts.clipAccurate) {
+      args.push("--clip-accurate");
     }
     if (opts.maxDuration && opts.maxDuration.trim()) {
-      args.push("--max-duration", opts.maxDuration.trim());
+      args.push(
+        "--max-duration",
+        sanitizeFlagToken(opts.maxDuration, "maxDuration"),
+      );
     }
   }
   if (opts.mode !== "article" && opts.maxSize?.trim()) {
-    args.push("--max-size", opts.maxSize.trim());
+    args.push("--max-size", sanitizeFlagToken(opts.maxSize, "maxSize"));
+  }
+  if (opts.saveCover) {
+    args.push("--save-cover");
+  }
+  if (opts.embedCover) {
+    args.push("--embed-cover");
+  }
+  if (opts.saveSubs) {
+    args.push("--save-subs");
+  }
+  if (opts.subLangs && opts.subLangs.trim()) {
+    args.push("--sub-langs", sanitizeFlagToken(opts.subLangs, "subLangs"));
+  }
+  if (opts.embedSubs) {
+    args.push("--embed-subs");
+  }
+  if (opts.gif) {
+    args.push("--gif");
+  }
+  if (opts.items && opts.items.trim()) {
+    args.push("--items", sanitizeFlagToken(opts.items, "items"));
+  }
+  if (opts.subfolder) {
+    args.push("--subfolder", sanitizeFlagToken(opts.subfolder, "subfolder"));
+  }
+  if (opts.filenameTemplate && opts.filenameTemplate.trim()) {
+    args.push(
+      "--filename-template",
+      sanitizeFlagToken(opts.filenameTemplate, "filenameTemplate"),
+    );
+  }
+  if (opts.danmaku) {
+    args.push("--danmaku");
+  }
+  if (opts.proxy && opts.proxy.trim()) {
+    args.push("--proxy", sanitizeFlagToken(opts.proxy, "proxy"));
+  }
+  if (opts.uploadGdrive) {
+    args.push("--upload-gdrive");
   }
   if (
     opts.livePhotos &&
@@ -410,6 +701,123 @@ export function buildDownloadArgs(
   }
   if (opts.browser) {
     args.push("--browser", opts.browser);
+  }
+  args.push("--non-interactive", "--json");
+  return args;
+}
+
+export interface SniffOptions {
+  noDynamic?: boolean;
+  browser?: BrowserOption;
+}
+
+export function buildSniffArgs(url: string, opts: SniffOptions = {}): string[] {
+  const safeUrl = sanitizeFlagToken(url, "URL");
+  const args = ["sniff", safeUrl];
+  if (opts.noDynamic) {
+    args.push("--no-dynamic");
+  }
+  if (opts.browser) {
+    args.push("--browser", opts.browser);
+  }
+  args.push("--non-interactive", "--json");
+  return args;
+}
+
+export interface ScanQrOptions {
+  clipboard?: boolean;
+  file?: string;
+}
+
+export function buildScanQrArgs(opts: ScanQrOptions = {}): string[] {
+  const args = ["qr"];
+  if (opts.file && opts.file.trim()) {
+    const resolved = expandHome(opts.file);
+    args.push("--non-interactive", "--json", "--", resolved);
+    return args;
+  }
+  args.push("--clipboard", "--non-interactive", "--json");
+  return args;
+}
+
+export interface CollectionQueryOptions {
+  limit?: number;
+  browser?: BrowserOption;
+}
+
+export function buildCollectionArgs(
+  url: string,
+  opts: CollectionQueryOptions = {},
+): string[] {
+  const safeUrl = sanitizeFlagToken(url, "URL");
+  const args = ["list", safeUrl];
+  if (typeof opts.limit === "number" && Number.isFinite(opts.limit)) {
+    args.push("--limit", String(Math.max(1, Math.floor(opts.limit))));
+  }
+  if (opts.browser) {
+    args.push("--browser", opts.browser);
+  }
+  args.push("--non-interactive", "--json");
+  return args;
+}
+
+export interface LibraryQueryFilters {
+  folder?: string;
+  site?: string;
+  status?: string;
+  limit?: number;
+}
+
+export function buildLibrarySearchArgs(
+  query: string,
+  filters: LibraryQueryFilters = {},
+): string[] {
+  const args = ["search"];
+  if (filters.folder && filters.folder.trim()) {
+    args.push("--folder", sanitizeFlagToken(filters.folder, "folder"));
+  }
+  if (filters.site && filters.site.trim()) {
+    args.push("--site", sanitizeFlagToken(filters.site, "site"));
+  }
+  if (filters.status && filters.status.trim()) {
+    args.push("--status", sanitizeFlagToken(filters.status, "status"));
+  }
+  if (typeof filters.limit === "number" && Number.isFinite(filters.limit)) {
+    args.push("--limit", String(Math.max(1, Math.floor(filters.limit))));
+  }
+  args.push("--non-interactive", "--json");
+  const trimmed = (query || "").trim();
+  if (trimmed) {
+    for (let i = 0; i < trimmed.length; i += 1) {
+      const code = trimmed.charCodeAt(i);
+      if (code < 32 || code === 127) {
+        throw new Error("Search query must not contain control characters.");
+      }
+    }
+    if (trimmed.startsWith("-")) {
+      args.push("--", trimmed);
+    } else {
+      args.push(trimmed);
+    }
+  }
+  return args;
+}
+
+export function buildLibraryHistoryArgs(
+  filters: LibraryQueryFilters = {},
+): string[] {
+  const args = ["history"];
+  if (filters.folder && filters.folder.trim()) {
+    args.push("--folder", sanitizeFlagToken(filters.folder, "folder"));
+  }
+  if (filters.site && filters.site.trim()) {
+    args.push("--site", sanitizeFlagToken(filters.site, "site"));
+  }
+  if (filters.status && filters.status.trim()) {
+    args.push("--status", sanitizeFlagToken(filters.status, "status"));
+  }
+  if (typeof filters.limit === "number" && Number.isFinite(filters.limit)) {
+    args.push("--limit", String(Math.max(1, Math.floor(filters.limit))));
   }
   args.push("--non-interactive", "--json");
   return args;
@@ -1397,6 +1805,146 @@ export function checkUpgrade(
     {
       ...runOpts,
       timeoutMs: runOpts.timeoutMs ?? 20_000,
+    },
+  );
+}
+
+export async function runLinkgetExecJson<T>(
+  args: string[],
+  options: RunCommandOptions = {},
+): Promise<T> {
+  const binary = resolveLinkgetBinary(options.binaryPath);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_FAST_TIMEOUT_MS;
+  const cwd = options.cwd || os.homedir();
+  const env = augmentedEnv(options.env ?? process.env);
+
+  return new Promise<T>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      const abortErr = new Error("Aborted");
+      abortErr.name = "AbortError";
+      reject(abortErr);
+      return;
+    }
+
+    execFile(
+      binary,
+      args,
+      {
+        cwd,
+        env,
+        timeout: timeoutMs > 0 ? timeoutMs : undefined,
+        maxBuffer: MAX_OUTPUT_BYTES,
+        signal: options.signal,
+        encoding: "utf8",
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          const errWithCode = error as NodeJS.ErrnoException & {
+            killed?: boolean;
+            code?: string | number;
+          };
+          if (errWithCode.name === "AbortError") {
+            reject(errWithCode);
+            return;
+          }
+          if (errWithCode.code === "ENOENT") {
+            reject(
+              new Error(
+                `linkget binary not found at "${binary}". Install via Homebrew (brew install Popcornnnnnnnn/tap/linkget) or set Linkget Binary Path in Extension Preferences.`,
+              ),
+            );
+            return;
+          }
+          // Non-zero exit codes in linkget still emit structured JSON on stdout/stderr.
+          try {
+            const parsed = parseLinkgetJson<T>(
+              stdout || "",
+              stderr || "",
+              typeof errWithCode.code === "number" ? errWithCode.code : 1,
+            );
+            resolve(parsed);
+            return;
+          } catch {
+            reject(
+              errWithCode.killed
+                ? new Error(
+                    `linkget timed out after ${Math.round(timeoutMs / 1000)}s`,
+                  )
+                : error,
+            );
+            return;
+          }
+        }
+        try {
+          resolve(parseLinkgetJson<T>(stdout || "", stderr || "", 0));
+        } catch (parseErr) {
+          reject(parseErr);
+        }
+      },
+    );
+  });
+}
+
+export function sniffMedia(
+  url: string,
+  opts: SniffOptions = {},
+  runOpts: RunCommandOptions = {},
+): Promise<SniffResponse> {
+  return runLinkgetExecJson<SniffResponse>(buildSniffArgs(url, opts), {
+    ...runOpts,
+    timeoutMs: runOpts.timeoutMs ?? 45_000,
+  });
+}
+
+export function scanClipboardQr(
+  runOpts: RunCommandOptions = {},
+): Promise<QrScanResponse> {
+  return runLinkgetExecJson<QrScanResponse>(
+    buildScanQrArgs({ clipboard: true }),
+    {
+      ...runOpts,
+      timeoutMs: runOpts.timeoutMs ?? 25_000,
+    },
+  );
+}
+
+export function listCollection(
+  url: string,
+  opts: CollectionQueryOptions = {},
+  runOpts: RunCommandOptions = {},
+): Promise<CollectionResponse> {
+  return runLinkgetExecJson<CollectionResponse>(
+    buildCollectionArgs(url, opts),
+    {
+      ...runOpts,
+      timeoutMs: runOpts.timeoutMs ?? 45_000,
+    },
+  );
+}
+
+export function searchLibrary(
+  query: string,
+  filters: LibraryQueryFilters = {},
+  runOpts: RunCommandOptions = {},
+): Promise<LibrarySearchResponse> {
+  return runLinkgetExecJson<LibrarySearchResponse>(
+    buildLibrarySearchArgs(query, filters),
+    {
+      ...runOpts,
+      timeoutMs: runOpts.timeoutMs ?? 15_000,
+    },
+  );
+}
+
+export function getLibraryHistory(
+  filters: LibraryQueryFilters = {},
+  runOpts: RunCommandOptions = {},
+): Promise<LibrarySearchResponse> {
+  return runLinkgetExecJson<LibrarySearchResponse>(
+    buildLibraryHistoryArgs(filters),
+    {
+      ...runOpts,
+      timeoutMs: runOpts.timeoutMs ?? 15_000,
     },
   );
 }
