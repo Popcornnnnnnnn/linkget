@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"linkget-pan/internal/provider/mega"
 	"linkget-pan/internal/queue"
 )
 
@@ -208,3 +209,158 @@ func TestJSONRPCServerEndToEnd(t *testing.T) {
 		t.Fatalf("serve returned error: %v", err)
 	}
 }
+
+func TestJSONRPCAllSevenProvidersDispatch(t *testing.T) {
+	srv, err := newServer(t.TempDir(), queue.DefaultConfig(), io.Discard)
+	if err != nil {
+		t.Fatalf("newServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.queueMgr.Shutdown(ctx)
+	}()
+
+	call := func(method string, params any) rpcResponse {
+		t.Helper()
+		var rawParams json.RawMessage
+		if params != nil {
+			b, _ := json.Marshal(params)
+			rawParams = b
+		}
+		return srv.handleRequest(rpcRequest{
+			JSONRPC: "2.0",
+			ID:      json.RawMessage("1"),
+			Method:  method,
+			Params:  rawParams,
+		})
+	}
+
+	// 1. health lists all 8 providers.
+	h := call("health", nil)
+	if h.Error != nil {
+		t.Fatalf("health error: %+v", h.Error)
+	}
+	hMap := h.Result.(map[string]any)
+	provs := hMap["providers"].([]string)
+	if len(provs) != 8 {
+		t.Fatalf("expected 8 providers in health, got %v", provs)
+	}
+
+	// 2. list_providers returns offline capability catalog.
+	lp := call("list_providers", nil)
+	if lp.Error != nil {
+		t.Fatalf("list_providers error: %+v", lp.Error)
+	}
+	caps := lp.Result.(map[string]any)["providers"].([]ProviderCapability)
+	if len(caps) != 8 {
+		t.Fatalf("expected 8 provider capabilities, got %d", len(caps))
+	}
+
+	// 3. Mega parse_share (valid packed file key, never leaks raw key in response).
+	packedKey, err := mega.PackFileKey(
+		bytes.Repeat([]byte{0x11}, 16),
+		bytes.Repeat([]byte{0x22}, 8),
+		bytes.Repeat([]byte{0x33}, 8),
+	)
+	if err != nil {
+		t.Fatalf("PackFileKey: %v", err)
+	}
+	megaResp := call("parse_share", map[string]any{
+		"input": "https://mega.nz/file/AbCdEf12#" + packedKey,
+	})
+	if megaResp.Error != nil {
+		t.Fatalf("mega parse_share error: %+v", megaResp.Error)
+	}
+	megaRes := megaResp.Result.(map[string]any)
+	megaInfo := megaRes["mega"].(map[string]any)
+	if megaRes["provider"] != "mega" || megaInfo["id"] != "AbCdEf12" || megaInfo["key_valid"] != true {
+		t.Fatalf("unexpected mega parse_share: %+v", megaRes)
+	}
+	// Ensure raw secret key is not leaked in detected.passcode.
+	sanitizedBytes, _ := json.Marshal(megaRes["mega"])
+	if strings.Contains(string(sanitizedBytes), packedKey) {
+		t.Fatalf("mega secret key leaked in mega metadata")
+	}
+
+	// 4. PikPak parse_share with anonymous vs OAuth access classification.
+	ppAnon := call("parse_share", map[string]any{
+		"input": "https://mypikpak.com/s/VN123456?pwd=pass",
+		"sample_item": map[string]any{
+			"kind":             "video",
+			"duration_seconds": 90,
+		},
+	})
+	if ppAnon.Error != nil {
+		t.Fatalf("pikpak anon parse_share error: %+v", ppAnon.Error)
+	}
+	if ppAnon.Result.(map[string]any)["auth_required"] != false {
+		t.Fatalf("expected anonymous_direct for 90s PikPak video")
+	}
+	ppOAuth := call("parse_share", map[string]any{
+		"input": "https://mypikpak.com/s/VN123456",
+		"sample_item": map[string]any{
+			"kind":             "video",
+			"duration_seconds": 600,
+		},
+	})
+	if ppOAuth.Error != nil || ppOAuth.Result.(map[string]any)["auth_required"] != true {
+		t.Fatalf("expected requires_oauth for 600s PikPak video: %+v", ppOAuth)
+	}
+
+	// 5. Baidu, Quark, 123Pan offline parse_share + typed passcode/auth errors.
+	bdResp := call("parse_share", map[string]any{
+		"input": "https://pan.baidu.com/s/1abcDEF 提取码: xy12",
+	})
+	if bdResp.Error != nil || bdResp.Result.(map[string]any)["provider"] != "baidu" {
+		t.Fatalf("baidu parse_share failed: %+v", bdResp)
+	}
+	bdNeedAuth := call("parse_share", map[string]any{
+		"input":        "https://pan.baidu.com/s/1abcDEF 提取码: xy12",
+		"fetch_remote": true,
+	})
+	if bdNeedAuth.Error == nil || bdNeedAuth.Error.Code != errCodeAuthRequired {
+		t.Fatalf("expected errCodeAuthRequired for baidu fetch_remote without cookie, got %+v", bdNeedAuth.Error)
+	}
+	qkNeedPwd := call("parse_share", map[string]any{
+		"input":            "https://pan.quark.cn/s/9876543210ab",
+		"require_passcode": true,
+	})
+	if qkNeedPwd.Error == nil || qkNeedPwd.Error.Code != errCodePasscodeRequired {
+		t.Fatalf("expected errCodePasscodeRequired for quark missing passcode, got %+v", qkNeedPwd.Error)
+	}
+	p123Resp := call("parse_share", map[string]any{
+		"input": "https://www.123pan.com/s/ABCD-1234.html 提取码: 9988",
+	})
+	if p123Resp.Error != nil || p123Resp.Result.(map[string]any)["provider"] != "pan123" {
+		t.Fatalf("pan123 parse_share failed: %+v", p123Resp)
+	}
+
+	// 6. Telegram public link + saved shorthand + strict private-DM refusal.
+	tgPub := call("parse_share", map[string]any{
+		"input": "https://t.me/my_channel/42",
+	})
+	if tgPub.Error != nil || tgPub.Result.(map[string]any)["provider"] != "telegram" {
+		t.Fatalf("telegram public parse_share failed: %+v", tgPub)
+	}
+	tgSaved := call("parse_share", map[string]any{
+		"input": "saved",
+	})
+	if tgSaved.Error != nil || tgSaved.Result.(map[string]any)["provider"] != "telegram" {
+		t.Fatalf("telegram saved parse_share failed: %+v", tgSaved)
+	}
+	tgDM1 := call("parse_share", map[string]any{
+		"input":       "https://t.me/friend_user",
+		"dialog_kind": "private_dm",
+	})
+	if tgDM1.Error == nil || tgDM1.Error.Code != errCodePolicyRefused {
+		t.Fatalf("expected errCodePolicyRefused for telegram dialog_kind=private_dm, got %+v", tgDM1.Error)
+	}
+	tgDM2 := call("parse_share", map[string]any{
+		"input": "tg://user?id=123456",
+	})
+	if tgDM2.Error == nil || tgDM2.Error.Code != errCodePolicyRefused {
+		t.Fatalf("expected errCodePolicyRefused for tg://user?id=..., got %+v", tgDM2.Error)
+	}
+}
+

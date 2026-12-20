@@ -17,11 +17,15 @@ import unittest
 
 from linkget.pan_client import (
     DetectedLink,
+    PanAuthRequiredError,
     PanBinaryNotFoundError,
     PanClient,
     PanEvent,
+    PanPasscodeRequiredError,
+    PanPolicyRefusedError,
     PanTaskNotFoundError,
     PanUnsupportedLinkError,
+    ProviderCapability,
     build_pan_engine,
     decode_thunder_uri,
     detect_all_links_fallback,
@@ -334,6 +338,104 @@ class TestRealCompiledGoBinaryIntegration(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+    def test_real_go_binary_all_providers_health_list_detect_and_parse_share(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="linkget-pan-providers-") as tmp:
+            tmp_path = Path(tmp)
+            state_dir = tmp_path / "state"
+
+            # Build a valid 32-byte Mega packed file key (base64url without padding).
+            aes_key = bytes(range(1, 17))
+            nonce = bytes(range(17, 25))
+            meta_mac = bytes(range(25, 33))
+            tail16 = nonce + meta_mac
+            packed = bytes(aes_key[i] ^ tail16[i] for i in range(16)) + tail16
+            mega_key = base64.urlsafe_b64encode(packed).decode("ascii").rstrip("=")
+
+            infohash = "0123456789abcdef0123456789abcdef01234567"
+            thunder_magnet = "thunder://" + base64.b64encode(
+                f"AAmagnet:?xt=urn:btih:{infohash}&dn=ClipZZ".encode()
+            ).decode()
+
+            with PanClient(binary_path=self._binary_path, state_dir=state_dir) as client:
+                # 1. health reports all 8 supported providers
+                health = client.health()
+                self.assertEqual(
+                    health["providers"],
+                    ["baidu", "quark", "pan123", "mega", "pikpak", "telegram", "torrent", "direct"],
+                )
+
+                # 2. list_providers returns structured offline capability catalog
+                providers = client.list_providers()
+                self.assertEqual(len(providers), 8)
+                self.assertTrue(all(isinstance(p, ProviderCapability) for p in providers))
+                by_name = {p.name: p for p in providers}
+                self.assertEqual(by_name["quark"].checksum_algorithms, ("crc64-ecma",))
+                self.assertEqual(by_name["mega"].checksum_algorithms, ("mega-aes-ctr-mac",))
+                self.assertTrue(by_name["baidu"].supports_staging_proof)
+                self.assertTrue(by_name["telegram"].auth_required)
+
+                # 3. detect_link across Baidu, Quark, 123Pan, Mega, PikPak, Magnet, Thunder, Telegram
+                detect_cases = [
+                    ("https://pan.baidu.com/s/1abcXYZ 提取码: xy12", "baidu", "xy12"),
+                    ("https://pan.quark.cn/s/feed1234?pwd=QWER", "quark", "QWER"),
+                    ("https://www.123pan.com/s/ABCD-9999.html 提取码: 7788", "123pan", "7788"),
+                    (f"https://mega.nz/file/FileId01#{mega_key}", "mega", mega_key),
+                    ("https://mypikpak.com/s/VN123456?pwd=pass", "pikpak", "pass"),
+                    (f"magnet:?xt=urn:btih:{infohash}&dn=Ubuntu", "magnet", ""),
+                    (thunder_magnet, "magnet", ""),
+                    ("https://t.me/public_chan/88", "telegram", ""),
+                ]
+                for raw, want_prov, want_pwd in detect_cases:
+                    det = client.detect_link(raw)
+                    assert isinstance(det, DetectedLink)
+                    self.assertEqual(det.provider, want_prov)
+                    if want_pwd:
+                        self.assertEqual(det.passcode, want_pwd)
+
+                # 4. parse_share: Mega offline URL parse (key validated, raw key not echoed in mega metadata)
+                mega_parsed = client.parse_share(f"https://mega.nz/file/FileId01#{mega_key}")
+                self.assertEqual(mega_parsed["provider"], "mega")
+                self.assertEqual(mega_parsed["mega"]["id"], "FileId01")
+                self.assertTrue(mega_parsed["mega"]["key_valid"])
+                self.assertNotIn(mega_key, json.dumps(mega_parsed["mega"]))
+
+                # 5. parse_share: PikPak access classification (short video vs long video)
+                pp_short = client.parse_share(
+                    "https://mypikpak.com/s/VN123456",
+                    sample_item={"kind": "video", "duration_seconds": 60},
+                )
+                self.assertEqual(pp_short["pikpak"]["access_mode"], "anonymous_direct")
+                self.assertFalse(pp_short["auth_required"])
+                pp_long = client.parse_share(
+                    "https://mypikpak.com/s/VN123456",
+                    sample_item={"kind": "video", "duration_seconds": 300},
+                )
+                self.assertEqual(pp_long["pikpak"]["access_mode"], "requires_oauth")
+                self.assertTrue(pp_long["auth_required"])
+
+                # 6. parse_share: Baidu / Quark / 123Pan offline + typed auth/passcode errors
+                self.assertEqual(
+                    client.parse_share("https://www.123pan.com/s/ABCD-9999.html 提取码: 7788")["provider"],
+                    "pan123",
+                )
+                with self.assertRaises(PanPasscodeRequiredError):
+                    client.parse_share("https://pan.quark.cn/s/feed1234", require_passcode=True)
+                with self.assertRaises(PanAuthRequiredError):
+                    client.parse_share("https://pan.baidu.com/s/1abcXYZ 提取码: xy12", fetch_remote=True)
+
+                # 7. parse_share: Telegram link parse + strict private-DM refusal!
+                tg_ok = client.parse_share("https://t.me/c/123456789/42")
+                self.assertEqual(tg_ok["provider"], "telegram")
+                self.assertEqual(tg_ok["telegram"]["kind"], "private_channel")
+                self.assertEqual(tg_ok["telegram"]["internal_id"], 123456789)
+                self.assertTrue(tg_ok["policy"]["private_dm_refused"])
+                self.assertTrue(tg_ok["policy"]["ipv4_only"])
+
+                with self.assertRaises(PanPolicyRefusedError):
+                    client.parse_share("https://t.me/friend_handle", dialog_kind="private_dm")
+                with self.assertRaises(PanPolicyRefusedError):
+                    client.parse_share("tg://user?id=999999")
 
 
 if __name__ == "__main__":

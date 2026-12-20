@@ -59,6 +59,51 @@ class PanUnsupportedLinkError(PanRPCError):
     """Raised when an input string cannot be recognized as a supported link."""
 
 
+class PanAuthRequiredError(PanRPCError):
+    """Raised when a provider requires authentication/API credentials."""
+
+
+class PanPasscodeRequiredError(PanRPCError):
+    """Raised when a share requires a valid extraction passcode."""
+
+
+class PanPolicyRefusedError(PanRPCError):
+    """Raised when a request is refused by safety/privacy policy (e.g., Telegram private DM)."""
+
+
+@dataclass(frozen=True)
+class ProviderCapability:
+    """Offline capability and auth requirement summary for a pan-engine provider."""
+
+    name: str
+    display_name: str
+    kind: str
+    auth_mode: str
+    auth_required: bool
+    anonymous_supported: bool
+    supports_passcode: bool
+    supports_selective_files: bool
+    supports_staging_proof: bool
+    checksum_algorithms: tuple[str, ...] = ()
+    notes: str = ""
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> "ProviderCapability":
+        return cls(
+            name=str(payload.get("name", "")),
+            display_name=str(payload.get("display_name", "")),
+            kind=str(payload.get("kind", "")),
+            auth_mode=str(payload.get("auth_mode", "")),
+            auth_required=bool(payload.get("auth_required", False)),
+            anonymous_supported=bool(payload.get("anonymous_supported", False)),
+            supports_passcode=bool(payload.get("supports_passcode", False)),
+            supports_selective_files=bool(payload.get("supports_selective_files", False)),
+            supports_staging_proof=bool(payload.get("supports_staging_proof", False)),
+            checksum_algorithms=tuple(payload.get("checksum_algorithms") or ()),
+            notes=str(payload.get("notes", "")),
+        )
+
+
 @dataclass(frozen=True)
 class DetectedLink:
     """Normalized representation of a detected cloud/torrent/telegram/HTTP link."""
@@ -892,6 +937,12 @@ class PanClient:
                 raise PanTaskNotFoundError(code, message, data)
             if code == -32002:
                 raise PanUnsupportedLinkError(code, message, data)
+            if code == -32003:
+                raise PanAuthRequiredError(code, message, data)
+            if code == -32004:
+                raise PanPasscodeRequiredError(code, message, data)
+            if code == -32005:
+                raise PanPolicyRefusedError(code, message, data)
             raise PanRPCError(code, message, data)
 
         return resp.get("result")
@@ -900,6 +951,10 @@ class PanClient:
 
     def health(self, *, timeout: float | None = None) -> dict[str, Any]:
         return dict(self.call("health", timeout=timeout) or {})
+
+    def list_providers(self, *, timeout: float | None = None) -> list[ProviderCapability]:
+        res = self.call("list_providers", timeout=timeout) or {}
+        return [ProviderCapability.from_dict(item) for item in res.get("providers") or []]
 
     def detect_link(self, input_text: str, *, all_links: bool = False) -> DetectedLink | list[DetectedLink]:
         res = self.call("detect_link", {"input": input_text, "all": all_links})
@@ -912,12 +967,19 @@ class PanClient:
         input_text: str,
         *,
         passcode: str = "",
+        fetch_remote: bool = False,
+        require_passcode: bool = False,
         enable_http_tracker_supplement: bool = False,
         udp_blocked: bool = False,
         supplement_trackers: list[str] | None = None,
+        dialog_kind: str = "",
+        sample_item: dict[str, Any] | None = None,
+        extra_params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "input": input_text,
+            "fetch_remote": fetch_remote,
+            "require_passcode": require_passcode,
             "enable_http_tracker_supplement": enable_http_tracker_supplement,
             "udp_blocked": udp_blocked,
         }
@@ -925,6 +987,12 @@ class PanClient:
             params["passcode"] = passcode
         if supplement_trackers:
             params["supplement_trackers"] = list(supplement_trackers)
+        if dialog_kind:
+            params["dialog_kind"] = dialog_kind
+        if sample_item:
+            params["sample_item"] = dict(sample_item)
+        if extra_params:
+            params.update(extra_params)
         return dict(self.call("parse_share", params) or {})
 
     def start_download(
@@ -1096,17 +1164,21 @@ def detect_link_smart(text: str, *, client: PanClient | None = None) -> Detected
 
 __all__ = [
     "DetectedLink",
+    "PanAuthRequiredError",
     "PanBinaryNotFoundError",
     "PanClient",
     "PanConfig",
     "PanEngineError",
     "PanEvent",
+    "PanPasscodeRequiredError",
+    "PanPolicyRefusedError",
     "PanProcessError",
     "PanRPCError",
     "PanTask",
     "PanTaskNotFoundError",
     "PanTimeoutError",
     "PanUnsupportedLinkError",
+    "ProviderCapability",
     "build_pan_engine",
     "decode_thunder_uri",
     "default_pan_binary_cache_path",
