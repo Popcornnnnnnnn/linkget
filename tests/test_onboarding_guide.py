@@ -245,6 +245,114 @@ class WeixinYuanbaoBrowserLoginTests(unittest.TestCase):
             self.assertFalse(result.ok)
             self.assertFalse(result.has_hy_token)
 
+    def test_live_cdp_polling_auto_closes_macos_browser_and_saves_three_cookie_bundle(self):
+        class _NeverExitSession:
+            """Simulates macOS Chrome staying alive even after the user clicks red ×."""
+
+            def __init__(self):
+                self.browser = "chrome"
+                self.cdp_port = 19222
+                self.closed = False
+
+            def is_running(self) -> bool:
+                return not self.closed
+
+            def close(self, grace_seconds: float = 2.0) -> None:
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store_dir = Path(tmp) / "secrets"
+            kp = secure_store.MemoryKeyProvider()
+            session = _NeverExitSession()
+            ticks = [0.0]
+            poll_count = [0]
+
+            def fake_live_read(domains, *, cdp_port=None, browser=None):
+                self.assertEqual(cdp_port, 19222)
+                poll_count[0] += 1
+                if poll_count[0] < 3:
+                    return []
+                return [
+                    isolated_browser.BrowserCookie(name="hy_token", value="tok_live_99", domain=".yuanbao.tencent.com", http_only=True, secure=True),
+                    isolated_browser.BrowserCookie(name="hy_user", value="user_live_88", domain=".yuanbao.tencent.com", secure=True),
+                    isolated_browser.BrowserCookie(name="hy_source", value="web", domain=".yuanbao.tencent.com", secure=True),
+                ]
+
+            def fail_post_close_read(*args, **kwargs):
+                raise AssertionError("Post-close headless read should not run when live CDP already captured the bundle")
+
+            def fake_sleep(dt):
+                ticks[0] += dt
+
+            res = og.login_weixin_yuanbao_browser(
+                secret_store_root=store_dir,
+                key_provider=kp,
+                launch_fn=lambda url, **kw: session,
+                live_read_cookies_fn=fake_live_read,
+                read_cookies_fn=fail_post_close_read,
+                sleep_fn=fake_sleep,
+                monotonic_fn=lambda: ticks[0],
+                poll_interval=1.2,
+                timeout_seconds=60.0,
+                lang="en",
+            )
+
+            self.assertTrue(res.ok)
+            self.assertTrue(session.closed)
+            self.assertEqual(poll_count[0], 3)
+            self.assertTrue(res.has_hy_token)
+            self.assertTrue(res.has_hy_user)
+            self.assertTrue(res.has_hy_source)
+            self.assertNotIn("tok_live_99", json.dumps(res.to_dict()))
+            self.assertNotIn("user_live_88", json.dumps(res.to_dict()))
+
+            bundle = og.load_weixin_yuanbao_cookies(secret_store_root=store_dir, key_provider=kp)
+            self.assertEqual(
+                bundle,
+                {"hy_token": "tok_live_99", "hy_user": "user_live_88", "hy_source": "web"},
+            )
+            # Also verify raw decrypted payload includes cookie_header
+            store = secure_store.SecretStore(store_dir, key_provider=kp)
+            raw_record = json.loads(store.load_secret(og.WEIXIN_YUANBAO_SECRET_NAME).decode("utf-8"))
+            self.assertEqual(raw_record["cookie_header"], "hy_token=tok_live_99; hy_user=user_live_88; hy_source=web")
+            self.assertEqual(raw_record["cookies"], bundle)
+
+    def test_import_weixin_yuanbao_from_profile_without_reopening_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store_dir = Path(tmp) / "secrets"
+            kp = secure_store.MemoryKeyProvider()
+
+            ok_res = og.import_weixin_yuanbao_from_profile(
+                browser="chrome",
+                secret_store_root=store_dir,
+                key_provider=kp,
+                read_cookies_fn=lambda domains, **kw: [
+                    isolated_browser.BrowserCookie(name="hy_token", value="imp_tok_1", domain="yuanbao.tencent.com"),
+                    isolated_browser.BrowserCookie(name="hy_user", value="imp_user_2", domain="yuanbao.tencent.com"),
+                    isolated_browser.BrowserCookie(name="hy_source", value="web", domain="yuanbao.tencent.com"),
+                ],
+                lang="en",
+            )
+            self.assertTrue(ok_res.ok)
+            self.assertTrue(ok_res.has_hy_token)
+            self.assertTrue(ok_res.has_hy_user)
+            self.assertTrue(ok_res.has_hy_source)
+            self.assertEqual(
+                og.load_weixin_yuanbao_cookies(secret_store_root=store_dir, key_provider=kp),
+                {"hy_token": "imp_tok_1", "hy_user": "imp_user_2", "hy_source": "web"},
+            )
+
+            empty_res = og.import_weixin_yuanbao_from_profile(
+                browser="chrome",
+                secret_store_root=Path(tmp) / "empty_secrets",
+                key_provider=kp,
+                read_cookies_fn=lambda domains, **kw: [],
+                lang="zh",
+            )
+            self.assertFalse(empty_res.ok)
+            self.assertFalse(empty_res.has_hy_token)
+            self.assertEqual(empty_res.diagnosis["code"], "weixin_hy_token_missing")  # type: ignore[index]
+
 
 class TelegramAndGDriveValidationTests(unittest.TestCase):
     def test_telegram_credential_validation_and_encrypted_storage(self):
@@ -735,7 +843,7 @@ class HumanErrorDoctorTests(unittest.TestCase):
             ("yt-dlp: No space left on device", "disk_space_or_permission", "linkget config --folder ~/Downloads"),
             ("yt-dlp: HTTP Error 429: Too Many Requests", "generic_rate_limit", None),
             ("yt-dlp: Video unavailable (404)", "media_unavailable_or_deleted", None),
-            ("Please update yt-dlp to the latest release", "ytdlp_outdated_extractor", "linkget engine update"),
+            ("Please update yt-dlp to the latest release", "ytdlp_outdated_extractor", "linkget upgrade --engines"),
         ]
         for err, expected_code, expected_cmd in cases:
             diag = og.explain_error_for_human(err, lang="en")

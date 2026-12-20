@@ -16,8 +16,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 DEFAULT_YUANBAO_BASE = "https://yuanbao.tencent.com"
 DEFAULT_CHANNELS_BASE = "https://channels.weixin.qq.com"
-YUANBAO_PARSE_PATH = "/api/parse"
+YUANBAO_PARSE_PATH = "/api/weixin/get_parse_result"
 CHANNELS_FEED_INFO_PATH = "/finder-preview/api/feed/get_feed_info"
+CHANNELS_FEED_REFERER_PATH = "/finder-preview/pages/feed"
 
 ALLOWED_API_HOSTS: frozenset[str] = frozenset(
     {"yuanbao.tencent.com", "channels.weixin.qq.com"}
@@ -41,7 +42,7 @@ _COOKIE_HEADER_RE = re.compile(
     r"(?i)\b(authorization|proxy-authorization|set-cookie|cookie)\s*[:=]\s*[^\r\n]+"
 )
 _SECRET_KV_RE = re.compile(
-    r"(?i)\b(hy_token|access_token|refresh_token|auth_token|token|objectNonceId|object_nonce_id|nonce_id|nid|decodeKey|decode_key|sign|signature|key)\s*[:=]\s*[^\s&;,\"'}\]]+"
+    r"(?i)\b(hy_token|hy_user|hy_source|generalToken|general_token|access_token|refresh_token|auth_token|token|objectNonceId|object_nonce_id|nonce_id|nid|decodeKey|decode_key|sign|signature|key)\s*[:=]\s*[^\s&;,\"'}\]]+"
 )
 _AUTH_ERROR_CODES = frozenset({401, 403, -401, -403, 10001, 20001, 40001})
 _NOT_FOUND_ERROR_CODES = frozenset({404, -404, -4000, -4001, 40004, 100001})
@@ -70,6 +71,7 @@ _NOT_FOUND_KEYWORDS = (
 __all__ = [
     "ALLOWED_API_HOSTS",
     "CHANNELS_FEED_INFO_PATH",
+    "CHANNELS_FEED_REFERER_PATH",
     "ChannelsApiError",
     "ChannelsAuthRequiredError",
     "ChannelsError",
@@ -117,6 +119,7 @@ class ChannelsUrlInfo:
     object_id: str | None = None
     object_nonce_id: str | None = None
     export_id: str | None = None
+    general_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,10 @@ class ChannelsFeed:
     video_formats: tuple[ChannelsVideoFormat, ...]
     canonical_url: str
     share_code: str | None = None
+    like_count_fmt: str | None = None
+    fav_count_fmt: str | None = None
+    comment_count_fmt: str | None = None
+    forward_count_fmt: str | None = None
 
 
 class _NoRedirectHandler(HTTPRedirectHandler):
@@ -237,7 +244,8 @@ def parse_channels_url(url: str) -> ChannelsUrlInfo:
         share_code = _first_query(query_map, "sph", "share_code", "shareCode")
         object_id = _first_query(query_map, "oid", "objectId", "object_id")
         object_nonce_id = _first_query(query_map, "nid", "objectNonceId", "object_nonce_id", "nonce_id")
-        export_id = _first_query(query_map, "exportId", "export_id") or match.group(1)
+        export_id = _first_query(query_map, "eid", "exportId", "export_id") or match.group(1)
+        general_token = _first_query(query_map, "token", "generalToken", "general_token")
         if not share_code and not (object_id and object_nonce_id) and not export_id:
             raise ValueError("WeChat Channels URL does not identify a feed.")
         canonical = urlunsplit(("https", "channels.weixin.qq.com", parsed.path.rstrip("/") or "/", "", ""))
@@ -248,6 +256,7 @@ def parse_channels_url(url: str) -> ChannelsUrlInfo:
             object_id=object_id,
             object_nonce_id=object_nonce_id,
             export_id=export_id,
+            general_token=general_token,
         )
 
     raise ValueError("URL host is not a supported WeChat Channels domain.")
@@ -348,17 +357,61 @@ def _validate_media_url(url: Any, *, allow_loopback: bool = False) -> str | None
     return raw
 
 
+def _validate_cookie_value(name: str, value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned or _has_control_chars(cleaned) or ";" in cleaned or any(ch.isspace() for ch in cleaned):
+        raise ChannelsAuthRequiredError(
+            f"Provided Yuanbao {name} cookie contains invalid characters."
+        )
+    return cleaned
+
+
 def _validate_hy_token(hy_token: str | None) -> str:
     if hy_token is None or not isinstance(hy_token, str) or not hy_token.strip():
         raise ChannelsAuthRequiredError(
             "WeChat Channels share-code resolution requires a caller-supplied Yuanbao hy_token cookie."
         )
-    token = hy_token.strip()
-    if _has_control_chars(token) or ";" in token or " " in token:
-        raise ChannelsAuthRequiredError(
-            "Provided Yuanbao hy_token cookie contains invalid characters."
-        )
-    return token
+    return _validate_cookie_value("hy_token", hy_token)
+
+
+def _build_yuanbao_cookie_header(
+    hy_token: str | Mapping[str, Any] | None,
+    *,
+    hy_user: str | None = None,
+    hy_source: str | None = None,
+    cookies: Mapping[str, Any] | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Build Yuanbao Cookie header containing hy_token plus hy_user/hy_source when supplied."""
+    merged: dict[str, str] = {}
+    if isinstance(cookies, Mapping):
+        for k, v in cookies.items():
+            if isinstance(k, str) and isinstance(v, str) and v.strip():
+                merged[k.strip()] = v.strip()
+    if isinstance(hy_token, Mapping):
+        for k, v in hy_token.items():
+            if isinstance(k, str) and isinstance(v, str) and v.strip():
+                merged[k.strip()] = v.strip()
+        raw_token: str | None = merged.get("hy_token")
+    else:
+        raw_token = hy_token if hy_token is not None else merged.get("hy_token")
+
+    token = _validate_hy_token(raw_token)
+    parts = [f"hy_token={token}"]
+    secrets_list = [token]
+
+    raw_user = hy_user if hy_user is not None else merged.get("hy_user")
+    if isinstance(raw_user, str) and raw_user.strip():
+        user_val = _validate_cookie_value("hy_user", raw_user)
+        parts.append(f"hy_user={user_val}")
+        secrets_list.append(user_val)
+
+    raw_source = hy_source if hy_source is not None else merged.get("hy_source")
+    if isinstance(raw_source, str) and raw_source.strip():
+        source_val = _validate_cookie_value("hy_source", raw_source)
+        parts.append(f"hy_source={source_val}")
+        secrets_list.append(source_val)
+
+    return "; ".join(parts), tuple(secrets_list)
 
 
 def _build_default_opener() -> Any:
@@ -520,24 +573,36 @@ def compute_stable_dedup_id(
 def exchange_share_code(
     share_code: str,
     *,
-    hy_token: str | None,
+    hy_token: str | Mapping[str, Any] | None = None,
+    hy_user: str | None = None,
+    hy_source: str | None = None,
+    cookies: Mapping[str, Any] | None = None,
     opener: Any | None = None,
     yuanbao_base_url: str = DEFAULT_YUANBAO_BASE,
     allow_loopback: bool = False,
     timeout: float = 20.0,
 ) -> tuple[str, str]:
-    """Exchange a ``/sph/<share_code>`` ID for ``(object_id, object_nonce_id)`` via Yuanbao."""
+    """Exchange a ``/sph/<share_code>`` ID for ``(export_id, general_token)`` via Yuanbao."""
     if not isinstance(share_code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{4,64}", share_code.strip()):
         raise ValueError("Invalid WeChat Channels share code.")
     code = share_code.strip()
-    token = _validate_hy_token(hy_token)
+    cookie_header, secrets_tuple = _build_yuanbao_cookie_header(
+        hy_token,
+        hy_user=hy_user,
+        hy_source=hy_source,
+        cookies=cookies,
+    )
 
     endpoint = f"{yuanbao_base_url.rstrip('/')}{YUANBAO_PARSE_PATH}"
     data = _post_json(
         endpoint,
-        {"url": f"https://weixin.qq.com/sph/{code}", "shareCode": code},
+        {
+            "type": "video_channel_url",
+            "url": f"https://weixin.qq.com/sph/{code}",
+            "scene": 1,
+        },
         headers={
-            "Cookie": f"hy_token={token}",
+            "Cookie": cookie_header,
             "Origin": yuanbao_base_url.rstrip("/"),
             "Referer": f"{yuanbao_base_url.rstrip('/')}/",
         },
@@ -545,23 +610,41 @@ def exchange_share_code(
         allow_loopback=allow_loopback,
         timeout=timeout,
         expected_hosts=frozenset({"yuanbao.tencent.com"}),
-        secrets=(token,),
+        secrets=secrets_tuple,
     )
-    _check_api_error(data, source="Yuanbao", secrets=(token,))
+    _check_api_error(data, source="Yuanbao", secrets=secrets_tuple)
 
     inner = data.get("data") if isinstance(data.get("data"), Mapping) else data
-    object_id = _extract_nonempty_str(inner, "objectId", "object_id", "oid", "exportId", "export_id")
-    nonce_id = _extract_nonempty_str(inner, "objectNonceId", "object_nonce_id", "nonce_id", "nid")
-    if not object_id or not nonce_id:
-        raise ChannelsApiError(
-            "Yuanbao parse response did not include objectId and objectNonceId."
+
+    # Primary live Yuanbao response: data.playable_url?token=...&eid=...
+    playable_url = _extract_nonempty_str(inner, "playable_url", "playableUrl")
+    export_id: str | None = None
+    general_token: str | None = None
+    if playable_url:
+        parsed_playable = urlsplit(playable_url)
+        query_map = parse_qs(parsed_playable.query, keep_blank_values=False)
+        general_token = _first_query(query_map, "token", "generalToken", "general_token")
+        export_id = _first_query(query_map, "eid", "exportId", "export_id")
+
+    if not export_id:
+        export_id = _extract_nonempty_str(
+            inner, "wx_export_id", "exportId", "export_id", "objectId", "object_id", "oid"
         )
-    return object_id, nonce_id
+    if not general_token:
+        general_token = _extract_nonempty_str(
+            inner, "generalToken", "general_token", "token", "objectNonceId", "object_nonce_id", "nonce_id", "nid"
+        )
+
+    if not export_id or not general_token:
+        raise ChannelsApiError(
+            "Yuanbao parse response did not include playable_url (eid and token)."
+        )
+    return export_id, general_token
 
 
 def fetch_feed_info(
-    object_id: str,
-    object_nonce_id: str,
+    export_id: str,
+    general_token: str,
     *,
     opener: Any | None = None,
     channels_base_url: str = DEFAULT_CHANNELS_BASE,
@@ -569,28 +652,29 @@ def fetch_feed_info(
     timeout: float = 20.0,
 ) -> dict[str, Any]:
     """Query ``channels.weixin.qq.com/finder-preview/api/feed/get_feed_info``."""
-    if not isinstance(object_id, str) or not object_id.strip():
-        raise ValueError("object_id must be a non-empty string.")
-    if not isinstance(object_nonce_id, str) or not object_nonce_id.strip():
-        raise ValueError("object_nonce_id must be a non-empty string.")
+    if not isinstance(export_id, str) or not export_id.strip():
+        raise ValueError("export_id must be a non-empty string.")
+    if not isinstance(general_token, str) or not general_token.strip():
+        raise ValueError("general_token must be a non-empty string.")
 
-    oid = object_id.strip()
-    nid = object_nonce_id.strip()
-    endpoint = f"{channels_base_url.rstrip('/')}{CHANNELS_FEED_INFO_PATH}"
+    eid = export_id.strip()
+    token = general_token.strip()
+    base = channels_base_url.rstrip("/")
+    endpoint = f"{base}{CHANNELS_FEED_INFO_PATH}"
     data = _post_json(
         endpoint,
-        {"objectId": oid, "objectNonceId": nid},
+        {"baseReq": {"generalToken": token}, "exportId": eid},
         headers={
-            "Origin": channels_base_url.rstrip("/"),
-            "Referer": f"{channels_base_url.rstrip('/')}/",
+            "Origin": base,
+            "Referer": f"{base}{CHANNELS_FEED_REFERER_PATH}",
         },
         opener=opener,
         allow_loopback=allow_loopback,
         timeout=timeout,
         expected_hosts=frozenset({"channels.weixin.qq.com"}),
-        secrets=(nid,),
+        secrets=(token,),
     )
-    _check_api_error(data, source="WeChat Channels", secrets=(nid,))
+    _check_api_error(data, source="WeChat Channels", secrets=(token,))
     return data
 
 
@@ -746,6 +830,163 @@ def _parse_photo_items(
     return photos
 
 
+def _parse_feed_info_videos(
+    feed_info: Mapping[str, Any], *, allow_loopback: bool
+) -> list[ChannelsVideoFormat]:
+    """Extract h264VideoInfo, h265VideoInfo, and videoUrl fallback from live feedInfo."""
+    candidates: list[ChannelsVideoFormat] = []
+    seen_urls: set[str] = set()
+
+    def _add_candidate(
+        raw_url: Any,
+        *,
+        format_id: str,
+        codec: str,
+        width: int | None = None,
+        height: int | None = None,
+        bitrate_kbps: int | None = None,
+        filesize_bytes: int | None = None,
+        file_format: str | None = None,
+        decode_key: str | None = None,
+    ) -> None:
+        safe_url = _validate_media_url(raw_url, allow_loopback=allow_loopback)
+        if not safe_url or safe_url in seen_urls:
+            return
+        seen_urls.add(safe_url)
+        candidates.append(
+            ChannelsVideoFormat(
+                url=safe_url,
+                format_id=format_id,
+                codec=codec,
+                width=width,
+                height=height,
+                bitrate_kbps=bitrate_kbps,
+                filesize_bytes=filesize_bytes,
+                file_format=file_format,
+                decode_key=decode_key,
+            )
+        )
+
+    def _parse_video_info_block(block: Any, *, default_codec: str, default_id: str) -> None:
+        if isinstance(block, str):
+            _add_candidate(block, format_id=default_id, codec=default_codec)
+            return
+        if not isinstance(block, Mapping):
+            return
+        raw_url = _extract_nonempty_str(block, "videoUrl", "video_url", "url")
+        url_token = _extract_nonempty_str(block, "urlToken", "url_token")
+        if raw_url and url_token:
+            raw_url = f"{raw_url}{url_token}"
+        bitrate_raw = _extract_positive_int(block, "videoBitrate", "bitrate", "bitRate")
+        bitrate_kbps = (
+            bitrate_raw // 1000
+            if bitrate_raw is not None and bitrate_raw >= 10_000
+            else bitrate_raw
+        )
+        file_format = _extract_nonempty_str(block, "fileFormat", "file_format", "format")
+        codec = _normalize_video_codec(
+            block.get("codingFormat"),
+            block.get("codec"),
+            file_format,
+            default_codec,
+        )
+        _add_candidate(
+            raw_url,
+            format_id=file_format or default_id,
+            codec=codec,
+            width=_extract_positive_int(block, "width"),
+            height=_extract_positive_int(block, "height"),
+            bitrate_kbps=bitrate_kbps,
+            filesize_bytes=_extract_positive_int(block, "fileSize", "file_size", "size"),
+            file_format=file_format,
+            decode_key=_extract_nonempty_str(block, "decodeKey", "decode_key"),
+        )
+
+    _parse_video_info_block(feed_info.get("h264VideoInfo"), default_codec="h264", default_id="h264")
+    _parse_video_info_block(feed_info.get("h265VideoInfo"), default_codec="h265", default_id="h265")
+
+    fallback_url = _extract_nonempty_str(feed_info, "videoUrl", "video_url")
+    if fallback_url:
+        bitrate_raw = _extract_positive_int(feed_info, "videoBitrate", "bitrate", "bitRate")
+        bitrate_kbps = (
+            bitrate_raw // 1000
+            if bitrate_raw is not None and bitrate_raw >= 10_000
+            else bitrate_raw
+        )
+        _add_candidate(
+            fallback_url,
+            format_id="video_default",
+            codec=_normalize_video_codec(feed_info.get("codingFormat"), feed_info.get("codec"), "h264"),
+            width=_extract_positive_int(feed_info, "width"),
+            height=_extract_positive_int(feed_info, "height"),
+            bitrate_kbps=bitrate_kbps,
+            filesize_bytes=_extract_positive_int(feed_info, "fileSize", "file_size", "size"),
+            file_format=_extract_nonempty_str(feed_info, "fileFormat", "file_format"),
+            decode_key=_extract_nonempty_str(feed_info, "decodeKey", "decode_key"),
+        )
+
+    codec_rank = {"h265": 2, "h264": 2, "av1": 1, "unknown": 0}
+    candidates.sort(
+        key=lambda f: (
+            f.height or 0,
+            f.width or 0,
+            f.bitrate_kbps or 0,
+            f.filesize_bytes or 0,
+            codec_rank.get(f.codec, 0),
+        ),
+        reverse=True,
+    )
+    return candidates
+
+
+def _parse_pic_info_items(
+    pic_info: Any, *, allow_loopback: bool
+) -> list[ChannelsPhotoItem]:
+    """Extract gallery photos from live feedInfo.picInfo (list of dicts/URLs or mapping)."""
+    if pic_info is None:
+        return []
+    entries: list[Any]
+    if isinstance(pic_info, list):
+        entries = pic_info
+    elif isinstance(pic_info, Mapping):
+        nested = pic_info.get("list") or pic_info.get("pics") or pic_info.get("images")
+        entries = nested if isinstance(nested, list) else [pic_info]
+    else:
+        return []
+
+    photos: list[ChannelsPhotoItem] = []
+    seen_urls: set[str] = set()
+    for entry in entries:
+        width: int | None = None
+        height: int | None = None
+        if isinstance(entry, str):
+            raw_url: str | None = entry
+        elif isinstance(entry, Mapping):
+            raw_url = _extract_nonempty_str(
+                entry, "url", "picUrl", "pic_url", "imgUrl", "img_url", "imageUrl", "image_url", "fullThumbUrl", "thumbUrl"
+            )
+            url_token = _extract_nonempty_str(entry, "urlToken", "url_token")
+            if raw_url and url_token:
+                raw_url = f"{raw_url}{url_token}"
+            width = _extract_positive_int(entry, "width")
+            height = _extract_positive_int(entry, "height")
+        else:
+            continue
+        safe_url = _validate_media_url(raw_url, allow_loopback=allow_loopback)
+        if not safe_url or safe_url in seen_urls:
+            continue
+        seen_urls.add(safe_url)
+        photos.append(
+            ChannelsPhotoItem(
+                index=len(photos) + 1,
+                url=safe_url,
+                width=width,
+                height=height,
+            )
+        )
+    return photos
+
+
 def parse_feed_payload(
     payload: Mapping[str, Any],
     *,
@@ -761,6 +1002,98 @@ def parse_feed_payload(
     data_node = root.get("data")
     if isinstance(data_node, Mapping):
         root = data_node
+
+    # Live finder-preview response: data.feedInfo + data.authorInfo (+ optional data.sceneInfo)
+    feed_info_node = root.get("feedInfo")
+    if isinstance(feed_info_node, Mapping):
+        author_node = root.get("authorInfo")
+        author_map: Mapping[str, Any] = author_node if isinstance(author_node, Mapping) else {}
+        scene_node = root.get("sceneInfo")
+        scene_map: Mapping[str, Any] = scene_node if isinstance(scene_node, Mapping) else {}
+
+        author = (
+            _extract_nonempty_str(author_map, "nickname", "name")
+            or _extract_nonempty_str(feed_info_node, "nickname", "author", "authorName")
+            or ""
+        )
+        author_id = (
+            _extract_nonempty_str(author_map, "username", "finderUsername", "id")
+            or _extract_nonempty_str(feed_info_node, "username", "authorId")
+        )
+        description = _extract_nonempty_str(feed_info_node, "description", "desc") or ""
+        explicit_title = _extract_nonempty_str(feed_info_node, "title")
+        title = explicit_title or (description.splitlines()[0].strip() if description else "")
+        created_at = _extract_positive_int(
+            feed_info_node, "createtime", "createTime", "created_at", "timestamp"
+        )
+        feed_id = (
+            _extract_nonempty_str(feed_info_node, "id", "objectId", "object_id", "exportId")
+            or share_code
+            or _extract_nonempty_str(scene_map, "dynamicExportId", "exportId")
+            or ""
+        )
+        dedup_id = compute_stable_dedup_id(
+            author_id or author,
+            created_at,
+            fallback_id=feed_id or canonical_url,
+        )
+        cover_url = _validate_media_url(
+            _extract_nonempty_str(feed_info_node, "coverUrl", "cover_url", "thumbUrl"),
+            allow_loopback=allow_loopback,
+        )
+        like_count_fmt = _extract_nonempty_str(feed_info_node, "likeCountFmt")
+        fav_count_fmt = _extract_nonempty_str(feed_info_node, "favCountFmt")
+        comment_count_fmt = _extract_nonempty_str(feed_info_node, "commentCountFmt")
+        forward_count_fmt = _extract_nonempty_str(feed_info_node, "forwardCountFmt")
+
+        media_type_int = _extract_positive_int(feed_info_node, "mediaType", "media_type")
+        photos = tuple(_parse_pic_info_items(feed_info_node.get("picInfo"), allow_loopback=allow_loopback))
+        video_formats = tuple(_parse_feed_info_videos(feed_info_node, allow_loopback=allow_loopback))
+
+        is_gallery = (media_type_int == 2 and bool(photos)) or (bool(photos) and not video_formats)
+        if is_gallery:
+            return ChannelsFeed(
+                feed_id=feed_id or dedup_id,
+                dedup_id=dedup_id,
+                title=title,
+                description=description,
+                author=author,
+                author_id=author_id,
+                created_at=created_at,
+                media_type="gallery",
+                cover_url=cover_url or photos[0].url,
+                photos=photos,
+                video_formats=(),
+                canonical_url=canonical_url,
+                share_code=share_code,
+                like_count_fmt=like_count_fmt,
+                fav_count_fmt=fav_count_fmt,
+                comment_count_fmt=comment_count_fmt,
+                forward_count_fmt=forward_count_fmt,
+            )
+        if not video_formats:
+            raise ChannelsApiError("WeChat Channels feedInfo contained no valid video or photo URLs.")
+        return ChannelsFeed(
+            feed_id=feed_id or dedup_id,
+            dedup_id=dedup_id,
+            title=title,
+            description=description,
+            author=author,
+            author_id=author_id,
+            created_at=created_at,
+            media_type="video",
+            cover_url=cover_url,
+            photos=(),
+            video_formats=video_formats,
+            canonical_url=canonical_url,
+            share_code=share_code,
+            like_count_fmt=like_count_fmt,
+            fav_count_fmt=fav_count_fmt,
+            comment_count_fmt=comment_count_fmt,
+            forward_count_fmt=forward_count_fmt,
+        )
+
+    # Legacy object/objectDesc/media fallback schema
     obj = root.get("object") or root.get("feed") or root
     if not isinstance(obj, Mapping):
         raise ChannelsApiError("WeChat Channels feed payload is missing the feed object.")
@@ -883,7 +1216,10 @@ def parse_feed_payload(
 def extract_channels_feed(
     url: str,
     *,
-    hy_token: str | None = None,
+    hy_token: str | Mapping[str, Any] | None = None,
+    hy_user: str | None = None,
+    hy_source: str | None = None,
+    cookies: Mapping[str, Any] | None = None,
     opener: Any | None = None,
     yuanbao_base_url: str = DEFAULT_YUANBAO_BASE,
     channels_base_url: str = DEFAULT_CHANNELS_BASE,
@@ -893,13 +1229,19 @@ def extract_channels_feed(
     """Resolve a WeChat Channels URL via the two-step public web API flow."""
     info = parse_channels_url(url)
 
-    object_id = info.object_id
-    object_nonce_id = info.object_nonce_id
-    if not (object_id and object_nonce_id):
-        if info.share_code:
-            object_id, object_nonce_id = exchange_share_code(
+    export_id = info.export_id
+    general_token = info.general_token
+    if not (export_id and general_token):
+        if info.object_id and info.object_nonce_id:
+            export_id = info.object_id
+            general_token = info.object_nonce_id
+        elif info.share_code:
+            export_id, general_token = exchange_share_code(
                 info.share_code,
                 hy_token=hy_token,
+                hy_user=hy_user,
+                hy_source=hy_source,
+                cookies=cookies,
                 opener=opener,
                 yuanbao_base_url=yuanbao_base_url,
                 allow_loopback=allow_loopback,
@@ -907,12 +1249,12 @@ def extract_channels_feed(
             )
         else:
             raise ChannelsApiError(
-                "Feed URL is missing objectNonceId and has no share code to exchange."
+                "Feed URL is missing generalToken/exportId and has no share code to exchange."
             )
 
     payload = fetch_feed_info(
-        object_id,
-        object_nonce_id,
+        export_id,
+        general_token,
         opener=opener,
         channels_base_url=channels_base_url,
         allow_loopback=allow_loopback,

@@ -143,7 +143,7 @@ _HEADER_LINE_RE = re.compile(
 )
 _EXTRA_SECRET_KV_RE = re.compile(
     r"(?i)\b("
-    r"hy_token|sessdata|bili_jct|dedeuserid|bduss|stoken|api_hash|"
+    r"hy_token|hy_user|hy_source|sessdata|bili_jct|dedeuserid|bduss|stoken|api_hash|"
     r"access_token|refresh_token|client_secret|auth_token|id_token|"
     r"code_verifier|password|passwd|secret|token|cookie|set-cookie|"
     r"authorization|proxy-authorization"
@@ -154,7 +154,7 @@ _URL_RE = re.compile(r"https?://[^\s<>'\"`]+", re.I)
 _MEGA_FRAGMENT_RE = re.compile(r"(https?://(?:www\.)?mega\.(?:nz|co\.nz)/[^\s#]+)#[^\s<>'\"`]+", re.I)
 _PROXY_AUTH_RE = re.compile(r"((?:https?|socks[45]h?)://)([^:@/\s]+):([^@/\s]+)@", re.I)
 _JSON_SECRET_RE = re.compile(
-    r'(?i)"(hy_token|api_hash|access_token|refresh_token|client_secret|sessdata|bduss|stoken|password|cookie|authorization)"\s*:\s*"[^"]*"'
+    r'(?i)"(hy_token|hy_user|hy_source|api_hash|access_token|refresh_token|client_secret|sessdata|bduss|stoken|password|cookie|authorization)"\s*:\s*"[^"]*"'
 )
 
 DIAGNOSIS_CODES: tuple[str, ...] = (
@@ -206,8 +206,11 @@ __all__ = [
     "detect_pan_engine_telegram_builtin",
     "explain_error_for_human",
     "get_setup_guide",
+    "import_weixin_yuanbao_from_profile",
     "list_setup_guides",
+    "load_gdrive_token",
     "load_telegram_credentials",
+    "load_weixin_yuanbao_cookies",
     "load_weixin_yuanbao_token",
     "login_weixin_yuanbao_browser",
     "normalize_lang",
@@ -939,6 +942,8 @@ class WeixinYuanbaoLoginResult:
     has_hy_token: bool
     message: str
     diagnosis: dict[str, Any] | None = None
+    has_hy_user: bool = False
+    has_hy_source: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -948,24 +953,173 @@ class WeixinYuanbaoLoginResult:
             "stored_path": self.stored_path,
             "cookie_count": self.cookie_count,
             "has_hy_token": self.has_hy_token,
+            "has_hy_user": self.has_hy_user,
+            "has_hy_source": self.has_hy_source,
             "message": self.message,
             "diagnosis": self.diagnosis,
         }
 
 
-def _extract_hy_token(cookies: Sequence[isolated_browser.BrowserCookie]) -> str | None:
+def _extract_named_cookie(
+    cookies: Sequence[isolated_browser.BrowserCookie], target_name: str
+) -> str | None:
     fallback: str | None = None
+    lowered = target_name.lower()
     for cookie in cookies:
         if not isinstance(cookie.name, str) or not isinstance(cookie.value, str):
             continue
         val = cookie.value.strip()
         if not val:
             continue
-        if cookie.name == "hy_token":
+        if cookie.name == target_name:
             return val
-        if cookie.name.lower() == "hy_token" and fallback is None:
+        if cookie.name.lower() == lowered and fallback is None:
             fallback = val
     return fallback
+
+
+def _extract_hy_token(cookies: Sequence[isolated_browser.BrowserCookie]) -> str | None:
+    return _extract_named_cookie(cookies, "hy_token")
+
+
+def _extract_yuanbao_cookie_bundle(
+    cookies: Sequence[isolated_browser.BrowserCookie],
+) -> dict[str, Any]:
+    hy_token = _extract_named_cookie(cookies, "hy_token")
+    hy_user = _extract_named_cookie(cookies, "hy_user")
+    hy_source = _extract_named_cookie(cookies, "hy_source")
+    cookie_map: dict[str, str] = {}
+    if hy_token:
+        cookie_map["hy_token"] = hy_token
+    if hy_user:
+        cookie_map["hy_user"] = hy_user
+    if hy_source:
+        cookie_map["hy_source"] = hy_source
+    cookie_header = "; ".join(f"{k}={v}" for k, v in cookie_map.items())
+    return {
+        "hy_token": hy_token,
+        "hy_user": hy_user,
+        "hy_source": hy_source,
+        "cookies": cookie_map,
+        "cookie_header": cookie_header,
+    }
+
+
+def _save_yuanbao_bundle(
+    bundle: Mapping[str, Any],
+    *,
+    cookies: Sequence[isolated_browser.BrowserCookie],
+    browser_name: str,
+    source: str,
+    secret_store: secure_store.SecretStore | None,
+    secret_store_root: str | Path | None,
+    key_provider: secure_store.KeyProvider | None,
+    secret_name: str,
+    chosen: str,
+    on_status: Callable[[str], None] | None,
+) -> WeixinYuanbaoLoginResult:
+    hy_token = bundle.get("hy_token")
+    hy_user = bundle.get("hy_user")
+    hy_source = bundle.get("hy_source")
+    cookie_map = dict(bundle.get("cookies") or {})
+    cookie_header = str(bundle.get("cookie_header") or "")
+
+    store = secret_store or secure_store.SecretStore(
+        secret_store_root or default_secret_store_root(),
+        key_provider=key_provider,
+    )
+    payload = {
+        "hy_token": hy_token,
+        "hy_user": hy_user,
+        "hy_source": hy_source,
+        "cookies": cookie_map,
+        "cookie_header": cookie_header,
+        "source": source,
+        "browser": browser_name,
+        "domain": "yuanbao.tencent.com",
+        "saved_at": int(time.time()),
+    }
+    stored_path = store.save_secret(
+        secret_name,
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+    )
+    msg = (
+        "已自动捕获腾讯元宝登录凭据并通过钥匙串加密保存！现在可直接下载微信视频号链接。"
+        if chosen == "zh"
+        else "Captured Tencent Yuanbao session bundle and saved it encrypted via Keychain! You can now download WeChat Channels links."
+    )
+    if on_status is not None:
+        on_status(msg)
+    return WeixinYuanbaoLoginResult(
+        ok=True,
+        browser=browser_name,
+        secret_name=secret_name,
+        stored_path=str(stored_path),
+        cookie_count=len(cookies),
+        has_hy_token=bool(hy_token),
+        message=msg,
+        diagnosis=None,
+        has_hy_user=bool(hy_user),
+        has_hy_source=bool(hy_source),
+    )
+
+
+def import_weixin_yuanbao_from_profile(
+    *,
+    browser: str = "auto",
+    profile_base_dir: str | Path | None = None,
+    secret_store: secure_store.SecretStore | None = None,
+    secret_store_root: str | Path | None = None,
+    key_provider: secure_store.KeyProvider | None = None,
+    secret_name: str = WEIXIN_YUANBAO_SECRET_NAME,
+    domains: Sequence[str] = ("yuanbao.tencent.com",),
+    lang: str = "zh",
+    read_cookies_fn: Callable[..., list[isolated_browser.BrowserCookie]] | None = None,
+    on_status: Callable[[str], None] | None = None,
+) -> WeixinYuanbaoLoginResult:
+    """Import and encrypt existing Yuanbao cookies from the isolated browser profile without opening a window."""
+    chosen = normalize_lang(lang)
+    cookie_reader = read_cookies_fn or isolated_browser.read_cookies_via_cdp
+    raw_cookies = list(
+        cookie_reader(
+            tuple(domains),
+            browser=browser,
+            profile_base_dir=profile_base_dir,
+        )
+    )
+    cookies = isolated_browser.filter_cookies_by_domains(raw_cookies, tuple(domains))
+    bundle = _extract_yuanbao_cookie_bundle(cookies)
+    if not bundle["hy_token"]:
+        diag = explain_error_for_human("weixin_hy_token_missing", url=YUANBAO_LOGIN_URL, lang=chosen)
+        msg = (
+            "隔离浏览器配置中尚未找到腾讯元宝登录态（hy_token），请运行 `linkget setup weixin` 扫码登录。"
+            if chosen == "zh"
+            else "No Tencent Yuanbao session (hy_token) found in the isolated browser profile. Run `linkget setup weixin` to sign in."
+        )
+        return WeixinYuanbaoLoginResult(
+            ok=False,
+            browser=browser,
+            secret_name=secret_name,
+            stored_path=None,
+            cookie_count=len(cookies),
+            has_hy_token=False,
+            message=msg,
+            diagnosis=diag.to_dict(),
+            has_hy_user=bool(bundle["hy_user"]),
+            has_hy_source=bool(bundle["hy_source"]),
+        )
+    return _save_yuanbao_bundle(
+        bundle,
+        cookies=cookies,
+        browser_name=browser,
+        source="isolated_browser_profile_import",
+        secret_store=secret_store,
+        secret_store_root=secret_store_root,
+        key_provider=key_provider,
+        secret_name=secret_name,
+        chosen=chosen,
+        on_status=on_status,
+    )
 
 
 def login_weixin_yuanbao_browser(
@@ -978,21 +1132,21 @@ def login_weixin_yuanbao_browser(
     secret_name: str = WEIXIN_YUANBAO_SECRET_NAME,
     login_url: str = YUANBAO_LOGIN_URL,
     domains: Sequence[str] = ("yuanbao.tencent.com",),
-    poll_interval: float = 1.0,
+    poll_interval: float = 1.2,
     timeout_seconds: float = 180.0,
     wait_for_close: bool = True,
     lang: str = "zh",
     launch_fn: Callable[..., isolated_browser.BrowserSession] | None = None,
     read_cookies_fn: Callable[..., list[isolated_browser.BrowserCookie]] | None = None,
+    live_read_cookies_fn: Callable[..., list[isolated_browser.BrowserCookie]] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
     monotonic_fn: Callable[[], float] | None = None,
     on_status: Callable[[str], None] | None = None,
 ) -> WeixinYuanbaoLoginResult:
-    """Open an isolated Yuanbao browser window, capture ``hy_token`` via CDP, and Keychain-encrypt it.
+    """Open an isolated Yuanbao browser window, poll live CDP cookies, save encrypted bundle, and auto-close.
 
-    Zero F12 required: user scans WeChat QR in the popup browser window and closes it.
-    All I/O boundaries (browser launch, CDP cookie read, key provider, clock) are injectable
-    for 100% offline testing.
+    Zero F12 required: polls the running isolated browser over loopback CDP every ~1.2s so
+    login succeeds and closes Chrome cleanly on macOS even if the user never presses Cmd+Q.
     """
     chosen = normalize_lang(lang)
     launcher = launch_fn or isolated_browser.launch_login_window
@@ -1005,8 +1159,8 @@ def login_weixin_yuanbao_browser(
             on_status(en_msg if chosen == "en" else zh_msg)
 
     _notify(
-        "正在打开腾讯元宝隔离登录窗口，请用微信扫码登录，完成后关闭该浏览器窗口...",
-        "Opening isolated Tencent Yuanbao window — scan the WeChat QR code, then close the window...",
+        "正在打开腾讯元宝隔离登录窗口，请用微信扫码登录；检测到登录态后将自动加密保存并关闭窗口...",
+        "Opening isolated Tencent Yuanbao window — scan the WeChat QR code; LinkGet will save and close it automatically...",
     )
     session = launcher(
         login_url,
@@ -1014,24 +1168,75 @@ def login_weixin_yuanbao_browser(
         profile_base_dir=profile_base_dir,
     )
     browser_name = getattr(session, "browser", browser)
+    cdp_port = getattr(session, "cdp_port", None)
+    live_cookies: list[isolated_browser.BrowserCookie] = []
+    live_bundle: dict[str, Any] | None = None
+    token_only_polls = 0
+
     try:
         if wait_for_close:
             deadline = clock() + max(0.0, float(timeout_seconds))
             while session.is_running() and clock() < deadline:
+                polled_raw: list[isolated_browser.BrowserCookie] | None = None
+                try:
+                    if live_read_cookies_fn is not None:
+                        polled_raw = list(
+                            live_read_cookies_fn(
+                                tuple(domains),
+                                cdp_port=cdp_port,
+                                browser=browser_name,
+                            )
+                        )
+                    elif read_cookies_fn is None and isinstance(cdp_port, int) and not isinstance(cdp_port, bool) and cdp_port > 0:
+                        polled_raw = list(
+                            isolated_browser.read_cookies_from_cdp_port(
+                                cdp_port,
+                                tuple(domains),
+                                timeout=2.0,
+                            )
+                        )
+                    elif read_cookies_fn is not None:
+                        polled_raw = list(
+                            read_cookies_fn(
+                                tuple(domains),
+                                browser=browser_name,
+                                profile_base_dir=profile_base_dir,
+                            )
+                        )
+                except (isolated_browser.CdpError, OSError, ValueError):
+                    polled_raw = None
+
+                if polled_raw:
+                    filtered = isolated_browser.filter_cookies_by_domains(polled_raw, tuple(domains))
+                    candidate_bundle = _extract_yuanbao_cookie_bundle(filtered)
+                    if candidate_bundle["hy_token"]:
+                        live_cookies = filtered
+                        live_bundle = candidate_bundle
+                        if candidate_bundle["hy_user"] and candidate_bundle["hy_source"]:
+                            break
+                        token_only_polls += 1
+                        if token_only_polls >= 2:
+                            break
+
                 sleeper(max(0.0, float(poll_interval)))
     finally:
         session.close()
 
-    raw_cookies = list(
-        cookie_reader(
-            tuple(domains),
-            browser=browser_name,
-            profile_base_dir=profile_base_dir,
+    if live_bundle is not None and live_bundle.get("hy_token"):
+        cookies = live_cookies
+        bundle = live_bundle
+    else:
+        raw_cookies = list(
+            cookie_reader(
+                tuple(domains),
+                browser=browser_name,
+                profile_base_dir=profile_base_dir,
+            )
         )
-    )
-    cookies = isolated_browser.filter_cookies_by_domains(raw_cookies, tuple(domains))
-    hy_token = _extract_hy_token(cookies)
-    if not hy_token:
+        cookies = isolated_browser.filter_cookies_by_domains(raw_cookies, tuple(domains))
+        bundle = _extract_yuanbao_cookie_bundle(cookies)
+
+    if not bundle["hy_token"]:
         diag = explain_error_for_human("weixin_hy_token_missing", url=login_url, lang=chosen)
         msg = (
             "未在元宝浏览器会话中检测到 hy_token，请确认已用微信完成扫码并进入主界面后再关闭窗口。"
@@ -1047,46 +1252,32 @@ def login_weixin_yuanbao_browser(
             has_hy_token=False,
             message=msg,
             diagnosis=diag.to_dict(),
+            has_hy_user=bool(bundle["hy_user"]),
+            has_hy_source=bool(bundle["hy_source"]),
         )
 
-    store = secret_store or secure_store.SecretStore(
-        secret_store_root or default_secret_store_root(),
+    return _save_yuanbao_bundle(
+        bundle,
+        cookies=cookies,
+        browser_name=browser_name,
+        source="isolated_browser_cdp",
+        secret_store=secret_store,
+        secret_store_root=secret_store_root,
         key_provider=key_provider,
-    )
-    payload = {
-        "hy_token": hy_token,
-        "source": "isolated_browser_cdp",
-        "browser": browser_name,
-        "domain": "yuanbao.tencent.com",
-        "saved_at": int(time.time()),
-    }
-    stored_path = store.save_secret(secret_name, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-    msg = (
-        "已自动捕获腾讯元宝 hy_token 并通过钥匙串加密保存！现在可直接下载微信视频号链接。"
-        if chosen == "zh"
-        else "Captured Tencent Yuanbao hy_token and saved it encrypted via Keychain! You can now download WeChat Channels links."
-    )
-    _notify(msg, msg)
-    return WeixinYuanbaoLoginResult(
-        ok=True,
-        browser=browser_name,
         secret_name=secret_name,
-        stored_path=str(stored_path),
-        cookie_count=len(cookies),
-        has_hy_token=True,
-        message=msg,
-        diagnosis=None,
+        chosen=chosen,
+        on_status=on_status,
     )
 
 
-def load_weixin_yuanbao_token(
+def load_weixin_yuanbao_cookies(
     *,
     secret_store: secure_store.SecretStore | None = None,
     secret_store_root: str | Path | None = None,
     key_provider: secure_store.KeyProvider | None = None,
     secret_name: str = WEIXIN_YUANBAO_SECRET_NAME,
-) -> str | None:
-    """Load the decrypted Yuanbao ``hy_token`` from ``SecretStore``, or ``None`` if absent."""
+) -> dict[str, str] | None:
+    """Load the decrypted Yuanbao cookie bundle (``hy_token``, ``hy_user``, ``hy_source``) from ``SecretStore``."""
     store = secret_store or secure_store.SecretStore(
         secret_store_root or default_secret_store_root(),
         key_provider=key_provider,
@@ -1098,11 +1289,39 @@ def load_weixin_yuanbao_token(
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if isinstance(parsed, Mapping):
-        token = parsed.get("hy_token")
-        if isinstance(token, str) and token.strip():
-            return token.strip()
-    return None
+    if not isinstance(parsed, Mapping):
+        return None
+    result: dict[str, str] = {}
+    nested = parsed.get("cookies")
+    if isinstance(nested, Mapping):
+        for key in ("hy_token", "hy_user", "hy_source"):
+            val = nested.get(key)
+            if isinstance(val, str) and val.strip():
+                result[key] = val.strip()
+    for key in ("hy_token", "hy_user", "hy_source"):
+        val = parsed.get(key)
+        if isinstance(val, str) and val.strip():
+            result[key] = val.strip()
+    if not result.get("hy_token"):
+        return None
+    return result
+
+
+def load_weixin_yuanbao_token(
+    *,
+    secret_store: secure_store.SecretStore | None = None,
+    secret_store_root: str | Path | None = None,
+    key_provider: secure_store.KeyProvider | None = None,
+    secret_name: str = WEIXIN_YUANBAO_SECRET_NAME,
+) -> str | None:
+    """Load the decrypted Yuanbao ``hy_token`` from ``SecretStore``, or ``None`` if absent."""
+    bundle = load_weixin_yuanbao_cookies(
+        secret_store=secret_store,
+        secret_store_root=secret_store_root,
+        key_provider=key_provider,
+        secret_name=secret_name,
+    )
+    return bundle.get("hy_token") if bundle else None
 
 
 def validate_telegram_credentials(api_id: str | int, api_hash: str) -> tuple[int, str]:
@@ -1435,6 +1654,28 @@ def save_gdrive_token(
         "scope": sanitized_record["scope"],
         "has_refresh_token": bool(sanitized_record["refresh_token"]),
     }
+
+
+def load_gdrive_token(
+    *,
+    secret_store: secure_store.SecretStore | None = None,
+    secret_store_root: str | Path | None = None,
+    key_provider: secure_store.KeyProvider | None = None,
+    secret_name: str = GDRIVE_TOKEN_SECRET_NAME,
+) -> dict[str, Any] | None:
+    """Load decrypted Google Drive OAuth token payload from ``SecretStore``, or ``None`` if absent."""
+    store = secret_store or secure_store.SecretStore(
+        secret_store_root or default_secret_store_root(),
+        key_provider=key_provider,
+    )
+    raw = store.load_secret(secret_name)
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return dict(parsed) if isinstance(parsed, Mapping) else None
 
 
 _TOOL_SPECS: tuple[tuple[str, bool, LocalizedText, str], ...] = (
@@ -2642,15 +2883,15 @@ def explain_error_for_human(
             ),
             steps=(
                 LocalizedText(
-                    zh="运行 `linkget engine update` 一键更新内置提取引擎（自动校验完整性并支持回滚）。",
-                    en="Run `linkget engine update` to safely update the extractor engine (verified with automatic rollback).",
+                    zh="运行 `linkget upgrade --engines` 一键更新内置提取引擎（自动校验完整性并支持回滚）。",
+                    en="Run `linkget upgrade --engines` to safely update the extractor engine (verified with automatic rollback).",
                 ),
                 LocalizedText(
                     zh="如果使用 Homebrew 安装，也可以运行 `brew upgrade yt-dlp` 后重试。",
                     en="If installed via Homebrew, you can also run `brew upgrade yt-dlp` and retry.",
                 ),
             ),
-            suggested_command="linkget engine update",
+            suggested_command="linkget upgrade --engines",
             docs_url=None,
             retryable=True,
             lang=chosen,
@@ -2904,8 +3145,8 @@ def explain_error_for_human(
                 en="Run `linkget doctor` to check browser, sessions, and local tools.",
             ),
             LocalizedText(
-                zh="尝试更新提取引擎 `linkget engine update` 后再重试。",
-                en="Try updating the extractor engine with `linkget engine update` and retry.",
+                zh="尝试更新提取引擎 `linkget upgrade --engines` 后再重试。",
+                en="Try updating the extractor engine with `linkget upgrade --engines` and retry.",
             ),
         ),
         suggested_command="linkget doctor",

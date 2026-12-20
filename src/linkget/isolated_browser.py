@@ -40,6 +40,7 @@ __all__ = [
     "isolated_profile_dir",
     "launch_login_window",
     "needs_refresh",
+    "read_cookies_from_cdp_port",
     "read_cookies_via_cdp",
 ]
 
@@ -613,6 +614,23 @@ def _fetch_cookies_from_caller(cdp_caller: Callable[[str, Mapping[str, object]],
         except Exception as exc:
             last_error = exc
     raise CdpError(f"Failed to read cookies over CDP: {last_error}")
+
+
+def read_cookies_from_cdp_port(
+    cdp_port: int,
+    domains: Sequence[str] = (),
+    *,
+    timeout: float = 3.0,
+    now: float | None = None,
+    include_expired: bool = False,
+) -> list[BrowserCookie]:
+    """Read cookies from an already-running browser's local loopback CDP port."""
+    if isinstance(cdp_port, bool) or not isinstance(cdp_port, int) or not (1 <= cdp_port <= 65535):
+        raise ValueError("cdp_port must be an integer between 1 and 65535.")
+    target_ws = _discover_cdp_ws_url(cdp_port, timeout=timeout)
+    with _MinimalCdpWebSocket(target_ws, timeout=timeout) as ws:
+        raw = _fetch_cookies_from_caller(lambda m, p: ws.send_command(m, p, timeout=timeout))
+    return filter_cookies_by_domains(raw, domains, now=now, include_expired=include_expired)
 
 
 def read_cookies_via_cdp(

@@ -271,6 +271,7 @@ def build_pkce_auth_request(
     *,
     redirect_uri: str | None = None,
     port: int | None = None,
+    state: str | None = None,
 ) -> PkceAuthRequest:
     """Build an OAuth2 PKCE (S256) authorization request restricted to ``drive.file`` scope."""
     if redirect_uri is not None:
@@ -287,7 +288,12 @@ def build_pkce_auth_request(
 
     verifier = secrets.token_urlsafe(64)
     challenge = _pkce_challenge(verifier)
-    state = secrets.token_urlsafe(24)
+    if state is not None:
+        if not isinstance(state, str) or not state.strip() or _has_control_chars(state):
+            raise ValueError("state must be a valid non-empty string.")
+        chosen_state = state.strip()
+    else:
+        chosen_state = secrets.token_urlsafe(24)
 
     params = {
         "client_id": config.client_id,
@@ -298,13 +304,13 @@ def build_pkce_auth_request(
         "code_challenge_method": "S256",
         "access_type": "offline",
         "prompt": "consent",
-        "state": state,
+        "state": chosen_state,
     }
     sep = "&" if "?" in config.auth_uri else "?"
     auth_url = f"{config.auth_uri}{sep}{urlencode(params)}"
     return PkceAuthRequest(
         auth_url=auth_url,
-        state=state,
+        state=chosen_state,
         code_verifier=verifier,
         code_challenge=challenge,
         redirect_uri=chosen_redirect,

@@ -172,6 +172,13 @@ def show_logins(args=None, detailed_site=None):
 def account_command(args, parser):
     command, *sites = args.link
     if command == "auth":
+        if sites == ["status"]:
+            sub_argv = []
+            if getattr(args, "json", False):
+                sub_argv.append("--json")
+            if getattr(args, "non_interactive", False):
+                sub_argv.append("--non-interactive")
+            return commands_wave2.cmd_auth_status(sub_argv)
         if len(sites) > 1 or (sites and sites[0] not in {*accounts.SITES, "weixin", "wechat"}):
             parser.error("Use linkget auth to check all sites, or linkget auth SITE to connect one.")
         if args.profile and args.browser in {"auto", "none"}:
@@ -1049,9 +1056,24 @@ def _run_sniff_command(args, parser):
 
 
 def _download_weixin_channels(url, media_dir, args):
-    hy_token = os.environ.get("LINKGET_YUANBAO_HY_TOKEN") or onboarding_guide.load_weixin_yuanbao_token()
-    feed = weixin_channels.extract_channels_feed(url, hy_token=hy_token)
+    stored_cookies = onboarding_guide.load_weixin_yuanbao_cookies() or {}
+    yuanbao_cookies = dict(stored_cookies)
+    for env_key, cookie_key in (
+        ("LINKGET_YUANBAO_HY_TOKEN", "hy_token"),
+        ("LINKGET_YUANBAO_HY_USER", "hy_user"),
+        ("LINKGET_YUANBAO_HY_SOURCE", "hy_source"),
+    ):
+        env_val = (os.environ.get(env_key) or "").strip()
+        if env_val:
+            yuanbao_cookies[cookie_key] = env_val
+    hy_token = yuanbao_cookies.get("hy_token")
+    feed = weixin_channels.extract_channels_feed(
+        url,
+        hy_token=hy_token,
+        cookies=yuanbao_cookies or None,
+    )
     connections = getattr(args, "connections", None) or fastdl.DEFAULT_CONNECTIONS
+    safe_feed_id = naming.sanitize_path_component(feed.feed_id or feed.dedup_id or "feed")
     metadata = {
         "title": feed.title or feed.description or feed.feed_id,
         "author": feed.author,
@@ -1068,7 +1090,7 @@ def _download_weixin_channels(url, media_dir, args):
             ext = Path(urlsplit(photo.url).path).suffix.lower()
             if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic"}:
                 ext = ".jpg"
-            dest = media_dir / f"channels_{feed.feed_id}_{idx:03d}{ext}"
+            dest = media_dir / f"channels_{safe_feed_id}_{idx:03d}{ext}"
             fastdl.download_file(photo.url, dest, connections=connections, register_ownership=True)
         return DownloadResult(expected_count=len(selected), metadata=metadata)
     if not feed.video_formats:
@@ -1101,7 +1123,7 @@ def _download_weixin_channels(url, media_dir, args):
         selected_opt = quality_mod.select_format(options, pref)
         if selected_opt is not None:
             chosen = next((fmt for fmt in feed.video_formats if fmt.format_id == selected_opt.format_id), chosen)
-    dest = media_dir / f"channels_{feed.feed_id}.mp4"
+    dest = media_dir / f"channels_{safe_feed_id}.mp4"
     fastdl.download_file(chosen.url, dest, connections=connections, register_ownership=True)
     return DownloadResult(expected_count=1, metadata=metadata)
 
@@ -1594,7 +1616,7 @@ def _main(argv=None):
   search QUERY         Full-text FTS5 search across the local media library
   folders [ACTION]     Manage custom library folders (list/create/rename/delete/move)
   info ID              Inspect detailed metadata for one library item
-  cloud [ACTION]       Configure or upload backups to Google Drive (setup/status/upload)
+  cloud [ACTION]       Configure, sign in, or upload backups to Google Drive (setup/login/status/upload)
   setup [TOPIC]        Guided first-run or per-feature setup wizard (--lang zh|en)
   guide [TOPIC]        Show step-by-step setup guides (weixin/bilibili/telegram/gdrive/pan/menubar)
   install-menubar      Build & bundle macOS LinkGetMenuBar.app (--dest PATH, --dry-run)
@@ -1603,6 +1625,7 @@ def _main(argv=None):
   bt [ACTION]          Magnet / .torrent / thunder:// no-upload transfers (inspect/get)
   tui                  Launch the interactive dark terminal UI
   help --search QUERY  Search built-in commands and troubleshooting topics
+  mcp-config           Output ready-to-paste MCP JSON snippets for Claude/Cursor/Codex/T3
   read URL --folder D  Read/transcribe in the background (read --help)
   read status [TASK]   Show background reading progress and results
   read wait [TASK]     Wait for a background read task to finish
@@ -1626,6 +1649,7 @@ def _main(argv=None):
   mcp                  Run a stdio JSON-RPC 2.0 MCP server for AI agents
   compare A.json B.json Compare reports for the same links
   auth                 Check logins and public access without sign-in prompts
+  auth status          Fast offline login readiness JSON across all 16 platforms
   auth SITE            Connect one website explicitly (e.g. auth bilibili)
   logout SITE          Remove a saved login and disable automatic browser access
   logout all           Disconnect all websites
