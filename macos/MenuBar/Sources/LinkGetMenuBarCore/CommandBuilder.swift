@@ -90,9 +90,9 @@ public enum CommandBuilder {
             } else if options.mode == .article {
                 args.append("--article")
             } else if options.mode == .photo {
-                args.append("--photo")
+                args.append(contentsOf: ["--as", "photo"])
             } else if options.mode == .video {
-                args.append("--video")
+                args.append(contentsOf: ["--as", "video"])
             }
 
             if options.destination == .folder {
@@ -102,6 +102,8 @@ public enum CommandBuilder {
                 }
                 let safeFolder = try validateFlagValue(folder, field: "folder")
                 args.append(contentsOf: ["--folder", safeFolder])
+            } else if options.destination == .photos && (options.mode == .auto || options.mode == .photo || options.mode == .video) {
+                args.append("--photos")
             }
 
             if options.quality != .best && options.mode != .audio {
@@ -134,10 +136,10 @@ public enum CommandBuilder {
                 args.append("--gif")
             }
             if options.danmaku {
-                args.append("--danmaku")
+                args.append(contentsOf: ["--danmaku", "ass"])
             }
             if options.gdriveBackup {
-                args.append("--gdrive")
+                args.append("--upload-gdrive")
             }
             if let proxy = validatedProxy {
                 args.append(contentsOf: ["--proxy", proxy])

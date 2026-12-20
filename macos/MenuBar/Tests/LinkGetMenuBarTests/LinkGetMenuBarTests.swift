@@ -83,7 +83,7 @@ final class LinkGetMenuBarTests: XCTestCase {
             options: opts
         )
         XCTAssertEqual(args, [
-            "--video",
+            "--as", "video",
             "--folder", "/Users/test/Downloads",
             "--quality", "1080p",
             "--codec", "size",
@@ -94,11 +94,29 @@ final class LinkGetMenuBarTests: XCTestCase {
             "--sub-langs", "zh,orig",
             "--embed-subs",
             "--gif",
-            "--danmaku",
-            "--gdrive",
+            "--danmaku", "ass",
+            "--upload-gdrive",
             "--proxy", "http://127.0.0.1:7890",
             "--", "https://www.bilibili.com/video/BV1xx411c7mD",
         ])
+
+        let photoPhotosArgs = try CommandBuilder.buildQuickSaveArguments(
+            url: "https://x.com/user/status/1",
+            options: QuickSaveOptions(mode: .photo, destination: .photos)
+        )
+        XCTAssertEqual(photoPhotosArgs, ["--as", "photo", "--photos", "--", "https://x.com/user/status/1"])
+
+        let autoPhotosArgs = try CommandBuilder.buildQuickSaveArguments(
+            url: "https://x.com/user/status/2",
+            options: QuickSaveOptions(mode: .auto, destination: .photos)
+        )
+        XCTAssertEqual(autoPhotosArgs, ["--photos", "--", "https://x.com/user/status/2"])
+
+        let audioArgs = try CommandBuilder.buildQuickSaveArguments(
+            url: "https://www.youtube.com/watch?v=abc",
+            options: QuickSaveOptions(mode: .audio, destination: .photos)
+        )
+        XCTAssertEqual(audioArgs, ["--audio", "--", "https://www.youtube.com/watch?v=abc"])
 
         let readArgs = try CommandBuilder.buildQuickSaveArguments(
             url: "https://www.youtube.com/watch?v=abc",
@@ -185,6 +203,15 @@ final class LinkGetMenuBarTests: XCTestCase {
         let qr = try JSONParsers.parseQrScanJSON(qrJSON)
         XCTAssertEqual(qr.payloads.count, 1)
         XCTAssertEqual(qr.payloads[0].url, "https://weixin.qq.com/sph/xyz")
+
+        let qrSupportedJSON = """
+        {"supported": [{"raw": "https://pan.quark.cn/s/abc", "kind": "pan_share", "url": "https://pan.quark.cn/s/abc", "passcode": "9a8b"}], "summary": "1 supported"}
+        """.data(using: .utf8)!
+        let qrSupported = try JSONParsers.parseQrScanJSON(qrSupportedJSON)
+        XCTAssertEqual(qrSupported.payloads.count, 1)
+        XCTAssertEqual(qrSupported.payloads[0].rawText, "https://pan.quark.cn/s/abc")
+        XCTAssertEqual(qrSupported.payloads[0].passcode, "9a8b")
+        XCTAssertTrue(qrSupported.payloads[0].supported)
 
         let progJSON = JSONParsers.parseProgressLine(#"{"percent": 42.5, "speed": "2.1MB/s", "eta": "00:15", "status": "running"}"#)
         XCTAssertEqual(progJSON?.progress ?? 0, 0.425, accuracy: 0.001)

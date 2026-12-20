@@ -213,9 +213,14 @@ public enum JSONParsers {
             throw JSONParseError.unexpectedShape("qr payload must be an object")
         }
         let message = stringValue(dict["message"] ?? dict["summary"])
-        let rawList = (dict["payloads"] ?? dict["items"] ?? dict["codes"]) as? [[String: Any]] ?? []
+        let rawList: [[String: Any]] =
+            (dict["payloads"] as? [[String: Any]])
+            ?? (dict["items"] as? [[String: Any]])
+            ?? (dict["codes"] as? [[String: Any]])
+            ?? (dict["supported"] as? [[String: Any]])
+            ?? []
         let payloads = rawList.enumerated().map { idx, row in
-            let rawText = stringValue(row["raw_text"] ?? row["text"] ?? row["payload"])
+            let rawText = stringValue(row["raw"] ?? row["raw_text"] ?? row["text"] ?? row["payload"])
             let kind = stringValue(row["kind"])
             let url = (row["url"] ?? row["normalized_url"]) as? String
             let passcode = row["passcode"] as? String
