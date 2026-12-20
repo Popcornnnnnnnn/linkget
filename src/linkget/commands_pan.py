@@ -12,10 +12,10 @@ import time
 from typing import Any
 
 if __package__:
-    from . import accounts, agent_output, bilibili_auth, pan_client, runtime, secure_store
+    from . import accounts, agent_output, bilibili_auth, failures, pan_client, runtime, secure_store
     from .output import status
 else:
-    import accounts, agent_output, bilibili_auth, pan_client, runtime, secure_store
+    import accounts, agent_output, bilibili_auth, failures, pan_client, runtime, secure_store
     from output import status
 
 PAN_COMMANDS = frozenset({"pan", "tg", "bt"})
@@ -249,7 +249,7 @@ def _emit_error(cmd_name: str, args, error: BaseException, *, exit_code: int = 1
     if getattr(args, "json", False) or runtime.json_mode():
         agent_output.emit(agent_output.error_payload(cmd_name, error, exit_code=exit_code))
     else:
-        status("Error", str(error), "31", stream=sys.stderr)
+        status("Error", failures.redact(error), "31", stream=sys.stderr)
     return exit_code
 
 

@@ -278,6 +278,17 @@ class Wave3PanIntegrationTests(unittest.TestCase):
             self.assertEqual(code, 0, out + err)
             self.assertEqual(json.loads(out)["count"], 1)
 
+            # 6. Human-mode stderr error output redacts embedded credentials/proxy secrets
+            with patch.object(
+                fake,
+                "pan_list_files",
+                side_effect=RuntimeError("proxy http://alice:SUPERSECRET_PASS@127.0.0.1:7890 failed with token=SECRET_TOK_99"),
+            ):
+                code, out, err = self.run_cli("pan", "ls", "https://pan.baidu.com/s/1abc", "--non-interactive")
+            self.assertEqual(code, 1)
+            self.assertNotIn("SUPERSECRET_PASS", err)
+            self.assertNotIn("SECRET_TOK_99", err)
+
 
 if __name__ == "__main__":
     unittest.main()

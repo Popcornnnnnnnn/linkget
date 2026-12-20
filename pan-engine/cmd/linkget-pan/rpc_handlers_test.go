@@ -323,9 +323,11 @@ func TestRPCBTDownloadLoopbackLive(t *testing.T) {
 }
 
 type mockRPCMTProto struct {
-	mu       sync.Mutex
-	qrPolls  int
-	fileData map[string][]byte
+	mu               sync.Mutex
+	qrPolls          int
+	fileData         map[string][]byte
+	fetchPagesCalled int
+	multiPageMode    bool
 }
 
 func (m *mockRPCMTProto) ExportQRLoginToken(_ context.Context, _ int, _ string) (telegram.QRLoginToken, error) {
@@ -379,7 +381,33 @@ func (m *mockRPCMTProto) ResolveDialog(_ context.Context, ref telegram.LinkRef) 
 	return telegram.DialogInfo{ID: 100, Title: "Media Channel", Username: "media_chan", Kind: telegram.DialogKindChannel}, nil
 }
 
-func (m *mockRPCMTProto) FetchMessages(_ context.Context, _ telegram.DialogInfo, offsetID int64, _ int) ([]telegram.Message, error) {
+func (m *mockRPCMTProto) FetchMessages(_ context.Context, _ telegram.DialogInfo, offsetID int64, limit int) ([]telegram.Message, error) {
+	m.mu.Lock()
+	m.fetchPagesCalled++
+	multi := m.multiPageMode
+	m.mu.Unlock()
+	if multi {
+		// Return a full page of `limit` messages so ScanMedia would keep paging unless MaxPages bounds it.
+		base := int64(500)
+		if offsetID > 0 {
+			base = offsetID - 1
+		}
+		msgs := make([]telegram.Message, 0, limit)
+		for i := 0; i < limit; i++ {
+			id := base - int64(i)
+			if id <= 1 {
+				break
+			}
+			msgs = append(msgs, telegram.Message{
+				ID:       id,
+				FileName: fmt.Sprintf("clip_%d.mp4", id),
+				MimeType: "video/mp4",
+				HasMedia: true,
+				File:     telegram.FileLocation{FileID: "doc:55", Size: int64(len(m.fileData["doc:55"]))},
+			})
+		}
+		return msgs, nil
+	}
 	if offsetID > 0 {
 		return nil, nil
 	}
@@ -501,5 +529,66 @@ func TestRPCTelegramLoginDialogsScanAndDownload(t *testing.T) {
 	gotVid, err := os.ReadFile(filepath.Join(destDir, "clip.mp4"))
 	if err != nil || sha256.Sum256(gotVid) != wantSHA {
 		t.Fatalf("tg_download clip.mp4 mismatch: err=%v len=%d", err, len(gotVid))
+	}
+
+	// 6. Verify tg_download bounds ScanMedia pages when limit is set (prevents full-history crawls).
+	mockTr.mu.Lock()
+	mockTr.multiPageMode = true
+	mockTr.fetchPagesCalled = 0
+	mockTr.mu.Unlock()
+	boundedDir := t.TempDir()
+	bounded := callRPC(t, srv, "tg_download", map[string]any{
+		"target": "https://t.me/media_chan", "dest_dir": boundedDir,
+		"limit": 50, "selected_files": []int{0}, "api_id": 12345, "api_hash": "hash123", "session_b64": sessB64,
+	})
+	if bounded.Error != nil {
+		t.Fatalf("bounded tg_download error: %+v", bounded.Error)
+	}
+	mockTr.mu.Lock()
+	pages := mockTr.fetchPagesCalled
+	mockTr.mu.Unlock()
+	if pages != 1 {
+		t.Fatalf("expected tg_download(limit=50) to fetch exactly 1 page, got %d pages", pages)
+	}
+}
+
+func TestRPCDirectDownloadStripsQueryTokensFromFilename(t *testing.T) {
+	payload := []byte("signed-cdn-archive-payload")
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer cdn.Close()
+
+	srv, err := newServer(t.TempDir(), queue.DefaultConfig(), io.Discard)
+	if err != nil {
+		t.Fatalf("newServer: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.queueMgr.Shutdown(ctx)
+	}()
+
+	destDir := t.TempDir()
+	signedURL := cdn.URL + "/releases/archive.zip?token=TOPSECRET_QUERY_TOKEN&expires=999"
+	resp := callRPC(t, srv, "pan_download", map[string]any{
+		"url":      signedURL,
+		"dest_dir": destDir,
+	})
+	if resp.Error != nil {
+		t.Fatalf("pan_download direct signed URL failed: %+v", resp.Error)
+	}
+	rawJSON, _ := json.Marshal(resp.Result)
+	if strings.Contains(string(rawJSON), "TOPSECRET_QUERY_TOKEN") || strings.Contains(string(rawJSON), "?") {
+		t.Fatalf("query token leaked into pan_download response: %s", string(rawJSON))
+	}
+	got, err := os.ReadFile(filepath.Join(destDir, "archive.zip"))
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("expected clean filename archive.zip, err=%v len=%d", err, len(got))
 	}
 }

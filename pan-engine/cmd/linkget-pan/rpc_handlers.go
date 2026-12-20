@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -76,6 +77,18 @@ func normalizeCloudProvider(raw string) string {
 	default:
 		return strings.ToLower(strings.TrimSpace(raw))
 	}
+}
+
+func filenameFromURL(rawURL, fallback string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fallback
+	}
+	rawPath := strings.TrimSpace(u.Path)
+	if rawPath == "" || rawPath == "/" {
+		return fallback
+	}
+	return sanitizeLocalName(path.Base(rawPath), fallback)
 }
 
 func sanitizeLocalName(name, fallback string) string {
@@ -908,7 +921,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 		if targetURL == "" {
 			targetURL = rawInput
 		}
-		fn := sanitizeLocalName(path.Base(targetURL), "download.bin")
+		fn := filenameFromURL(targetURL, "download.bin")
 		destPath := filepath.Join(destDir, fn)
 		doneTask, err := enqueueAndWait("direct", targetURL, destPath, fn, nil, nil)
 		if err != nil {
@@ -1946,6 +1959,7 @@ func (s *server) handleTGDownload(req rpcRequest) rpcResponse {
 		MediaType     string  `json:"media_type"`
 		Keyword       string  `json:"keyword"`
 		Limit         int     `json:"limit"`
+		MaxPages      int     `json:"max_pages"`
 		Lanes         int     `json:"lanes"`
 	}
 	if err := unmarshalParams(req.Params, &p); err != nil {
@@ -1999,8 +2013,17 @@ func (s *server) handleTGDownload(req rpcRequest) rpcResponse {
 		return resp
 	}
 
+	maxPages := p.MaxPages
+	if maxPages <= 0 && p.Limit > 0 && len(p.MessageIDs) == 0 && ref.MessageID == 0 {
+		maxPages = (p.Limit + telegram.DefaultPageSize - 1) / telegram.DefaultPageSize
+		if maxPages < 1 {
+			maxPages = 1
+		}
+	}
+
 	items, err := sess.client.ScanMedia(ctx, dialog, telegram.ScanOptions{
 		PageSize: telegram.DefaultPageSize,
+		MaxPages: maxPages,
 		Keyword:  p.Keyword,
 		Kinds:    parseTGMediaKinds(p.MediaType),
 	})
