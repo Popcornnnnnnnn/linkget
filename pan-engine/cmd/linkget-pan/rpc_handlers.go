@@ -310,6 +310,9 @@ func (s *server) handlePanLoginPoll(req rpcRequest) rpcResponse {
 			if res.BDUSS != "" {
 				creds["bduss"] = res.BDUSS
 			}
+			if res.SToken != "" {
+				creds["stoken"] = res.SToken
+			}
 			if res.Cookie != "" {
 				creds["cookie"] = res.Cookie
 			}
@@ -583,10 +586,6 @@ func (s *server) handlePanBrowse(req rpcRequest, isSearch bool) rpcResponse {
 
 	switch det.Provider {
 	case share.ProviderBaidu:
-		if p.Cookie == "" && p.BDUSS == "" {
-			resp.Error = &rpcError{Code: errCodeAuthRequired, Message: baidu.ErrAuthRequired.Error()}
-			return resp
-		}
 		prov := baidu.New(baidu.Config{
 			BaseURL:      p.BaseURL,
 			Cookie:       p.Cookie,
@@ -608,7 +607,7 @@ func (s *server) handlePanBrowse(req rpcRequest, isSearch bool) rpcResponse {
 		if isSearch {
 			rawItems, err = prov.SearchFiles(ctx, sess, dir, p.Keyword)
 		} else {
-			rawItems, err = prov.ListFiles(ctx, sess, dir)
+			rawItems, err = prov.ListFilesWithSession(ctx, &sess, dir)
 		}
 		if err != nil {
 			resp.Error = mapProviderErr("baidu", err)
@@ -616,6 +615,12 @@ func (s *server) handlePanBrowse(req rpcRequest, isSearch bool) rpcResponse {
 		}
 		items := make([]normalizedPanItem, 0, len(rawItems))
 		for i, it := range rawItems {
+			ckType := ""
+			ckVal := ""
+			if baidu.IsValidHexChecksum(it.MD5) {
+				ckType = engine.AlgoMD5
+				ckVal = it.MD5
+			}
 			items = append(items, normalizedPanItem{
 				Index:        i,
 				ID:           strconv.FormatInt(it.FSID, 10),
@@ -623,8 +628,8 @@ func (s *server) handlePanBrowse(req rpcRequest, isSearch bool) rpcResponse {
 				Path:         it.Path,
 				Size:         it.Size,
 				IsDir:        it.IsDir,
-				ChecksumType: engine.AlgoMD5,
-				Checksum:     it.MD5,
+				ChecksumType: ckType,
+				Checksum:     ckVal,
 			})
 		}
 		resp.Result = map[string]any{
@@ -1024,6 +1029,18 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			AccountID:    p.AccountID,
 			StagingStore: s.stagingStore,
 		})
+		isSVIP := p.IsSVIP
+		if p.AccountID == "" || !isSVIP {
+			acct, aerr := prov.CheckAccount(ctx)
+			if aerr != nil {
+				if errors.Is(aerr, baidu.ErrAuthRequired) {
+					resp.Error = mapProviderErr("baidu", fmt.Errorf("%w: session expired or invalid; run `linkget pan login baidu`", baidu.ErrAuthRequired))
+					return resp
+				}
+			} else if acct.IsSVIP {
+				isSVIP = true
+			}
+		}
 		sess, err := prov.VerifyPasscode(ctx, det.ShareID, det.Passcode)
 		if err != nil {
 			resp.Error = mapProviderErr("baidu", err)
@@ -1033,7 +1050,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 		if dir == "" {
 			dir = "/"
 		}
-		all, err := prov.ListFiles(ctx, sess, dir)
+		all, err := prov.ListFilesWithSession(ctx, &sess, dir)
 		if err != nil {
 			resp.Error = mapProviderErr("baidu", err)
 			return resp
@@ -1053,7 +1070,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 		for _, idx := range indices {
 			item := files[idx]
 			taskKey := newSessionToken("bd")
-			spec, err := prov.ResolveDirectDownload(ctx, sess, item, p.IsSVIP)
+			spec, err := prov.ResolveDirectDownload(ctx, sess, item, isSVIP)
 			if errors.Is(err, baidu.ErrDirectDownloadUnavailable) {
 				staged, serr := prov.StageTransfer(ctx, sess, item, taskKey)
 				if serr != nil {
@@ -1067,7 +1084,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 				return resp
 			}
 			var ck *engine.ChecksumSpec
-			if spec.Checksum != "" && spec.ChecksumType != "" {
+			if spec.Checksum != "" && spec.ChecksumType != "" && baidu.IsValidHexChecksum(spec.Checksum) {
 				ck = &engine.ChecksumSpec{Algorithm: spec.ChecksumType, Expected: spec.Checksum}
 			}
 			fn := sanitizeLocalName(spec.Filename, fmt.Sprintf("baidu_%d", item.FSID))

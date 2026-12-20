@@ -287,3 +287,234 @@ func TestBaiduQRLoginAccountAndSecretRedaction(t *testing.T) {
 		t.Fatalf("non-sensitive param removed: %s", redacted)
 	}
 }
+
+func TestBaiduNormalizeShortURLAndHexChecksum(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"1X11q3knRdqqJFgWAunHrIQ", "X11q3knRdqqJFgWAunHrIQ"},
+		{"X11q3knRdqqJFgWAunHrIQ", "X11q3knRdqqJFgWAunHrIQ"},
+		{"https://pan.baidu.com/s/1X11q3knRdqqJFgWAunHrIQ?pwd=fzK6", "X11q3knRdqqJFgWAunHrIQ"},
+		{"https://pan.baidu.com/share/init?surl=X11q3knRdqqJFgWAunHrIQ", "X11q3knRdqqJFgWAunHrIQ"},
+		{"1", "1"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := NormalizeShortURL(tc.in); got != tc.want {
+			t.Errorf("NormalizeShortURL(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	if !IsValidHexChecksum("deadbeef0123456789abcdef01234567") {
+		t.Fatalf("expected valid hex md5 to pass")
+	}
+	if IsValidHexChecksum("cc981bd6eq1f32c283c3e178c60e9a31") {
+		t.Fatalf("expected Baidu obfuscated non-hex md5 to fail IsValidHexChecksum")
+	}
+	if IsValidHexChecksum("") {
+		t.Fatalf("expected empty checksum to fail")
+	}
+}
+
+func TestBaiduRealWireVerifyListBDCLNDAndStringFields(t *testing.T) {
+	const rawShare = "1X11q3knRdqqJFgWAunHrIQ"
+	const strippedSurl = "X11q3knRdqqJFgWAunHrIQ"
+	const encodedRandsk = "abc%2Fdef%2B123%3D%3D"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/share/verify":
+			gotSurl := r.URL.Query().Get("surl")
+			if gotSurl != strippedSurl {
+				_ = json.NewEncoder(w).Encode(map[string]any{"errno": 105, "show_msg": "link invalid"})
+				return
+			}
+			if !strings.Contains(r.Header.Get("Referer"), "/share/init?surl="+strippedSurl) {
+				t.Errorf("unexpected verify Referer: %q", r.Header.Get("Referer"))
+			}
+			_ = r.ParseForm()
+			if r.FormValue("pwd") != "fzK6" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"errno": -9, "show_msg": "提取码错误"})
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "BDCLND", Value: encodedRandsk, Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "PANPSC", Value: "panpsc_tok", Path: "/"})
+			// Real Baidu /share/verify omits share_id and uk.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno":      0,
+				"err_msg":    "",
+				"request_id": 140361690671266780,
+				"randsk":     encodedRandsk,
+			})
+		case "/share/list":
+			if r.URL.Query().Get("shorturl") != strippedSurl {
+				_ = json.NewEncoder(w).Encode(map[string]any{"errno": 140, "show_msg": "啊哦，链接出错了"})
+				return
+			}
+			if r.URL.Query().Get("web") != "5" || r.URL.Query().Get("clienttype") != "0" || r.URL.Query().Get("root") != "1" {
+				t.Errorf("unexpected /share/list query: %s", r.URL.RawQuery)
+			}
+			cookieHdr := r.Header.Get("Cookie")
+			if strings.Contains(cookieHdr, "%252F") {
+				t.Errorf("BDCLND was double-encoded in Cookie header: %q", cookieHdr)
+				_ = json.NewEncoder(w).Encode(map[string]any{"errno": -9, "show_msg": "提取码验证失败"})
+				return
+			}
+			if !strings.Contains(cookieHdr, "BDCLND="+encodedRandsk) || !strings.Contains(cookieHdr, "PANPSC=panpsc_tok") {
+				t.Errorf("missing expected BDCLND/PANPSC cookies: %q", cookieHdr)
+				_ = json.NewEncoder(w).Encode(map[string]any{"errno": -9})
+				return
+			}
+			// Real Baidu /share/list encodes fs_id, isdir, size, server_mtime as JSON strings.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno":    0,
+				"share_id": 22874928593,
+				"uk":       2432473435,
+				"list": []map[string]any{
+					{
+						"fs_id":           "575303898682645",
+						"isdir":           "0",
+						"md5":             "cc981bd6eq1f32c283c3e178c60e9a31",
+						"path":            "/吴彦忠全部合集/猜名字/004.猜名字.mp4",
+						"server_filename": "004.猜名字.mp4",
+						"server_mtime":    "1793151220",
+						"size":            "113353270",
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client()})
+	ctx := context.Background()
+
+	sess, err := p.VerifyPasscode(ctx, rawShare, "fzK6")
+	if err != nil {
+		t.Fatalf("VerifyPasscode failed: %v", err)
+	}
+	if sess.ShortURL != strippedSurl {
+		t.Fatalf("expected normalized ShortURL %q, got %q", strippedSurl, sess.ShortURL)
+	}
+	if sess.SeKey != "abc/def+123==" {
+		t.Fatalf("expected unescaped SeKey, got %q", sess.SeKey)
+	}
+
+	items, err := p.ListFilesWithSession(ctx, &sess, "/")
+	if err != nil {
+		t.Fatalf("ListFilesWithSession failed: %v", err)
+	}
+	if sess.ShareID != 22874928593 || sess.UK != 2432473435 {
+		t.Fatalf("expected session ShareID/UK populated from /share/list, got %+v", sess)
+	}
+	if len(items) != 1 || items[0].FSID != 575303898682645 || items[0].Name != "004.猜名字.mp4" || items[0].Size != 113353270 || items[0].IsDir {
+		t.Fatalf("unexpected real-wire item: %+v", items)
+	}
+
+	// Verify errno=140 maps to ErrShareExpired.
+	if _, err := p.ListFiles(ctx, ShareSession{ShortURL: "bad_surl"}, "/"); !errors.Is(err, ErrShareExpired) {
+		t.Fatalf("expected errno=140 to map to ErrShareExpired, got %v", err)
+	}
+}
+
+func TestBaiduQRTokenExchangeAndWebLoginStatusAndEncryptedDirectFallback(t *testing.T) {
+	var sawQRExchange, sawFilemetas atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/channel/unicast":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno":     0,
+				"channel_v": `{"status":0,"v":"one_time_32char_qr_confirm_token"}`,
+			})
+		case "/v3/login/main/qrbdusslogin":
+			if r.URL.Query().Get("bduss") != "one_time_32char_qr_confirm_token" {
+				t.Errorf("unexpected qrbdusslogin bduss param")
+			}
+			sawQRExchange.Store(true)
+			http.SetCookie(w, &http.Cookie{Name: "BDUSS", Value: "REAL_LONG_BDUSS_VALUE_1234567890", Path: "/"})
+			_, _ = w.Write([]byte(`{"code":"110000","errInfo":{"no":"0","msg":""}}`))
+		case "/disk/home":
+			http.SetCookie(w, &http.Cookie{Name: "STOKEN", Value: "REAL_STOKEN_VALUE", Path: "/"})
+			w.WriteHeader(http.StatusOK)
+		case "/api/loginStatus":
+			ck := r.Header.Get("Cookie")
+			if !strings.Contains(ck, "BDUSS=REAL_LONG_BDUSS_VALUE_1234567890") || !strings.Contains(ck, "STOKEN=REAL_STOKEN_VALUE") {
+				_ = json.NewEncoder(w).Encode(map[string]any{"errno": -6, "show_msg": "账户已过期"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno": 0,
+				"login_info": map[string]any{
+					"uk":       "987654321",
+					"username": "realuser",
+					"vip_type": 2,
+				},
+			})
+		case "/share/tplconfig":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno": 0,
+				"data":  map[string]any{"sign": "sig123", "timestamp": 1700000000},
+			})
+		case "/api/sharedownload":
+			// Real Baidu web returns encrypted string for list when direct download unavailable.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno": 0,
+				"list":  "base64EncryptedPayloadString==",
+			})
+		case "/api/filemetas":
+			sawFilemetas.Store(true)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno": 0,
+				"info": []map[string]any{
+					{
+						"fs_id": "5555",
+						"dlink": "https://d.pcs.baidu.com/file/web_staged",
+						"md5":   "cc981bd6eq1f32c283c3e178c60e9a31",
+						"size":  "1024",
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := New(Config{BaseURL: srv.URL, PassportURL: srv.URL, HTTPClient: srv.Client()})
+	ctx := context.Background()
+
+	poll, err := p.PollQR(ctx, QRSession{Sign: "qr-sign-live"})
+	if err != nil {
+		t.Fatalf("PollQR failed: %v", err)
+	}
+	if !sawQRExchange.Load() || poll.Status != QRStatusConfirmed || poll.BDUSS != "REAL_LONG_BDUSS_VALUE_1234567890" || poll.SToken != "REAL_STOKEN_VALUE" {
+		t.Fatalf("unexpected QR exchange result: status=%v hasBDUSS=%v hasSToken=%v", poll.Status, poll.BDUSS != "", poll.SToken != "")
+	}
+
+	acct, err := p.CheckAccount(ctx)
+	if err != nil {
+		t.Fatalf("CheckAccount via /api/loginStatus failed: %v", err)
+	}
+	if acct.AccountID != "987654321" || acct.Username != "realuser" || !acct.IsSVIP {
+		t.Fatalf("unexpected account info: %+v", acct)
+	}
+
+	// Encrypted string "list" in /api/sharedownload cleanly returns ErrDirectDownloadUnavailable.
+	sess := ShareSession{ShortURL: "X11q3knRdqqJFgWAunHrIQ", ShareID: 22874928593, UK: 2432473435, Randsk: "r%2F1", SeKey: "r/1", Verified: true}
+	item := ShareItem{FSID: 575303898682645, Name: "004.猜名字.mp4", Size: 1024, MD5: "cc981bd6eq1f32c283c3e178c60e9a31"}
+	if _, err := p.ResolveDirectDownload(ctx, sess, item, true); !errors.Is(err, ErrDirectDownloadUnavailable) {
+		t.Fatalf("expected ErrDirectDownloadUnavailable for encrypted string list, got %v", err)
+	}
+
+	// DownloadStaged uses real /api/filemetas and omits obfuscated non-hex MD5.
+	spec, err := p.DownloadStaged(ctx, StageResult{RemoteID: "5555", RemotePath: "/.linkget-staging/t1/004.猜名字.mp4"}, item)
+	if err != nil {
+		t.Fatalf("DownloadStaged via /api/filemetas failed: %v", err)
+	}
+	if !sawFilemetas.Load() || spec.URL != "https://d.pcs.baidu.com/file/web_staged" || spec.Checksum != "" || spec.ChecksumType != "" {
+		t.Fatalf("unexpected staged spec: %+v", spec)
+	}
+}
