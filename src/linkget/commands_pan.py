@@ -422,8 +422,13 @@ def _annotate_torrent_select_indices(parsed: dict[str, Any]) -> dict[str, Any]:
 
 
 def _find_ready_binary() -> Path | None:
+    env_bin = os.environ.get("LINKGET_PAN_BIN", "").strip()
+    if env_bin:
+        cand = Path(env_bin).expanduser()
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
     local_bin = default_pan_bin_path()
-    if local_bin.is_file():
+    if local_bin.is_file() and os.access(local_bin, os.X_OK):
         return local_bin
     try:
         return pan_client.locate_pan_binary(auto_build=False)

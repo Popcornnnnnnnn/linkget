@@ -800,8 +800,11 @@ func (p *Provider) exchangeQRWeChatCode(ctx context.Context, uniID string) (stri
 	if err := p.doJSON(ctx, http.MethodPost, wxEndpoint, map[string]any{"uniID": uniID}, &wxResp); err != nil {
 		return "", false, err
 	}
+	if wxResp.Code != 0 {
+		return "", false, fmt.Errorf("123pan: qr wx_code failed (code=%d): %s", wxResp.Code, RedactSecrets(wxResp.Message))
+	}
 	wxCode := strings.TrimSpace(wxResp.Data.WxCode)
-	if wxResp.Code != 0 || wxCode == "" {
+	if wxCode == "" {
 		return "", false, nil
 	}
 
@@ -851,7 +854,11 @@ func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, er
 		case 0:
 			return QRPollResult{Status: QRStatusWaiting, Message: "waiting for scan"}, nil
 		case 1:
-			if tok, ok, exErr := p.exchangeQRWeChatCode(ctx, uniID); exErr == nil && ok {
+			tok, ok, exErr := p.exchangeQRWeChatCode(ctx, uniID)
+			if exErr != nil {
+				return QRPollResult{Status: QRStatusFailed, Message: RedactSecrets(exErr.Error())}, exErr
+			}
+			if ok {
 				p.mu.Lock()
 				p.accessToken = tok
 				p.mu.Unlock()

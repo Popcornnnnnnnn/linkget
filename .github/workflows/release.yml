@@ -89,7 +89,7 @@ jobs:
             release-macos/*.app.zip
 
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build-python, build-pan-engine, build-macos-app]
     runs-on: ubuntu-latest
     permissions:
@@ -108,6 +108,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         shell: bash
         run: |

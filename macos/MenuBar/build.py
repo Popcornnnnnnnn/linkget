@@ -246,28 +246,44 @@ def build_bundle(
         if not go_bin:
             raise FileNotFoundError("go toolchain not found in PATH for --with-pan")
         pan_dst.parent.mkdir(parents=True, exist_ok=True)
-        go_env = dict(os.environ)
-        go_env["CGO_ENABLED"] = "0"
-        go_env["GOOS"] = "darwin"
-        if arch in ("arm64", "x86_64"):
-            go_env["GOARCH"] = "arm64" if arch == "arm64" else "amd64"
-        subprocess.run(
-            [
-                go_bin,
-                "build",
-                "-tags",
-                "nowebtorrent,purego_utp,nosqlite",
-                "-ldflags",
-                "-s -w",
-                "-o",
-                str(pan_dst),
-                "./cmd/linkget-pan",
-            ],
-            cwd=str(pan_src_dir),
-            env=go_env,
-            stdout=sys.stderr,
-            check=True,
-        )
+        go_build_args = [
+            go_bin,
+            "build",
+            "-tags",
+            "nowebtorrent,purego_utp,nosqlite",
+            "-ldflags",
+            "-s -w",
+        ]
+        if arch == "universal":
+            with tempfile.TemporaryDirectory(prefix="linkget-pan-univ-") as pan_tmp:
+                arm_bin = Path(pan_tmp) / "linkget-pan-arm64"
+                amd_bin = Path(pan_tmp) / "linkget-pan-amd64"
+                for goarch, out_bin in (("arm64", arm_bin), ("amd64", amd_bin)):
+                    go_env = dict(os.environ)
+                    go_env["CGO_ENABLED"] = "0"
+                    go_env["GOOS"] = "darwin"
+                    go_env["GOARCH"] = goarch
+                    subprocess.run(
+                        [*go_build_args, "-o", str(out_bin), "./cmd/linkget-pan"],
+                        cwd=str(pan_src_dir),
+                        env=go_env,
+                        stdout=sys.stderr,
+                        check=True,
+                    )
+                _run(["/usr/bin/lipo", "-create", "-output", str(pan_dst), str(arm_bin), str(amd_bin)])
+        else:
+            go_env = dict(os.environ)
+            go_env["CGO_ENABLED"] = "0"
+            go_env["GOOS"] = "darwin"
+            if arch in ("arm64", "x86_64"):
+                go_env["GOARCH"] = "arm64" if arch == "arm64" else "amd64"
+            subprocess.run(
+                [*go_build_args, "-o", str(pan_dst), "./cmd/linkget-pan"],
+                cwd=str(pan_src_dir),
+                env=go_env,
+                stdout=sys.stderr,
+                check=True,
+            )
         pan_dst.chmod(0o755)
 
     generate_app_icon(resources_dir / "AppIcon.icns")

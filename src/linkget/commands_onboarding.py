@@ -34,13 +34,7 @@ def _emit_error(cmd_name: str, args, error: BaseException, *, exit_code: int = 1
 
 
 def _default_menubar_build_script() -> Path:
-    pkg_candidate = Path(__file__).resolve().parents[2] / "macos" / "MenuBar" / "build.py"
-    if pkg_candidate.is_file():
-        return pkg_candidate
-    cwd_candidate = Path.cwd() / "macos" / "MenuBar" / "build.py"
-    if cwd_candidate.is_file():
-        return cwd_candidate
-    return pkg_candidate
+    return Path(__file__).resolve().parents[2] / "macos" / "MenuBar" / "build.py"
 
 
 def _default_menubar_dest() -> Path:
