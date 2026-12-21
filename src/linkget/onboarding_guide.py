@@ -2851,23 +2851,32 @@ def explain_error_for_human(
         )
 
     # 15. Outdated yt-dlp / broken upstream extractor
+    # Guard: yt-dlp bot/cookie prompts include a github.com/yt-dlp/yt-dlp/wiki/FAQ link;
+    # never misclassify login/cookie challenges as an outdated extractor.
+    _is_cookie_or_bot_prompt = any(
+        tok in lowered
+        for tok in ("sign in to confirm", "not a bot", "--cookies-from-browser", "pass cookies")
+    )
     if (
-        category_hint in {"ytdlp_outdated_extractor", "extractor_failure"}
-        or ("403" in lowered and ("googlevideo" in lowered or _host_matches(host, ("youtube.com", "youtu.be"))))
-        or any(
-            tok in lowered
-            for tok in (
-                "unable to extract",
-                "signature extraction failed",
-                "nsig extraction failed",
-                "requested format is not available",
-                "update yt-dlp",
-                "upgrade yt-dlp",
-                "yt-dlp is outdated",
-                "outdated yt-dlp",
-                "extractor error",
-                "extractor failed",
-                "github.com/yt-dlp",
+        not _is_cookie_or_bot_prompt
+        and (
+            category_hint in {"ytdlp_outdated_extractor", "extractor_failure"}
+            or ("403" in lowered and ("googlevideo" in lowered or _host_matches(host, ("youtube.com", "youtu.be"))))
+            or any(
+                tok in lowered
+                for tok in (
+                    "unable to extract",
+                    "signature extraction failed",
+                    "nsig extraction failed",
+                    "requested format is not available",
+                    "update yt-dlp",
+                    "upgrade yt-dlp",
+                    "yt-dlp is outdated",
+                    "outdated yt-dlp",
+                    "extractor error",
+                    "extractor failed",
+                    "github.com/yt-dlp",
+                )
             )
         )
     ):
@@ -3011,7 +3020,7 @@ def explain_error_for_human(
         )
 
     # 19. General login required / expired
-    if category_hint in {"generic_login_required_or_expired", "login_required", "login_expired"}:
+    if category_hint in {"generic_login_required_or_expired", "login_required", "login_expired"} or _is_cookie_or_bot_prompt:
         site = _infer_auth_site(url, safe_text) or "<SITE>"
         cmd = f"linkget auth {site}" if site != "bilibili" else "linkget auth bilibili --qr"
         return _make_diagnosis(

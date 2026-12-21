@@ -161,6 +161,9 @@ public enum ErrorDiagnoser {
         if lower.contains("passcode") || lower.contains("提取码") || lower.contains("pwd required") {
             return card(for: "pan_passcode_required", lang: lang)
         }
+        if lower.contains("sign in to confirm") || lower.contains("not a bot") || lower.contains("--cookies-from-browser") {
+            return card(for: "generic_login_required_or_expired", lang: lang)
+        }
         if lower.contains("extractor") || lower.contains("unable to extract") || lower.contains("yt-dlp") && lower.contains("outdated") {
             return card(for: "ytdlp_outdated_extractor", lang: lang)
         }
