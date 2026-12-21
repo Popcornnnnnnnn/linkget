@@ -645,19 +645,19 @@ function buildCommandAndPreview() {
         : `Job receipt + per-item checkpoints\n├─ ${dest === 'photos' ? 'Apple Photos verified imports' : `${folderPath}/`}\n└─ Transient errors resume via linkget retry keeping ${dest === 'photos' ? '--photos' : `--folder ${folderPath}`}`;
     } else if (xArticlePhotos) {
       outEl.textContent = isZh
-        ? 'Apple 照片图库\n└─ 2026-11-27-user-article.png（禁网 Chromium 本地渲染）\n暂存目录：~/Library/Application Support/linkget/（字节核对后删除）'
-        : 'Apple Photos Library\n└─ 2026-11-27-user-article.png (offline Chromium render)\nStaging: ~/Library/Application Support/linkget/ (removed after byte check)';
+        ? 'Apple 照片图库\n└─ 2026-11-27-user-article.png（禁网 Chromium 本地渲染）\n逐字节核对后，仅删除 Linkget 创建的临时副本。'
+        : 'Apple Photos Library\n└─ 2026-11-27-user-article.png (offline Chromium render)\nOnly Linkget’s temporary copy is removed after byte verification.';
     } else if (effectiveMode === 'article') {
       outEl.textContent = `${folderPath}/<Article Title>/\n├─ article.md\n├─ article.html\n├─ content.txt\n├─ content.json\n├─ assets/\n└─ source/`;
     } else if (effectiveMode === 'audio') {
       outEl.textContent = `${folderPath}/\n└─ Track Title (tagged audio stream)`;
     } else if (livePhotosActive) {
       outEl.textContent = isZh
-        ? 'Apple 照片图库\n├─ Live_Photo_01.HEIC + .MOV（已配对实况）\n└─ Live_Photo_02.HEIC + .MOV\n暂存目录：字节校验后自动清理'
-        : 'Apple Photos Library\n├─ Live_Photo_01.HEIC + .MOV (paired motion)\n└─ Live_Photo_02.HEIC + .MOV\nStaging cleared only after byte verification';
+        ? 'Apple 照片图库\n├─ Live_Photo_01.HEIC + .MOV（已配对实况）\n└─ Live_Photo_02.HEIC + .MOV\n逐字节核对后，仅删除 Linkget 创建的临时副本。'
+        : 'Apple Photos Library\n├─ Live_Photo_01.HEIC + .MOV (paired motion)\n└─ Live_Photo_02.HEIC + .MOV\nOnly Linkget’s temporary copy is removed after byte verification.';
     } else if (dest === 'photos') {
       outEl.textContent = isZh
-        ? 'Apple 照片图库\n└─ 已导入并完成字节级核对（~/Library/Application Support/linkget/ 已清理）'
+        ? 'Apple 照片图库\n└─ 已导入 Apple 照片并逐字节核对'
         : 'Apple Photos Library\n└─ Imported asset verified byte-for-byte in managed library';
     } else {
       outEl.textContent = `${folderPath}/\n└─ media_file.${effectiveMode === 'video' ? 'mp4' : 'jpg'} (completeness verified)`;
