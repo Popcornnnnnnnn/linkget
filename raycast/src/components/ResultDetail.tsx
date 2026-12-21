@@ -247,9 +247,20 @@ export function ResultDetail(props: ResultDetailProps) {
   }
 
   if (kind === "error" && errorRes) {
+    const recoveryCommand = errorRes.taskId
+      ? errorRes.category === "photos_verification_pending"
+        ? `linkget recover ${errorRes.taskId} --verify`
+        : `linkget retry ${errorRes.taskId}`
+      : undefined;
     const mdLines = [`# ${errorRes.title}`, "", errorRes.message];
     if (errorRes.nextStep) {
       mdLines.push("", "## Next Step", "", errorRes.nextStep);
+    }
+    if (
+      recoveryCommand &&
+      !errorRes.nextStep?.includes(errorRes.taskId || "")
+    ) {
+      mdLines.push("", `\`${recoveryCommand}\``);
     }
     return (
       <Detail
@@ -274,9 +285,11 @@ export function ResultDetail(props: ResultDetailProps) {
         }
         actions={
           <ActionPanel>
-            {errorRes.retryable && errorRes.taskId && (
+            {errorRes.taskId && (
               <Action
-                title="Retry Download"
+                title={
+                  errorRes.retryable ? "Retry Download" : "Retry / Recover Task"
+                }
                 icon={Icon.ArrowClockwise}
                 onAction={() => void handleRetryTask(errorRes.taskId as string)}
               />
@@ -291,9 +304,20 @@ export function ResultDetail(props: ResultDetailProps) {
                 })
               }
             />
+            {recoveryCommand && (
+              <Action.CopyToClipboard
+                title="Copy Recovery Command"
+                content={recoveryCommand}
+              />
+            )}
             <Action.CopyToClipboard
               title="Copy Error Details"
-              content={[errorRes.title, errorRes.message, errorRes.nextStep]
+              content={[
+                errorRes.title,
+                errorRes.message,
+                errorRes.nextStep,
+                recoveryCommand,
+              ]
                 .filter(Boolean)
                 .join("\n\n")}
             />

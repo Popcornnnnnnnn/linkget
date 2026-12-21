@@ -3,7 +3,13 @@ on run argv
     if dateMode is not "--keep-date" and dateMode is not "--date-now" then
         error "Unknown Photos date mode: " & dateMode
     end if
-    set sourcePaths to items 2 thru -1 of argv
+    set skipLookup to false
+    if (count of argv) >= 2 and item 2 of argv is "--skip-lookup" then
+        set skipLookup to true
+        set sourcePaths to items 3 thru -1 of argv
+    else
+        set sourcePaths to items 2 thru -1 of argv
+    end if
     set groups to my groupSources(sourcePaths)
     set groupKeys to item 1 of groups
     set groupNames to item 2 of groups
@@ -16,8 +22,12 @@ on run argv
     set savedIdentifiers to {}
     repeat with groupIndex from 1 to count of groupKeys
         set currentName to item groupIndex of groupNames
-        -- Reuse the identifier from this single lookup for existing assets.
-        set savedIdentifier to my existingIdentifier(currentName)
+        if skipLookup then
+            set savedIdentifier to ""
+        else
+            -- Reuse the identifier from this single lookup for existing assets.
+            set savedIdentifier to my existingIdentifier(currentName)
+        end if
         set end of savedIdentifiers to savedIdentifier
         if savedIdentifier is "" then
             set filesToImport to filesToImport & item groupIndex of fileGroups
@@ -105,24 +115,30 @@ on groupSources(sourcePaths)
 end groupSources
 
 on existingIdentifier(currentName)
-    tell application "Photos"
-        set matchingItems to media items whose filename is currentName
-        if (count of matchingItems) is 0 then return ""
-        return id of item 1 of matchingItems
-    end tell
+    with timeout of 600 seconds
+        tell application "Photos"
+            set matchingItems to media items whose filename is currentName
+            if (count of matchingItems) is 0 then return ""
+            return id of item 1 of matchingItems
+        end tell
+    end timeout
 end existingIdentifier
 
 on importFiles(sourceFiles)
-    tell application "Photos"
-        return import sourceFiles skip check duplicates false
-    end tell
+    with timeout of 600 seconds
+        tell application "Photos"
+            return import sourceFiles skip check duplicates false
+        end tell
+    end timeout
 end importFiles
 
 on importedIdentity(importedItem, dateMode, importedAt)
-    tell application "Photos"
-        if dateMode is "--date-now" then set date of importedItem to importedAt
-        return {filename of importedItem, id of importedItem}
-    end tell
+    with timeout of 600 seconds
+        tell application "Photos"
+            if dateMode is "--date-now" then set date of importedItem to importedAt
+            return {filename of importedItem, id of importedItem}
+        end tell
+    end timeout
 end importedIdentity
 
 on indexOf(values, wanted)
