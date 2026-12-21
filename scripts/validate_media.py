@@ -104,7 +104,10 @@ def inspect_article_outputs(media_dir, directory):
 
 def inspect_audio_output(path, directory):
     probe = subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', str(path)], capture_output=True, text=True, timeout=20)
-    data = json.loads(probe.stdout) if probe.returncode == 0 else {}
+    try:
+        data = json.loads(probe.stdout) if probe.returncode == 0 and probe.stdout.strip() else {}
+    except ValueError:
+        data = {}
     streams = data.get('streams', [])
     audio_stream = next((s for s in streams if s.get('codec_type') == 'audio'), {})
     return {

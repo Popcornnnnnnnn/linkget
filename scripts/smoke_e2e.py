@@ -11,6 +11,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -123,14 +125,44 @@ def check_cli_roundtrip(binary, isolated_home):
     return checks
 
 
-def check_macos_photos_readonly(binary, max_lookup_seconds=5.0):
+def _resolve_binary_python_env(binary):
+    """Resolve the Python interpreter and PYTHONPATH belonging to ``binary`` itself.
+
+    Supports both Python entry-point scripts (uv/pip/venv) and Homebrew's
+    ``#!/bin/sh`` wrapper ``exec "<python>" "<libexec>/linkget/cli.py" "$@"``.
+    Never silently falls back to the git checkout's ``src/`` tree.
+    """
+    try:
+        text = Path(binary).read_text(encoding="utf-8", errors="ignore")
+    except OSError as exc:
+        raise RuntimeError(f"Could not read binary {binary}: {exc}") from exc
+    lines = text.splitlines()
+    first_line = lines[0].strip() if lines else ""
+    if first_line.startswith("#!") and "python" in first_line:
+        parts = shlex.split(first_line[2:].strip())
+        if parts and Path(parts[0]).is_file():
+            env = dict(os.environ)
+            env.pop("PYTHONPATH", None)
+            return parts[0], env
+    for line in lines[1:]:
+        match = re.match(r'^\s*exec\s+"([^"]+)"\s+"([^"]+)"', line)
+        if match and "python" in match.group(1):
+            py_exe, script_path = match.group(1), Path(match.group(2))
+            if Path(py_exe).is_file() and script_path.is_file():
+                pkg_root = script_path.parent.parent
+                env = dict(os.environ, PYTHONPATH=str(pkg_root))
+                return py_exe, env
+    raise RuntimeError(f"Could not resolve installed Python runtime from {binary}")
+
+
+def check_macos_photos_readonly(binary, max_lookup_seconds=5.0, allow_stopped=False):
     if sys.platform != "darwin":
         return [{"name": "photos_readonly", "ok": True, "skipped": True, "detail": "non-macOS"}]
 
     probe_code = """
 import json, os, pathlib, subprocess, tempfile, time
 from linkget import photos
-out = {"applescript_ok": False, "photos_running": False, "originals_readable": None, "sqlite_readable": None, "lookup_seconds": None, "lookup_used_sqlite": None, "error": None}
+out = {"applescript_ok": False, "photos_running": False, "originals_readable": None, "sqlite_readable": None, "lookup_seconds": None, "lookup_used_sqlite": None, "error": None, "photos_module": photos.__file__}
 script = pathlib.Path(photos.__file__).with_name("import.applescript")
 with tempfile.TemporaryDirectory(prefix="linkget-smoke-scpt-") as tmp:
     compiled = pathlib.Path(tmp) / "import.scpt"
@@ -144,39 +176,42 @@ try:
     out["library_name"] = lib.name
     out["originals_readable"] = os.access(lib / "originals", os.R_OK)
     out["sqlite_readable"] = os.access(lib / "database" / "Photos.sqlite", os.R_OK)
-    t0 = time.monotonic()
-    found = photos.lookup_library_filenames(["linkget-smoke-nonexistent-00000000.mp4"])
-    out["lookup_seconds"] = round(time.monotonic() - t0, 4)
-    out["lookup_used_sqlite"] = isinstance(found, dict)
+    if not hasattr(photos, "lookup_library_filenames"):
+        out["lookup_used_sqlite"] = False
+        out["error"] = "installed photos module lacks lookup_library_filenames"
+    else:
+        t0 = time.monotonic()
+        found = photos.lookup_library_filenames(["linkget-smoke-nonexistent-00000000.mp4"])
+        out["lookup_seconds"] = round(time.monotonic() - t0, 4)
+        out["lookup_used_sqlite"] = isinstance(found, dict)
 except Exception as exc:
     out["error"] = str(exc)
 print(json.dumps(out))
 """
-    # Run probe using the Python runtime inside the target binary's environment if possible.
-    python_exe = sys.executable
-    first_line = ""
     try:
-        with open(binary, "r", encoding="utf-8", errors="ignore") as fh:
-            first_line = fh.readline().strip()
-    except OSError:
-        pass
-    if first_line.startswith("#!") and "python" in first_line:
-        candidate_py = first_line[2:].strip().split()[0]
-        if Path(candidate_py).is_file():
-            python_exe = candidate_py
-    env = dict(os.environ)
-    repo_src = Path(__file__).resolve().parents[1] / "src"
-    if python_exe == sys.executable and repo_src.is_dir():
-        env["PYTHONPATH"] = str(repo_src)
+        python_exe, env = _resolve_binary_python_env(binary)
+    except RuntimeError as exc:
+        return [{"name": "photos_readonly", "ok": False, "detail": str(exc)}]
     proc = subprocess.run([python_exe, "-c", probe_code], text=True, capture_output=True, env=env, timeout=30)
     if proc.returncode != 0:
         return [{"name": "photos_readonly", "ok": False, "detail": proc.stderr.strip() or proc.stdout.strip()}]
     data = json.loads(proc.stdout.strip())
-    ok = bool(data.get("applescript_ok"))
-    if data.get("photos_running"):
-        ok = ok and bool(data.get("originals_readable")) and bool(data.get("sqlite_readable"))
-        ok = ok and bool(data.get("lookup_used_sqlite"))
-        ok = ok and (data.get("lookup_seconds") is not None and data["lookup_seconds"] <= max_lookup_seconds)
+    if not data.get("photos_running"):
+        ok = bool(data.get("applescript_ok")) and allow_stopped
+        detail = (
+            "Photos.app not running (allowed via --allow-photos-stopped)"
+            if allow_stopped
+            else f"Photos.app not running ({data.get('error')}); open Photos or pass --allow-photos-stopped"
+        )
+        return [{"name": "photos_readonly", "ok": ok, "skipped": allow_stopped, "detail": detail, **data}]
+    ok = (
+        bool(data.get("applescript_ok"))
+        and bool(data.get("originals_readable"))
+        and bool(data.get("sqlite_readable"))
+        and bool(data.get("lookup_used_sqlite"))
+        and data.get("lookup_seconds") is not None
+        and data["lookup_seconds"] <= max_lookup_seconds
+    )
     return [{
         "name": "photos_readonly",
         "ok": ok,
@@ -188,6 +223,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", help="Explicit linkget binary to smoke-test (defaults to Raycast resolution)")
     parser.add_argument("--no-photos", action="store_true", help="Skip macOS Photos read-only probe")
+    parser.add_argument("--allow-photos-stopped", action="store_true", help="Do not fail if Photos.app is not running")
     parser.add_argument("--max-lookup-seconds", type=float, default=5.0)
     parser.add_argument("--json", action="store_true", dest="json_output")
     args = parser.parse_args()
@@ -197,7 +233,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="linkget-smoke-home-") as tmp:
         results.extend(check_cli_roundtrip(binary, Path(tmp)))
     if not args.no_photos:
-        results.extend(check_macos_photos_readonly(binary, max_lookup_seconds=args.max_lookup_seconds))
+        results.extend(
+            check_macos_photos_readonly(
+                binary,
+                max_lookup_seconds=args.max_lookup_seconds,
+                allow_stopped=args.allow_photos_stopped,
+            )
+        )
 
     all_ok = all(item.get("ok") for item in results)
     summary = {"ok": all_ok, "binary": binary, "checks": results}

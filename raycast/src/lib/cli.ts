@@ -73,7 +73,7 @@ export function resolveLinkgetBinary(
   candidates?: string[],
 ): string {
   const custom = expandHome(preferredPath || "");
-  if (custom && custom !== DEFAULT_LINKGET_PATH) {
+  if (custom) {
     return custom;
   }
   const searchPaths = candidates ?? [

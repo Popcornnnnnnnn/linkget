@@ -397,8 +397,9 @@ fi
     fs.writeFileSync(altBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     assert.equal(
       resolveLinkgetBinary("/opt/homebrew/bin/linkget", [stubBin, altBin]),
-      stubBin,
+      "/opt/homebrew/bin/linkget",
     );
+    assert.equal(resolveLinkgetBinary("", [stubBin, altBin]), stubBin);
     assert.equal(
       resolveLinkgetBinary("", [path.join(tmpDir, "missing"), altBin]),
       altBin,
