@@ -35,14 +35,8 @@ struct WorkspaceView: View {
                     .ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    // Ice-style sticky 50pt macOS titlebar with colorful section badge
-                    HStack(spacing: 10) {
-                        MacIconTile(
-                            symbol: model.workspaceSection.symbolName,
-                            color: StatsBrandColors.forSection(model.workspaceSection),
-                            size: 22,
-                            iconScale: 0.50
-                        )
+                    // Ice-style sticky 50pt macOS titlebar (calm typography, no rainbow icon tile)
+                    HStack(spacing: 8) {
                         Text(model.workspaceSection.title(lang: model.lang))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(palette.textPrimary)
@@ -237,13 +231,10 @@ struct WorkspaceView: View {
             }
         } label: {
             HStack(spacing: 9) {
-                MacIconTile(
-                    symbol: section.symbolName,
-                    color: StatsBrandColors.forSection(section),
-                    size: 22,
-                    iconScale: 0.50
-                )
-                .opacity(active ? 1.0 : 0.88)
+                Image(systemName: section.symbolName)
+                    .font(.system(size: 13.5, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? palette.accent : palette.textSecondary)
+                    .frame(width: 18, alignment: .center)
 
                 Text(section.title(lang: model.lang))
                     .font(.system(size: 13, weight: active ? .semibold : .regular))

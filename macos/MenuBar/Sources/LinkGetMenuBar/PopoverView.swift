@@ -51,9 +51,9 @@ struct PopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 1. Stats-Style Live Telemetry Header (Ring Gauge + 3 Semantic Counters)
-            statsTelemetryStrip
-                .padding(.horizontal, 10)
+            // 1. Quiet 1-Line Native Header (no bloated 100% ring)
+            compactHeader
+                .padding(.horizontal, 12)
                 .padding(.top, 10)
                 .padding(.bottom, 8)
 
@@ -62,17 +62,17 @@ struct PopoverView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
 
-            // 3. Brand-Colored 1-Click Clipboard Row
+            // 3. Quiet 1-Click Clipboard Row
             if let pending = model.state.pendingClipboardLink, pending.url != model.urlInput {
                 clipboardSuggestionRow(pending)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
             }
 
-            // 4. Single-Line Color-Coded Control Strip
+            // 4. Unified Monochrome Native Control Strip
             controlStrip
                 .padding(.horizontal, 10)
-                .padding(.bottom, 8)
+                .padding(.bottom, 9)
 
             if showAdvancedOptions {
                 popoverDivider
@@ -149,109 +149,70 @@ struct PopoverView: View {
             .frame(height: hairline)
     }
 
-    // MARK: - 1. Stats-Style Telemetry Strip (Visual Ring + Semantic KPIs)
+    // MARK: - 1. Quiet 1-Line Native Header
 
-    private var statsTelemetryStrip: some View {
+    private var compactHeader: some View {
         let isDownloading = model.state.activeTaskCount > 0
-        let ringColor: Color = isDownloading
-            ? Color(hex: 0x007AFF)
-            : (model.cliLoadState == .ready ? Color(hex: 0x34C759) : Color(hex: 0xFF9F0A))
-        let ringSecondary: Color = isDownloading
-            ? Color(hex: 0x32ADE6)
-            : (model.cliLoadState == .ready ? Color(hex: 0x30D158) : Color(hex: 0xFFCC00))
-        let ringProgress = isDownloading ? activeAverageProgress : doctorScore
-        let ringText = isDownloading
-            ? "\(Int(activeAverageProgress * 100))%"
-            : (model.cliLoadState == .ready ? "\(Int(doctorScore * 100))%" : "!")
+        let expiredCount = model.accounts.filter { $0.state == .expired }.count
+        let statusDotColor: Color = isDownloading
+            ? palette.accent
+            : (model.cliLoadState == .ready ? palette.green : palette.amber)
 
-        return HStack(spacing: 12) {
-            StatsGaugeRing(
-                progress: ringProgress,
-                color: ringColor,
-                centerText: ringText,
-                secondaryColor: ringSecondary,
-                size: 46,
-                lineWidth: 5.0
-            )
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(isDownloading
-                         ? (isZh ? "正在保存媒体" : "Saving Media")
-                         : (model.cliLoadState == .ready
-                            ? (isZh ? "LinkGet 引擎就绪" : "LinkGet Ready")
-                            : (isZh ? "组件待检查" : "Check Engine")))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(palette.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(model.options.destination == .photos
-                         ? (isZh ? "→ 照片" : "→ Photos")
-                         : (isZh ? "→ 文件夹" : "→ Folder"))
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(model.options.destination == .photos ? Color(hex: 0xFF2D55) : Color(hex: 0x007AFF))
-                }
-
-                HStack(spacing: 12) {
-                    telemetryMetric(
-                        color: Color(hex: 0x007AFF),
-                        label: isZh ? "进行中" : "Active",
-                        value: "\(model.state.activeTaskCount)"
-                    )
-                    telemetryMetric(
-                        color: Color(hex: 0xFF9500),
-                        label: isZh ? "媒体库" : "Saved",
-                        value: "\(model.state.history.count)"
-                    )
-                    telemetryMetric(
-                        color: Color(hex: 0x34C759),
-                        label: isZh ? "账号" : "Accounts",
-                        value: "\(connectedAccountCount)/\(model.accounts.count)"
-                    )
-                }
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.isDark ? Color.white.opacity(0.065) : Color.white.opacity(0.68))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(palette.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06), lineWidth: hairline)
-        )
-    }
-
-    private func telemetryMetric(color: Color, label: String, value: String) -> some View {
-        HStack(spacing: 4) {
+        return HStack(spacing: 7) {
             Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(label)
-                .font(.system(size: 10.5))
-                .foregroundStyle(palette.textSecondary)
-            Text(value)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .monospacedDigit()
+                .fill(statusDotColor)
+                .frame(width: 6.5, height: 6.5)
+
+            Text(isDownloading
+                 ? (isZh ? "正在保存 · \(Int(activeAverageProgress * 100))%" : "Saving · \(Int(activeAverageProgress * 100))%")
+                 : (model.cliLoadState == .ready
+                    ? (isZh ? "LinkGet 就绪" : "LinkGet Ready")
+                    : (isZh ? "组件待检查" : "Check Engine")))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(palette.textPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            if expiredCount > 0 {
+                Button {
+                    onDismissPopover?()
+                    dismiss()
+                    model.openWorkspace(section: .accounts)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 9.5))
+                        Text(isZh ? "\(expiredCount) 个账号过期" : "\(expiredCount) expired")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(palette.amberText)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(palette.amberSoft))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(isZh
+                     ? "媒体库 \(model.state.history.count) · 账号 \(connectedAccountCount)/\(model.accounts.count)"
+                     : "\(model.state.history.count) saved · \(connectedAccountCount)/\(model.accounts.count)")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.textTertiary)
+                    .lineLimit(1)
+            }
         }
     }
 
     // MARK: - 2. Quick Capture Input
 
     private var captureInputSection: some View {
-        let detectedColor = model.detectedInputLink.map { StatsBrandColors.forPlatform($0.site) } ?? palette.accent
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
-                if let detected = model.detectedInputLink {
-                    MacIconTile(symbol: detected.symbolName, color: detectedColor, size: 20, iconScale: 0.50)
-                } else {
-                    Image(systemName: "link")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .frame(width: 20)
-                }
+                Image(systemName: model.detectedInputLink?.symbolName ?? "link")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(model.detectedInputLink != nil ? palette.accent : palette.textTertiary)
+                    .frame(width: 18)
 
                 LinearTextField(
                     placeholder: isZh ? "粘贴链接、磁力链或分享文案，回车即存" : "Paste link, magnet, or share text",
@@ -278,37 +239,37 @@ struct PopoverView: View {
                     model.startQuickSave()
                 } label: {
                     Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(hasURL ? detectedColor : palette.textTertiary.opacity(0.45))
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(hasURL ? palette.accent : palette.textTertiary.opacity(0.42))
                 }
                 .buttonStyle(.plain)
                 .disabled(!hasURL)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help(model.primarySaveButtonTitle)
             }
-            .padding(.leading, 8)
+            .padding(.leading, 9)
             .padding(.trailing, 6)
             .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(palette.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.85))
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(palette.isDark ? Color.white.opacity(0.07) : Color.white.opacity(0.88))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
-                        isURLFocused ? detectedColor.opacity(0.75) : (palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)),
-                        lineWidth: isURLFocused ? 1.5 : hairline
+                        isURLFocused ? palette.accent.opacity(0.65) : (palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.09)),
+                        lineWidth: isURLFocused ? 1.25 : hairline
                     )
             )
 
             if let detected = model.detectedInputLink {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(detectedColor)
-                        .frame(width: 6, height: 6)
+                        .fill(palette.accent)
+                        .frame(width: 5.5, height: 5.5)
                     Text(detected.localizedSiteName(lang: model.lang))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(detectedColor)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.textPrimary)
                     if let code = detected.passcode, !code.isEmpty {
                         Text("· \(model.t(.passcodeBadge)) \(code)")
                             .font(.system(size: 10.5, design: .monospaced))
@@ -320,7 +281,7 @@ struct PopoverView: View {
                     } label: {
                         Text(isZh ? "回车保存 ↩" : "Save ↩")
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(detectedColor)
+                            .foregroundStyle(palette.accentText)
                     }
                     .buttonStyle(.plain)
                 }
@@ -329,26 +290,27 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - 3. Brand-Colored 1-Click Clipboard Row
+    // MARK: - 3. Quiet 1-Click Clipboard Row
 
     private func clipboardSuggestionRow(_ pending: DetectedLink) -> some View {
         let localizedSite = pending.localizedSiteName(lang: model.lang)
-        let brandColor = StatsBrandColors.forPlatform(pending.site)
         return Button {
             model.applyPendingClipboardLink()
             isURLFocused = true
         } label: {
             HStack(spacing: 8) {
-                MacIconTile(
-                    symbol: pending.symbolName,
-                    color: isClipboardHovered ? Color.white.opacity(0.25) : brandColor,
-                    size: 24,
-                    iconScale: 0.48
-                )
+                Image(systemName: pending.symbolName)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isClipboardHovered ? .white : palette.textSecondary)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .fill(isClipboardHovered ? Color.white.opacity(0.18) : (palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.05)))
+                    )
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(isZh ? "剪贴板 · \(localizedSite)" : "Clipboard · \(localizedSite)")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(isClipboardHovered ? .white : palette.textPrimary)
                         .lineLimit(1)
                     Text(LinkDetector.compactDisplayToken(for: pending.url))
@@ -361,24 +323,24 @@ struct PopoverView: View {
                 Spacer(minLength: 6)
 
                 Text(isZh ? "填入" : "Paste")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(isClipboardHovered ? .white : brandColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(isClipboardHovered ? .white : palette.textSecondary)
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 2.5)
                     .background(
                         Capsule()
-                            .fill(isClipboardHovered ? Color.white.opacity(0.24) : brandColor.opacity(0.14))
+                            .fill(isClipboardHovered ? Color.white.opacity(0.22) : (palette.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
                     )
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5.5)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isClipboardHovered ? brandColor : (palette.isDark ? brandColor.opacity(0.12) : brandColor.opacity(0.08)))
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(isClipboardHovered ? palette.accent : (palette.isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.035)))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(brandColor.opacity(isClipboardHovered ? 0 : 0.22), lineWidth: hairline)
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .strokeBorder(isClipboardHovered ? Color.clear : (palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.06)), lineWidth: hairline)
             )
             .contentShape(Rectangle())
         }
@@ -386,22 +348,27 @@ struct PopoverView: View {
         .onHover { isClipboardHovered = $0 }
     }
 
-    // MARK: - 4. Single-Line Color-Coded Control Strip
+    // MARK: - 4. Unified Monochrome Control Bar (Single Cohesive Strip)
 
     private var controlStrip: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
+            // Destination segmented control (clean monochrome Apple style)
             HStack(spacing: 2) {
-                destinationSegment(.photos, symbol: "photo.fill", tint: Color(hex: 0xFF2D55), label: isZh ? "照片" : "Photos")
-                destinationSegment(.folder, symbol: "folder.fill", tint: Color(hex: 0x007AFF), label: isZh ? "文件夹" : "Folder")
+                destinationSegment(.photos, symbol: "photo", label: isZh ? "照片" : "Photos")
+                destinationSegment(.folder, symbol: "folder", label: isZh ? "文件夹" : "Folder")
             }
             .padding(2)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                     .fill(palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.055))
             )
 
-            Spacer(minLength: 4)
+            Rectangle()
+                .fill(palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.09))
+                .frame(width: hairline, height: 14)
+                .padding(.horizontal, 2)
 
+            // Quiet borderless dropdown menus sitting seamlessly on the same 26pt baseline
             Menu {
                 ForEach(QuickSaveMode.allCases) { mode in
                     Button {
@@ -416,7 +383,7 @@ struct PopoverView: View {
                     }
                 }
             } label: {
-                compactMenuChip(title: L10n.modeLabel(model.options.mode, lang: model.lang))
+                quietToolbarMenuLabel(title: L10n.modeLabel(model.options.mode, lang: model.lang))
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -446,11 +413,13 @@ struct PopoverView: View {
                     }
                 }
             } label: {
-                compactMenuChip(title: L10n.qualityLabel(model.options.quality, lang: model.lang))
+                quietToolbarMenuLabel(title: L10n.qualityLabel(model.options.quality, lang: model.lang))
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
+
+            Spacer(minLength: 0)
 
             Button {
                 withAnimation(.easeOut(duration: 0.14)) {
@@ -458,22 +427,22 @@ struct PopoverView: View {
                 }
             } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(showAdvancedOptions ? .white : palette.textSecondary)
-                    .frame(width: 24, height: 22)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(showAdvancedOptions ? palette.accentText : palette.textSecondary)
+                    .frame(width: 24, height: 24)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(showAdvancedOptions
-                                  ? palette.accent
-                                  : (palette.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.75)))
+                            .fill(showAdvancedOptions ? palette.accentSoft : Color.clear)
                     )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(model.t(.advancedOptions))
         }
+        .frame(height: 26)
     }
 
-    private func destinationSegment(_ dest: SaveDestination, symbol: String, tint: Color, label: String) -> some View {
+    private func destinationSegment(_ dest: SaveDestination, symbol: String, label: String) -> some View {
         let active = model.options.destination == dest
         return Button {
             withAnimation(.easeOut(duration: 0.12)) {
@@ -484,44 +453,41 @@ struct PopoverView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: symbol)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(active ? tint : palette.textSecondary)
+                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? palette.textPrimary : palette.textSecondary)
                 Text(label)
-                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+                    .font(.system(size: 11, weight: active ? .medium : .regular))
                     .foregroundStyle(active ? palette.textPrimary : palette.textSecondary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 7.5)
-            .padding(.vertical, 3.5)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(active ? palette.segmentedThumb : Color.clear)
             )
-            .shadow(color: (active && !palette.isDark) ? Color.black.opacity(0.08) : .clear, radius: 1.5, y: 0.5)
+            .shadow(color: (active && !palette.isDark) ? Color.black.opacity(0.07) : .clear, radius: 1, y: 0.5)
         }
         .buttonStyle(.plain)
     }
 
-    private func compactMenuChip(title: String) -> some View {
-        HStack(spacing: 3.5) {
+    private func quietToolbarMenuLabel(title: String) -> some View {
+        HStack(spacing: 3) {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(palette.textPrimary)
+                .foregroundStyle(palette.textSecondary)
                 .lineLimit(1)
             Image(systemName: "chevron.down")
-                .font(.system(size: 8.5, weight: .semibold))
+                .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(palette.textTertiary)
         }
-        .padding(.horizontal, 7.5)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 6.5)
+        .frame(height: 24)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(palette.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.78))
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                .fill(palette.isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.03))
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(palette.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06), lineWidth: hairline)
-        )
+        .contentShape(Rectangle())
     }
 
     // MARK: - 5. Compact Advanced Options Panel
@@ -582,7 +548,7 @@ struct PopoverView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "qrcode.viewfinder")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color(hex: 0xAF52DE))
+                            .foregroundStyle(palette.textSecondary)
                         Text(isZh ? "识别剪贴板二维码图片" : "Decode Clipboard QR Image")
                             .font(.system(size: 11.5, weight: .medium))
                     }
@@ -621,18 +587,15 @@ struct PopoverView: View {
             .padding(.bottom, 2)
 
             if model.state.tasks.isEmpty {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(Color(hex: 0x34C759))
-                        .frame(width: 6.5, height: 6.5)
-                    Text(isZh ? "空闲中 · 拖入链接、.torrent 或二维码即可保存" : "Idle · Drop any link, .torrent, or QR image")
+                HStack(spacing: 7) {
+                    Text(isZh ? "暂无任务 · 拖入链接、.torrent 或二维码即可保存" : "Idle · Drop any link, .torrent, or QR image")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(palette.textSecondary)
+                        .foregroundStyle(palette.textTertiary)
                         .lineLimit(1)
                     Spacer()
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.vertical, 5)
             } else {
                 VStack(spacing: 2) {
                     ForEach(model.state.tasks.prefix(4)) { task in
@@ -646,16 +609,12 @@ struct PopoverView: View {
 
     private func queueRow(_ task: DownloadTaskItem) -> some View {
         let hovered = hoveredTaskID == task.id
-        let siteColor = StatsBrandColors.forPlatform(task.site)
         let barColor = statusColor(for: task.status)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                MacIconTile(
-                    symbol: task.status == .completed ? "checkmark" : (task.status == .failed ? "exclamationmark" : "arrow.down"),
-                    color: task.status == .running ? siteColor : barColor,
-                    size: 22,
-                    iconScale: 0.48
-                )
+                Circle()
+                    .fill(barColor)
+                    .frame(width: 7, height: 7)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(task.title)
@@ -675,9 +634,9 @@ struct PopoverView: View {
                 if task.status == .running || task.status == .queued {
                     if task.progress > 0 {
                         Text("\(Int(task.progress * 100))%")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(siteColor)
+                            .foregroundStyle(palette.accentText)
                     }
                     Button {
                         model.cancelTask(task)
@@ -692,9 +651,9 @@ struct PopoverView: View {
                     Button {
                         model.revealInFinder(path: path)
                     } label: {
-                        Image(systemName: "folder.fill")
+                        Image(systemName: "folder")
                             .font(.system(size: 11.5))
-                            .foregroundStyle(Color(hex: 0x007AFF))
+                            .foregroundStyle(palette.textSecondary)
                             .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
@@ -704,8 +663,8 @@ struct PopoverView: View {
                         model.retryTask(task)
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: 0xFF9500))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(palette.textSecondary)
                             .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
@@ -719,18 +678,12 @@ struct PopoverView: View {
                         Capsule()
                             .fill(palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
                         Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [siteColor.opacity(0.85), siteColor],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
+                            .fill(palette.accent)
                             .frame(width: max(12, geo.size.width * CGFloat(max(0.12, task.progress))))
                     }
                 }
-                .frame(height: 4)
-                .padding(.leading, 30)
+                .frame(height: 3.5)
+                .padding(.leading, 15)
             }
         }
         .padding(.horizontal, 8)
@@ -767,14 +720,14 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - 7. Maccy Native Footer Menu
+    // MARK: - 7. Maccy Native Footer Menu (Monochrome SF Symbols)
 
     private var nativeMenuFooter: some View {
         VStack(spacing: 1) {
             MaccyMenuRow(
                 title: isZh ? "打开 LinkGet 主窗口…" : "Open Workspace…",
                 symbol: "macwindow",
-                tint: Color(hex: 0x007AFF),
+                tint: palette.textSecondary,
                 shortcut: "⌘⇧W"
             ) {
                 onDismissPopover?()
@@ -785,8 +738,8 @@ struct PopoverView: View {
 
             MaccyMenuRow(
                 title: isZh ? "偏好设置…" : "Settings…",
-                symbol: "gearshape.fill",
-                tint: Color(hex: 0x64748B),
+                symbol: "gearshape",
+                tint: palette.textSecondary,
                 shortcut: "⌘,"
             ) {
                 onDismissPopover?()
@@ -798,7 +751,7 @@ struct PopoverView: View {
             MaccyMenuRow(
                 title: isZh ? "退出 LinkGet" : "Quit LinkGet",
                 symbol: "power",
-                tint: Color(hex: 0xFF3B30),
+                tint: palette.textSecondary,
                 shortcut: "⌘Q"
             ) {
                 NSApplication.shared.terminate(nil)

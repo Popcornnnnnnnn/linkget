@@ -162,62 +162,61 @@ struct AccountsView: View {
         let ratio = Double(readyTotal) / Double(total)
 
         return LinearSurfaceCard(elevated: false, padding: 14) {
-            HStack(spacing: 16) {
-                StatsGaugeRing(
-                    progress: ratio,
-                    color: expiredCount > 0 ? Color(hex: 0xFF9F0A) : Color(hex: 0x34C759),
-                    centerText: "\(readyTotal)/\(total)",
-                    secondaryColor: Color(hex: 0x30B0C7),
-                    size: 50,
-                    lineWidth: 5.5
-                )
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(isZh ? "平台连接总览" : "Platform Readiness")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(palette.textPrimary)
-                        Spacer()
-                        if expiredCount > 0 {
-                            Text(isZh ? "\(expiredCount) 个账号已过期" : "\(expiredCount) expired")
-                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(palette.amberText)
-                        } else {
-                            Text(isZh ? "\(Int(ratio * 100))% 可直接下载" : "\(Int(ratio * 100))% ready")
-                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(palette.greenText)
-                        }
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(isZh ? "平台就绪状态" : "Platform Readiness")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
+                    Text("\(readyTotal)/\(total)")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.textSecondary)
+                    Spacer()
+                    if expiredCount > 0 {
+                        Text(isZh ? "\(expiredCount) 个账号已过期" : "\(expiredCount) expired")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(palette.amberText)
+                    } else {
+                        Text(isZh ? "已登录 \(connectedCount) · 免登录 \(noLoginCount) · 待配置 \(setupCount) · 未连接 \(disconnectedCount)"
+                             : "\(connectedCount) signed in · \(noLoginCount) open · \(setupCount) setup · \(disconnectedCount) disconnected")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.textSecondary)
                     }
-
-                    StatsSegmentedMeterBar(
-                        slices: [
-                            StatsSegmentSlice(id: "conn", label: isZh ? "已登录" : "Signed In", count: connectedCount, color: Color(hex: 0x34C759)),
-                            StatsSegmentSlice(id: "anon", label: isZh ? "免登录" : "No Sign-In", count: noLoginCount, color: Color(hex: 0x0EA5E9)),
-                            StatsSegmentSlice(id: "exp", label: isZh ? "已过期" : "Expired", count: expiredCount, color: Color(hex: 0xFF3B30)),
-                            StatsSegmentSlice(id: "setup", label: isZh ? "待配置" : "Setup", count: setupCount, color: Color(hex: 0xFF9F0A)),
-                            StatsSegmentSlice(id: "off", label: isZh ? "未连接" : "Not Connected", count: disconnectedCount, color: palette.isDark ? Color.white.opacity(0.24) : Color.black.opacity(0.18)),
-                        ]
-                    )
                 }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(palette.isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.07))
+                        Capsule()
+                            .fill(expiredCount > 0 ? palette.amber : palette.accent)
+                            .frame(width: max(8, geo.size.width * CGFloat(ratio)))
+                    }
+                }
+                .frame(height: 5)
             }
         }
     }
 
     private func accountCard(_ account: PlatformAccountStatus) -> some View {
-        let brandColor = StatsBrandColors.forPlatform(account.key)
         let isExpired = account.state == .expired
         return LinearSurfaceCard(elevated: false, highlighted: isExpired, padding: 12) {
             VStack(alignment: .leading, spacing: 8) {
-                // Row 1: Vibrant brand-colored MacIconTile + Status pill
+                // Row 1: Calm monochrome icon container + Status pill
                 HStack(alignment: .center, spacing: 8) {
-                    MacIconTile(
-                        symbol: account.symbolName,
-                        color: brandColor,
-                        size: 30,
-                        iconScale: 0.48
-                    )
+                    Image(systemName: account.symbolName)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(isExpired ? palette.amberText : palette.textPrimary)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isExpired ? palette.amberSoft : palette.elevated)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(isExpired ? palette.amber.opacity(0.30) : palette.border, lineWidth: hairline)
+                        )
 
                     Spacer(minLength: 6)
 

@@ -190,21 +190,18 @@ struct SettingsDoctorView: View {
                     }
                 }
 
-                // Honest Environment Doctor (Clean 2-line cards + compact path + full tooltip)
+                // Honest Environment Doctor (Clean native header + 2-line cards)
                 LinearSurfaceCard(elevated: false, padding: 14) {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 12) {
-                            let checks = model.doctorStatus?.checks ?? []
-                            let okCount = checks.filter(\.ok).count
-                            let score = checks.isEmpty ? (model.cliLoadState == .ready ? 1.0 : 0.0) : Double(okCount) / Double(checks.count)
-                            StatsGaugeRing(
-                                progress: score,
-                                color: score >= 0.99 ? Color(hex: 0x34C759) : Color(hex: 0xFF9F0A),
-                                centerText: checks.isEmpty ? (model.cliLoadState == .ready ? "OK" : "—") : "\(okCount)/\(checks.count)",
-                                secondaryColor: score >= 0.99 ? Color(hex: 0x30B0C7) : Color(hex: 0xFFCC00),
-                                size: 42,
-                                lineWidth: 4.5
-                            )
+                        HStack(spacing: 10) {
+                            Image(systemName: "stethoscope")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(palette.textSecondary)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(palette.elevated)
+                                )
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 8) {
                                     Text(model.t(.doctorTitle))
@@ -213,8 +210,8 @@ struct SettingsDoctorView: View {
                                     doctorStateBadge
                                 }
                                 Text(model.lang.isChinese
-                                     ? "实时监控媒体提取、转码与网盘引擎状态"
-                                     : "Live health of media extractors, FFmpeg & cloud engine")
+                                     ? "实时检查媒体提取、转码与网盘引擎状态"
+                                     : "Health of media extractors, FFmpeg & cloud engine")
                                     .font(.system(size: 11))
                                     .foregroundStyle(palette.textSecondary)
                             }
@@ -222,7 +219,7 @@ struct SettingsDoctorView: View {
                             Button(model.t(.doctorRunCheck)) {
                                 Task { await model.runDoctor() }
                             }
-                            .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+                            .buttonStyle(LinearGhostButtonStyle(compact: true))
                             .disabled(model.doctorLoadState == .checking)
                         }
 
@@ -521,9 +518,12 @@ struct SettingsDoctorView: View {
         icon: (symbol: String, color: Color)? = nil,
         @ViewBuilder control: () -> Control
     ) -> some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 10) {
             if let icon {
-                MacIconTile(symbol: icon.symbol, color: icon.color, size: 24, iconScale: 0.50)
+                Image(systemName: icon.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(palette.textSecondary)
+                    .frame(width: 20, alignment: .center)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)

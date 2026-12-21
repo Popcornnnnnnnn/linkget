@@ -86,7 +86,7 @@ struct InboxQueueView: View {
         .background(palette.canvas)
     }
 
-    // MARK: - Stats-Style Visual Telemetry Strip
+    // MARK: - Quiet Monochrome Metric Strip
 
     private var inboxStatsStrip: some View {
         let isZh = model.lang.isChinese
@@ -95,64 +95,56 @@ struct InboxQueueView: View {
         let savedTotal = model.state.history.count
         let readyAccounts = model.accounts.filter { $0.state == .connected }.count
 
-        return HStack(spacing: 10) {
-            inboxKpiTile(
-                symbol: "arrow.down.circle.fill",
-                color: Color(hex: 0x007AFF),
-                label: isZh ? "进行中任务" : "Active Tasks",
-                value: "\(activeCount)",
-                sub: activeCount > 0 ? (isZh ? "实时下载中" : "Downloading") : (isZh ? "随时待命" : "Idle")
-            )
-            inboxKpiTile(
-                symbol: "checkmark.circle.fill",
-                color: Color(hex: 0x34C759),
-                label: isZh ? "本次已完成" : "Completed",
-                value: "\(completedCount)",
-                sub: model.options.destination == .photos
-                    ? (isZh ? "默认入照片" : "To Photos")
-                    : (isZh ? "默认入文件夹" : "To Folder")
-            )
-            inboxKpiTile(
-                symbol: "books.vertical.fill",
-                color: Color(hex: 0xFF9500),
-                label: isZh ? "本地媒体库" : "Library Items",
-                value: "\(savedTotal)",
-                sub: isZh ? "全文可检索" : "Searchable"
-            )
-            inboxKpiTile(
-                symbol: "person.crop.circle.badge.checkmark",
-                color: Color(hex: 0xAF52DE),
-                label: isZh ? "已就绪平台" : "Platforms Ready",
-                value: "\(readyAccounts)/\(model.accounts.count)",
-                sub: isZh ? "钥匙串加密" : "Keychain"
-            )
+        return LinearSurfaceCard(elevated: false, padding: 11) {
+            HStack(spacing: 0) {
+                inboxKpiCell(
+                    label: isZh ? "进行中" : "Active",
+                    value: "\(activeCount)",
+                    sub: activeCount > 0 ? (isZh ? "下载中" : "Running") : (isZh ? "空闲" : "Idle")
+                )
+                LinearHairlineDivider(vertical: true).frame(height: 26)
+                inboxKpiCell(
+                    label: isZh ? "本次完成" : "Completed",
+                    value: "\(completedCount)",
+                    sub: model.options.destination == .photos
+                        ? (isZh ? "入照片" : "Photos")
+                        : (isZh ? "入文件夹" : "Folder")
+                )
+                LinearHairlineDivider(vertical: true).frame(height: 26)
+                inboxKpiCell(
+                    label: isZh ? "媒体库" : "Library",
+                    value: "\(savedTotal)",
+                    sub: isZh ? "条记录" : "items"
+                )
+                LinearHairlineDivider(vertical: true).frame(height: 26)
+                inboxKpiCell(
+                    label: isZh ? "已就绪平台" : "Platforms",
+                    value: "\(readyAccounts)/\(model.accounts.count)",
+                    sub: isZh ? "钥匙串" : "Keychain"
+                )
+            }
         }
     }
 
-    private func inboxKpiTile(symbol: String, color: Color, label: String, value: String, sub: String) -> some View {
-        LinearSurfaceCard(elevated: false, padding: 11) {
-            HStack(spacing: 10) {
-                MacIconTile(symbol: symbol, color: color, size: 30, iconScale: 0.48)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(label)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(palette.textSecondary)
-                        .lineLimit(1)
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(value)
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.textPrimary)
-                        Text(sub)
-                            .font(.system(size: 10))
-                            .foregroundStyle(palette.textTertiary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
+    private func inboxKpiCell(label: String, value: String, sub: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(palette.textTertiary)
+                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(value)
+                    .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.textPrimary)
+                Text(sub)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
             }
         }
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Quick Capture Command Card
