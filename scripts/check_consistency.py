@@ -145,8 +145,12 @@ def _extract_mcp_tools(repo_root: Path) -> list[dict[str, Any]]:
             if spec is None or spec.loader is None:
                 raise RuntimeError("Could not load mcp_server.py")
             mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            tools = getattr(mod, "TOOLS", None)
+            sys.modules[spec.name] = mod
+            try:
+                spec.loader.exec_module(mod)
+                tools = getattr(mod, "TOOLS", None)
+            finally:
+                sys.modules.pop(spec.name, None)
     finally:
         if added_path and src_dir in sys.path:
             sys.path.remove(src_dir)

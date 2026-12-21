@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+import linkget.secure_store as secure_store
 from linkget.secure_store import (
     ALG_AES_256_GCM,
     ALG_STDLIB_CTR_HMAC,
@@ -30,7 +31,13 @@ class SecureStoreTests(unittest.TestCase):
         key = os.urandom(KEY_BYTES)
         plaintext = b"# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t0\tSESSDATA\tsecret_cookie_val\n"
 
-        for force_stdlib, expected_alg in ((False, ALG_AES_256_GCM), (True, ALG_STDLIB_CTR_HMAC)):
+        expected_default_alg = (
+            ALG_AES_256_GCM if secure_store._CryptoAESGCM is not None else ALG_STDLIB_CTR_HMAC
+        )
+        for force_stdlib, expected_alg in (
+            (False, expected_default_alg),
+            (True, ALG_STDLIB_CTR_HMAC),
+        ):
             blob1 = encrypt_bytes(key, plaintext, aad=b"bilibili", force_stdlib=force_stdlib)
             blob2 = encrypt_bytes(key, plaintext, aad=b"bilibili", force_stdlib=force_stdlib)
             self.assertTrue(blob1.startswith(ENVELOPE_MAGIC))
