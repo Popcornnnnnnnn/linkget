@@ -645,8 +645,8 @@ function buildCommandAndPreview() {
         : `Job receipt + per-item checkpoints\n├─ ${dest === 'photos' ? 'Apple Photos verified imports' : `${folderPath}/`}\n└─ Transient errors resume via linkget retry keeping ${dest === 'photos' ? '--photos' : `--folder ${folderPath}`}`;
     } else if (xArticlePhotos) {
       outEl.textContent = isZh
-        ? 'Apple 照片图库\n└─ 2026-11-27-user-article.png（禁网 Chromium 本地渲染）\n暂存目录：~/Library/Application Support/linkget/（字节核对后删除）'
-        : 'Apple Photos Library\n└─ 2026-11-27-user-article.png (offline Chromium render)\nStaging: ~/Library/Application Support/linkget/ (removed after byte check)';
+        ? 'Apple 照片图库\n└─ 2026-11-27-user-article.png（禁网 Chromium 本地渲染）\n逐字节核对后，仅删除 Linkget 创建的临时副本。'
+        : 'Apple Photos Library\n└─ 2026-11-27-user-article.png (offline Chromium render)\nOnly Linkget’s temporary copy is removed after byte verification.';
     } else if (effectiveMode === 'article') {
       outEl.textContent = `${folderPath}/<Article Title>/\n├─ article.md\n├─ article.html\n├─ content.txt\n├─ content.json\n├─ assets/\n└─ source/`;
     } else if (effectiveMode === 'audio') {
