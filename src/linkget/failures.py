@@ -419,10 +419,10 @@ def classify(error, *, phase=None):
     if observed('website_check', r'captcha|verification page|verification required|(?:javascript|js|security|browser) challenge'):
         return Failure('website_check', 'Website check', message,
                        'Open the post yourself, complete the website check if shown, then retry this item.')
-    if observed('login_expired', r'(?:cookies|session|login|authentication)(?: are| is| have| has)? expired|expired (?:cookies|session|login)|会话过期|登录(?:已)?失效'):
+    if observed('login_expired', r'(?:cookies|session|login|authentication)(?: are| is| have| has)? (?:expired|rejected)|expired (?:cookies|session|login)|会话过期|登录(?:已)?失效'):
         return Failure('login_expired', 'Login expired', message,
                        'Reconnect only the named website with linkget auth SITE, then retry this item.')
-    if observed('login_required', r"login[_ -]required|log[ -]?in (?:is )?required|(?:please|must|need to) (?:log[ -]?in|sign in)|(?:account|login) credentials (?:required|needed)|(?:cookies|authentication|authorization)[\"']? (?:are |is )?(?:required|needed)|invalid login credentials|fresh cookies.*needed|redirect to login page|sign in (?:to|if)|登录后|请(?:先)?登录|需要登录"):
+    if observed('login_required', r"login[_ -]required|log[ -]?in (?:is )?required|(?:please|must|need to) (?:log[ -]?in|sign in)|(?:account|login) credentials (?:required|needed)|(?:cookies|authentication|authorization)[\"']? (?:are |is )?(?:required|needed)|invalid login credentials|fresh cookies.*needed|redirect to login page|sign in (?:to|if)|try your browser login|登录后|请(?:先)?登录|需要登录"):
         return Failure('login_required', 'Login required', message,
                        'Check the post in your browser; explicitly connect the named website with linkget auth SITE if needed.')
     if code in {401, 403} or observed('access_refused', r'HTTP(?: Error)?[ :]+(?:401|403)|forbidden|blocked by network security'):
@@ -431,7 +431,7 @@ def classify(error, *, phase=None):
     if message == "No downloadable media on this X post or its direct quote.":
         return Failure('unavailable', 'No media found', message,
                        'Check whether the original or quoted post has visible media. Try the media post link directly.')
-    if code in {404, 410} or observed('unavailable', r'HTTP(?: Error)?[ :]+(?:404|410)|unavailable, deleted, or private|video unavailable|post (?:is )?(?:deleted|unavailable)|expired (?:share )?link'):
+    if code in {404, 410} or observed('unavailable', r"HTTP(?: Error)?[ :]+(?:404|410)|unavailable, deleted, or private|video unavailable|post (?:is )?(?:deleted|unavailable)|expired (?:share )?link|\[[a-z0-9_-]+\]\[error\]\s*['\"]?unavailable['\"]?"):
         return Failure('unavailable', 'Unavailable', message,
                        'Check that the post still opens, or copy a fresh full share link; the server did not provide the requested resource.')
     if observed('unsupported', r'unsupported|no suitable extractor'):
@@ -449,7 +449,7 @@ def classify(error, *, phase=None):
             denied.update(negative)
             flags.update(positive)
     flags.difference_update(denied)
-    if typed_network or observed('network', r'timed? out|timeout|connection (?:reset|refused|aborted)|(?:TLS|SSL)[^\n.;,]{0,40}(?:failed|failure|error|refused|timeout)|SSLError|CERTIFICATE_VERIFY_FAILED|dns resolution failed|temporary failure in name resolution|network is unreachable|remote end closed'):
+    if code in {502, 503, 504} or typed_network or observed('network', r'HTTP(?: Error)?[ :]+(?:502|503|504)|timed? out|timeout|connection (?:reset|refused|aborted)|(?:TLS|SSL)[^\n.;,]{0,40}(?:failed|failure|error|refused|timeout)|SSLError|CERTIFICATE_VERIFY_FAILED|dns resolution failed|temporary failure in name resolution|network is unreachable|remote end closed'):
         return Failure('network', 'Network', message,
                        'Check your connection, then retry this item. Existing retained files are kept.', True)
     if observed('extractor_failure', r'unable to extract|extractor (?:error|failed)'):

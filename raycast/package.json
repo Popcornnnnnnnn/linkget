@@ -57,11 +57,11 @@
     {
       "name": "linkgetPath",
       "title": "Linkget Binary Path",
-      "description": "Path to the installed linkget CLI binary (default: /opt/homebrew/bin/linkget).",
+      "description": "Path to the installed linkget CLI binary (auto-detects ~/.local/bin/linkget before /opt/homebrew/bin/linkget unless overridden).",
       "type": "textfield",
       "required": false,
-      "default": "/opt/homebrew/bin/linkget",
-      "placeholder": "/opt/homebrew/bin/linkget"
+      "default": "",
+      "placeholder": "~/.local/bin/linkget or /opt/homebrew/bin/linkget"
     },
     {
       "name": "defaultArticleFolder",

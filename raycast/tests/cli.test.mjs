@@ -407,6 +407,17 @@ fi
 
   try {
     assert.equal(resolveLinkgetBinary(stubBin), stubBin);
+    const altBin = path.join(tmpDir, "alt-linkget");
+    fs.writeFileSync(altBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    assert.equal(
+      resolveLinkgetBinary("/opt/homebrew/bin/linkget", [stubBin, altBin]),
+      "/opt/homebrew/bin/linkget",
+    );
+    assert.equal(resolveLinkgetBinary("", [stubBin, altBin]), stubBin);
+    assert.equal(
+      resolveLinkgetBinary("", [path.join(tmpDir, "missing"), altBin]),
+      altBin,
+    );
 
     const okRes = await runLinkgetJson(["ok"], { binaryPath: stubBin });
     assert.equal(okRes.ok, true);
