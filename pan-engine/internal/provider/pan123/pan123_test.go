@@ -253,3 +253,58 @@ func TestPan123QRTokenLoginAndRedaction(t *testing.T) {
 		t.Fatalf("secrets leaked: %s", redacted)
 	}
 }
+
+func TestPan123LiveLoginHostQRFlow(t *testing.T) {
+	var step atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/user/qr-code/generate":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{"uniID": "uni-123-live", "url": "https://yun.123pan.cn/wx-app-login.html"},
+			})
+		case "/api/user/qr-code/result":
+			switch step.Add(1) {
+			case 1:
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"loginStatus": 0}})
+			case 2:
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"loginStatus": 1}})
+			case 3:
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"loginStatus": 2}})
+			default:
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"loginStatus": 3}})
+			}
+		case "/api/user/qr-code/wx_code":
+			if step.Load() < 3 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"wxCode": ""}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"wxCode": "wx_code_live_99"}})
+		case "/api/user/sign_in":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["wechat_code"] != "wx_code_live_99" {
+				t.Errorf("unexpected sign_in payload: %+v", body)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"token": "jwt_live_token_123"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := New(Config{BaseURL: srv.URL, LoginURL: srv.URL, HTTPClient: srv.Client()})
+	ctx := context.Background()
+
+	qr, err := p.RequestQR(ctx)
+	if err != nil || qr.UUID != "uni-123-live" || qr.QRURL != "https://yun.123pan.cn/wx-app-login.html?uniID=uni-123-live" {
+		t.Fatalf("RequestQR unexpected: %+v %v", qr, err)
+	}
+	r1, _ := p.PollQR(ctx, qr)
+	r2, _ := p.PollQR(ctx, qr)
+	r3, err3 := p.PollQR(ctx, qr)
+	r4, _ := p.PollQR(ctx, qr)
+	if r1.Status != QRStatusWaiting || r2.Status != QRStatusScanned || err3 != nil || r3.Status != QRStatusConfirmed || r3.AccessToken != "jwt_live_token_123" || r4.Status != QRStatusExpired {
+		t.Fatalf("unexpected live QR flow: r1=%+v r2=%+v r3=%+v err3=%v r4=%+v", r1, r2, r3, err3, r4)
+	}
+}

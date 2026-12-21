@@ -24,6 +24,7 @@ import (
 const (
 	ProviderName     = "123pan"
 	DefaultBaseURL   = "https://www.123pan.com"
+	DefaultLoginURL  = "https://login.123pan.com"
 	DefaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 	maxJSONResponse  = 8 << 20
 	maxSearchNodes   = 5000
@@ -41,6 +42,7 @@ var (
 // Config configures a 123Pan Provider instance.
 type Config struct {
 	BaseURL       string
+	LoginURL      string
 	HTTPClient    *http.Client
 	AccessToken   string
 	AccountID     string
@@ -202,6 +204,7 @@ func sanitizeTaskSegment(taskID string) string {
 type Provider struct {
 	mu            sync.RWMutex
 	baseURL       string
+	loginURL      string
 	client        *http.Client
 	accessToken   string
 	accountID     string
@@ -215,6 +218,14 @@ func New(cfg Config) *Provider {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if base == "" {
 		base = DefaultBaseURL
+	}
+	loginBase := strings.TrimRight(strings.TrimSpace(cfg.LoginURL), "/")
+	if loginBase == "" {
+		if base == DefaultBaseURL {
+			loginBase = DefaultLoginURL
+		} else {
+			loginBase = base
+		}
 	}
 	client := cfg.HTTPClient
 	if client == nil {
@@ -232,6 +243,7 @@ func New(cfg Config) *Provider {
 
 	return &Provider{
 		baseURL:       base,
+		loginURL:      loginBase,
 		client:        client,
 		accessToken:   strings.TrimSpace(cfg.AccessToken),
 		accountID:     strings.TrimSpace(cfg.AccountID),
@@ -275,6 +287,10 @@ func (p *Provider) doJSON(ctx context.Context, method, fullURL string, payload a
 	req.Header.Set("User-Agent", p.userAgent)
 	req.Header.Set("App-Version", "3")
 	req.Header.Set("Platform", "web")
+	if strings.Contains(fullURL, "/api/user/qr-code/") || strings.Contains(fullURL, "/api/user/sign_in") {
+		req.Header.Set("Origin", "https://user.123pan.cn")
+		req.Header.Set("Referer", "https://user.123pan.cn/")
+	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -711,8 +727,45 @@ func (p *Provider) CleanupStaged(ctx context.Context, receipt staging.StagingRec
 	return store.SafeDelete(ctx, receipt, accountID, taskID, deleter)
 }
 
-// RequestQR initiates a 123Pan QR login session.
+// RequestQR initiates a 123Pan QR login session via login.123pan.com/api/user/qr-code/generate,
+// falling back to the legacy /b/api/user/qrcode/create path on custom mock base URLs.
 func (p *Provider) RequestQR(ctx context.Context) (QRSession, error) {
+	genEndpoint := fmt.Sprintf("%s/api/user/qr-code/generate", p.loginURL)
+	var genResp struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    struct {
+			UniID string `json:"uniID"`
+			URL   string `json:"url"`
+		} `json:"data"`
+	}
+	if err := p.doJSON(ctx, http.MethodGet, genEndpoint, nil, &genResp); err == nil {
+		uniID := strings.TrimSpace(genResp.Data.UniID)
+		if genResp.Code != 0 || uniID == "" {
+			return QRSession{}, fmt.Errorf("123pan: request QR failed (code=%d): %s", genResp.Code, RedactSecrets(genResp.Message))
+		}
+		qrBase := strings.TrimSpace(genResp.Data.URL)
+		if qrBase == "" {
+			qrBase = "https://yun.123pan.cn/wx-app-login.html"
+		}
+		qrURL := qrBase
+		if !strings.Contains(qrURL, "uniID=") {
+			sep := "?"
+			if strings.Contains(qrURL, "?") {
+				sep = "&"
+			}
+			qrURL = fmt.Sprintf("%s%suniID=%s", qrURL, sep, url.QueryEscape(uniID))
+		}
+		return QRSession{
+			UUID:      uniID,
+			QRURL:     qrURL,
+			CreatedAt: time.Now().UTC(),
+		}, nil
+	} else if p.baseURL == DefaultBaseURL || !strings.Contains(err.Error(), "HTTP 404") {
+		return QRSession{}, err
+	}
+
+	// Legacy fallback for offline mock servers implementing /b/api/user/qrcode/create.
 	endpoint := fmt.Sprintf("%s/b/api/user/qrcode/create", p.baseURL)
 	var resp struct {
 		Code    int    `json:"code"`
@@ -735,12 +788,99 @@ func (p *Provider) RequestQR(ctx context.Context) (QRSession, error) {
 	}, nil
 }
 
-// PollQR checks the state of a 123Pan QR login session.
+func (p *Provider) exchangeQRWeChatCode(ctx context.Context, uniID string) (string, bool, error) {
+	wxEndpoint := fmt.Sprintf("%s/api/user/qr-code/wx_code", p.loginURL)
+	var wxResp struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    struct {
+			WxCode string `json:"wxCode"`
+		} `json:"data"`
+	}
+	if err := p.doJSON(ctx, http.MethodPost, wxEndpoint, map[string]any{"uniID": uniID}, &wxResp); err != nil {
+		return "", false, err
+	}
+	wxCode := strings.TrimSpace(wxResp.Data.WxCode)
+	if wxResp.Code != 0 || wxCode == "" {
+		return "", false, nil
+	}
+
+	signInEndpoint := fmt.Sprintf("%s/api/user/sign_in", p.loginURL)
+	var signInResp struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := p.doJSON(ctx, http.MethodPost, signInEndpoint, map[string]any{
+		"type":        4,
+		"wechat_code": wxCode,
+		"remember":    true,
+	}, &signInResp); err != nil {
+		return "", false, err
+	}
+	tok := strings.TrimSpace(signInResp.Data.Token)
+	if signInResp.Code != 0 || tok == "" {
+		return "", false, fmt.Errorf("123pan: QR sign_in failed (code=%d): %s", signInResp.Code, RedactSecrets(signInResp.Message))
+	}
+	return tok, true, nil
+}
+
+// PollQR checks the state of a 123Pan QR login session via login.123pan.com/api/user/qr-code/result,
+// falling back to /b/api/user/qrcode/check on custom mock base URLs.
 func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, error) {
-	if strings.TrimSpace(sess.UUID) == "" {
+	uniID := strings.TrimSpace(sess.UUID)
+	if uniID == "" {
 		return QRPollResult{Status: QRStatusFailed}, errors.New("123pan: QR session missing uuid")
 	}
-	endpoint := fmt.Sprintf("%s/b/api/user/qrcode/check?uuid=%s", p.baseURL, url.QueryEscape(sess.UUID))
+
+	resEndpoint := fmt.Sprintf("%s/api/user/qr-code/result?uniID=%s", p.loginURL, url.QueryEscape(uniID))
+	var resResp struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    struct {
+			LoginStatus int `json:"loginStatus"` // 0=waiting, 1=scanned, 2=confirmed, 3=expired, 4=no_session
+		} `json:"data"`
+	}
+	if err := p.doJSON(ctx, http.MethodGet, resEndpoint, nil, &resResp); err == nil {
+		if resResp.Code != 0 {
+			return QRPollResult{Status: QRStatusFailed, Message: RedactSecrets(resResp.Message)}, nil
+		}
+		switch resResp.Data.LoginStatus {
+		case 0:
+			return QRPollResult{Status: QRStatusWaiting, Message: "waiting for scan"}, nil
+		case 1:
+			if tok, ok, exErr := p.exchangeQRWeChatCode(ctx, uniID); exErr == nil && ok {
+				p.mu.Lock()
+				p.accessToken = tok
+				p.mu.Unlock()
+				return QRPollResult{Status: QRStatusConfirmed, AccessToken: tok, Message: "confirmed"}, nil
+			}
+			return QRPollResult{Status: QRStatusScanned, Message: "scanned"}, nil
+		case 2:
+			tok, ok, exErr := p.exchangeQRWeChatCode(ctx, uniID)
+			if exErr != nil {
+				return QRPollResult{Status: QRStatusFailed, Message: RedactSecrets(exErr.Error())}, exErr
+			}
+			if !ok {
+				return QRPollResult{Status: QRStatusScanned, Message: "awaiting token exchange"}, nil
+			}
+			p.mu.Lock()
+			p.accessToken = tok
+			p.mu.Unlock()
+			return QRPollResult{Status: QRStatusConfirmed, AccessToken: tok, Message: "confirmed"}, nil
+		case 3, 4:
+			return QRPollResult{Status: QRStatusExpired, Message: "qr expired"}, nil
+		default:
+			return QRPollResult{Status: QRStatusFailed, Message: fmt.Sprintf("loginStatus=%d", resResp.Data.LoginStatus)}, nil
+		}
+	} else if p.baseURL == DefaultBaseURL || !strings.Contains(err.Error(), "HTTP 404") {
+		return QRPollResult{Status: QRStatusFailed}, err
+	}
+
+	// Legacy fallback for offline mock servers implementing /b/api/user/qrcode/check.
+	endpoint := fmt.Sprintf("%s/b/api/user/qrcode/check?uuid=%s", p.baseURL, url.QueryEscape(uniID))
 	var resp struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
