@@ -332,6 +332,11 @@ class LoopbackOAuthCallbackServer:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
                 parsed = urlsplit(self.path)
+                if parsed.path != "/callback":
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 params = parse_qs(parsed.query)
                 recv_state = (params.get("state") or [""])[0]
                 recv_error = (params.get("error") or [""])[0]

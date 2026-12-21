@@ -1089,7 +1089,7 @@ class PanClient:
         passport_url: str = "",
         auth_base_url: str = "",
         client_id: str = "",
-        timeout: float | None = None,
+        timeout: float | None = 70.0,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {"provider": provider}
         if base_url:
@@ -1111,7 +1111,7 @@ class PanClient:
         passport_url: str = "",
         auth_base_url: str = "",
         client_id: str = "",
-        timeout: float | None = None,
+        timeout: float | None = 70.0,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {"provider": provider, "session_id": session_id}
         if base_url:
