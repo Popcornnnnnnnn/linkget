@@ -21,6 +21,7 @@ struct PopoverView: View {
     @State private var showAdvancedOptions: Bool = false
     @State private var hoveredTaskID: String? = nil
     @State private var isClipboardHovered: Bool = false
+    @State private var hoveredControl: String? = nil
 
     private var palette: LinkGetPalette {
         forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemIsDark: systemAppearance.isDark)
@@ -69,10 +70,10 @@ struct PopoverView: View {
                     .padding(.bottom, 8)
             }
 
-            // 4. Unified Monochrome Native Control Strip
+            // 4. Airy Borderless Inline Option Line (Raycast / Linear / Apple Native style)
             controlStrip
                 .padding(.horizontal, 10)
-                .padding(.bottom, 9)
+                .padding(.bottom, 7)
 
             if showAdvancedOptions {
                 popoverDivider
@@ -348,27 +349,49 @@ struct PopoverView: View {
         .onHover { isClipboardHovered = $0 }
     }
 
-    // MARK: - 4. Unified Monochrome Control Bar (Single Cohesive Strip)
+    // MARK: - 4. Airy Borderless Inline Option Line (Zero Box Clutter)
 
     private var controlStrip: some View {
-        HStack(spacing: 4) {
-            // Destination segmented control (clean monochrome Apple style)
-            HStack(spacing: 2) {
-                destinationSegment(.photos, symbol: "photo", label: isZh ? "照片" : "Photos")
-                destinationSegment(.folder, symbol: "folder", label: isZh ? "文件夹" : "Folder")
+        HStack(spacing: 2) {
+            // Destination menu (Apple Photos / Local Folder)
+            Menu {
+                Button {
+                    setDestination(.photos)
+                } label: {
+                    HStack {
+                        Label(isZh ? "Apple 照片" : "Apple Photos", systemImage: "photo")
+                        if model.options.destination == .photos { Image(systemName: "checkmark") }
+                    }
+                }
+                Button {
+                    setDestination(.folder)
+                } label: {
+                    HStack {
+                        Label(isZh ? "本地文件夹" : "Local Folder", systemImage: "folder")
+                        if model.options.destination == .folder { Image(systemName: "checkmark") }
+                    }
+                }
+                Divider()
+                Button(isZh ? "选择保存文件夹…" : "Choose Folder…") {
+                    setDestination(.folder)
+                    model.chooseDestinationFolder()
+                }
+            } label: {
+                inlineOptionChip(
+                    id: "dest",
+                    symbol: model.options.destination == .photos ? "photo" : "folder",
+                    title: model.options.destination == .photos
+                        ? (isZh ? "存至照片" : "Photos")
+                        : (isZh ? "存至文件夹" : "Folder")
+                )
             }
-            .padding(2)
-            .background(
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .fill(palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.055))
-            )
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
 
-            Rectangle()
-                .fill(palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.09))
-                .frame(width: hairline, height: 14)
-                .padding(.horizontal, 2)
+            inlineDot
 
-            // Quiet borderless dropdown menus sitting seamlessly on the same 26pt baseline
+            // Mode menu
             Menu {
                 ForEach(QuickSaveMode.allCases) { mode in
                     Button {
@@ -383,12 +406,19 @@ struct PopoverView: View {
                     }
                 }
             } label: {
-                quietToolbarMenuLabel(title: L10n.modeLabel(model.options.mode, lang: model.lang))
+                inlineOptionChip(
+                    id: "mode",
+                    symbol: nil,
+                    title: L10n.modeLabel(model.options.mode, lang: model.lang)
+                )
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
 
+            inlineDot
+
+            // Quality menu
             Menu {
                 ForEach(VideoQuality.allCases) { q in
                     Button {
@@ -413,81 +443,89 @@ struct PopoverView: View {
                     }
                 }
             } label: {
-                quietToolbarMenuLabel(title: L10n.qualityLabel(model.options.quality, lang: model.lang))
+                inlineOptionChip(
+                    id: "quality",
+                    symbol: nil,
+                    title: L10n.qualityLabel(model.options.quality, lang: model.lang)
+                )
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
 
+            // Quiet disclosure toggle for Advanced Options (same visual grammar!)
             Button {
                 withAnimation(.easeOut(duration: 0.14)) {
                     showAdvancedOptions.toggle()
                 }
             } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(showAdvancedOptions ? palette.accentText : palette.textSecondary)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(showAdvancedOptions ? palette.accentSoft : Color.clear)
-                    )
-                    .contentShape(Rectangle())
+                HStack(spacing: 3) {
+                    Text(isZh ? "更多" : "More")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(showAdvancedOptions ? palette.accentText : palette.textSecondary)
+                    Image(systemName: showAdvancedOptions ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(showAdvancedOptions ? palette.accentText : palette.textTertiary)
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(showAdvancedOptions
+                              ? palette.accentSoft
+                              : (hoveredControl == "more"
+                                 ? (palette.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
+                                 : Color.clear))
+                )
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hoveredControl = $0 ? "more" : (hoveredControl == "more" ? nil : hoveredControl) }
             .help(model.t(.advancedOptions))
         }
-        .frame(height: 26)
+        .frame(height: 22)
     }
 
-    private func destinationSegment(_ dest: SaveDestination, symbol: String, label: String) -> some View {
-        let active = model.options.destination == dest
-        return Button {
-            withAnimation(.easeOut(duration: 0.12)) {
-                model.options.destination = dest
-                model.state.settings.defaultDestination = dest
-                model.saveSettings()
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? palette.textPrimary : palette.textSecondary)
-                Text(label)
-                    .font(.system(size: 11, weight: active ? .medium : .regular))
-                    .foregroundStyle(active ? palette.textPrimary : palette.textSecondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(active ? palette.segmentedThumb : Color.clear)
-            )
-            .shadow(color: (active && !palette.isDark) ? Color.black.opacity(0.07) : .clear, radius: 1, y: 0.5)
+    private func setDestination(_ dest: SaveDestination) {
+        withAnimation(.easeOut(duration: 0.12)) {
+            model.options.destination = dest
+            model.state.settings.defaultDestination = dest
+            model.saveSettings()
         }
-        .buttonStyle(.plain)
     }
 
-    private func quietToolbarMenuLabel(title: String) -> some View {
-        HStack(spacing: 3) {
+    private var inlineDot: some View {
+        Text("·")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(palette.textTertiary.opacity(0.65))
+    }
+
+    private func inlineOptionChip(id: String, symbol: String?, title: String) -> some View {
+        let hovered = hoveredControl == id
+        return HStack(spacing: 3.5) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(hovered ? palette.textPrimary : palette.textSecondary)
+            }
             Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(palette.textSecondary)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(hovered ? palette.textPrimary : palette.textSecondary)
                 .lineLimit(1)
             Image(systemName: "chevron.down")
                 .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(palette.textTertiary)
         }
-        .padding(.horizontal, 6.5)
-        .frame(height: 24)
+        .padding(.horizontal, 6)
+        .frame(height: 22)
         .background(
-            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                .fill(palette.isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.03))
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(hovered ? (palette.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)) : Color.clear)
         )
         .contentShape(Rectangle())
+        .onHover { hoveredControl = $0 ? id : (hoveredControl == id ? nil : hoveredControl) }
     }
 
     // MARK: - 5. Compact Advanced Options Panel
