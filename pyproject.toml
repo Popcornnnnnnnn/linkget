@@ -11,6 +11,9 @@ authors = [{name = "Popcornnnnnnnn"}]
 description = "Save media from supported links to macOS Photos or a folder"
 readme = "README.md"
 requires-python = ">=3.10"
+dependencies = [
+  "cryptography>=41.0",
+]
 
 [project.scripts]
 linkget = "linkget.cli:main"

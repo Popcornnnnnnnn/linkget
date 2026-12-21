@@ -1,11 +1,16 @@
 import os from "node:os";
 import path from "node:path";
 import type {
+  CodecPreference,
   ConfigResponse,
   DestinationChoice,
+  DetectedLinkBadge,
   ExtensionPreferences,
+  FormatOption,
   InspectResponse,
+  QualityPreset,
   SaveMode,
+  SubfolderMode,
 } from "./types";
 
 function shortenHome(targetPath: string): string {
@@ -35,6 +40,75 @@ export const BATCH_ALLOWED_MODES: SaveMode[] = [
   "article",
   "audio",
 ];
+
+export const QUALITY_PRESET_OPTIONS: { value: QualityPreset; title: string }[] =
+  [
+    { value: "best", title: "Best Available" },
+    { value: "4k", title: "4K (2160p)" },
+    { value: "1440p", title: "1440p" },
+    { value: "1080p", title: "1080p" },
+    { value: "720p", title: "720p" },
+    { value: "480p", title: "480p" },
+    { value: "audio", title: "Audio Only" },
+  ];
+
+export const CODEC_PREFERENCE_OPTIONS: {
+  value: CodecPreference | "";
+  title: string;
+}[] = [
+  { value: "", title: "Default" },
+  { value: "compat", title: "Compat (H.264 / Apple Photos)" },
+  { value: "size", title: "Smallest Size (AV1 / H.265 / VP9)" },
+  { value: "quality", title: "Highest Bitrate Quality" },
+  { value: "h264", title: "H.264 (AVC)" },
+  { value: "h265", title: "H.265 (HEVC)" },
+  { value: "av1", title: "AV1" },
+  { value: "vp9", title: "VP9" },
+];
+
+export const SUBFOLDER_MODE_OPTIONS: {
+  value: SubfolderMode | "";
+  title: string;
+}[] = [
+  { value: "", title: "Default (CLI Config)" },
+  { value: "none", title: "Flat (No Subfolder)" },
+  { value: "site", title: "By Site" },
+  { value: "site-author", title: "By Site & Author" },
+];
+
+export function buildQualityDropdownItems(formats: FormatOption[]): {
+  presets: { value: string; title: string }[];
+  exactFormats: { value: string; title: string }[];
+} {
+  const presetValues = new Set(QUALITY_PRESET_OPTIONS.map((p) => p.value));
+  const exactFormats: { value: string; title: string }[] = [];
+  for (const fmt of formats) {
+    if (!fmt.format_id || presetValues.has(fmt.format_id)) {
+      continue;
+    }
+    const label = fmt.label?.trim() || fmt.format_id;
+    exactFormats.push({
+      value: fmt.format_id,
+      title: `${label} [${fmt.format_id}]`,
+    });
+  }
+  return {
+    presets: QUALITY_PRESET_OPTIONS.map((p) => ({
+      value: String(p.value),
+      title: p.title,
+    })),
+    exactFormats,
+  };
+}
+
+export function formatLinkBadgeText(
+  badge?: DetectedLinkBadge | null,
+): string | null {
+  if (!badge || badge.kind === "standard") {
+    return null;
+  }
+  return `Detected: ${badge.label}`;
+}
 
 export function isXUrl(rawUrl?: string | null): boolean {
   if (!rawUrl) {

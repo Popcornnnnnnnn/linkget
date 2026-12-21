@@ -45,18 +45,18 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 - **Assumptions:** `fcntl.flock` on `.originals.lock`, `.lock`, and `.worker.lock` provides mutual exclusion on local POSIX filesystems; atomic rename/link (`os.replace` / `os.link`) is indivisible; `FileProof.verify()` detects in-place tampering.
 - **Out of scope:** Network/extractor retries, cookie/session recovery flows, AppleScript/Photos internal database locking, and ffmpeg/whisper subprocess internals.
 
-## Verified Status at `11a88a6fe3167daf71bf0208dd807885eb30d24c`
+## Verified Status at `11a88a6fe3167daf71bf0208dd807885eb30d24c` & `455a692048025b0876ea6c07b5a57cbb6f80b042`
 
-- **Scope check:** Read-only `Photos.sqlite` duplicate pre-lookup (`lookup_library_filenames`) and `--skip-lookup` only avoid Photos AppleScript's per-asset filename scan; receipt recording, `--redownload` preservation, `verify_library_copies` deletion authority, and cleanup locking are unchanged.
-- **Model check (`LinkgetMediaLifecycle`):** TLC explores **57 states / 105 steps** (28 chart states, 48 arrows). All 6 invariants and `NoDeadlock` **hold** (`exit 0`).
-- **Mutation proof:** Clearing `recAId` in `TaskAVerificationPending` breaks `NoUnverifiedReceiptLoss` in 2 steps (`exit 1`).
+- **Scope check:** Read-only `Photos.sqlite` duplicate pre-lookup (`lookup_library_filenames`) and `--skip-lookup` only avoid Photos AppleScript's per-asset filename scan; receipt recording, `--redownload` preservation, `verify_library_copies` deletion authority, and cleanup locking are unchanged. Final CLI wire-contract additions (`--qr-stream` argparse flag and mutual-exclusion guards) do not modify Photos shared-original staging, receipt preservation, batch coordinator shutdown, or detached read-task monotonicity transitions.
+- **Model check (`LinkgetMediaLifecycle`):** TLC explores **57 distinct states / 106 states generated** (28 chart states, 48 arrows). All 6 invariants and `NoDeadlock` **hold** (`exit 0`).
+- **Mutation proof:** Clearing `recAId` in `TaskAVerificationPending` / `StartPhotos` breaks `NoUnverifiedReceiptLoss` in 2 steps (`exit 1` / `exit 12`).
 - **Prior mutation proofs at `9f871e49f1a5e8f5c126163696e2d2472e00e2a9` (all exited `1`):**
   1. Clearing `recAId` on `TaskARedownload` breaks `NoUnverifiedReceiptLoss` in 2 steps (`exit 1`).
   2. Deleting `orig2` in `TaskARemoveOrig2` without immediately clearing `recAOrig2` breaks `NoCrossTaskOriginalLoss` in 2 steps and `NoDeadlock` in 5 steps (`exit 1`).
   3. Removing `recB /= "unverified"` in `TaskARemoveOrig1` breaks `NoCrossTaskOriginalLoss` and `NoDeadlock` in 4 steps (`exit 1`).
   4. Dropping `~workerLock` in `ReadRefresh` breaks `NoStaleInterruptWhileLocked` in 3 steps (`exit 1`).
   5. Regressing `readStatus` to `"cancelled"` in `ReadPostCommitInterrupt` breaks `MonotonicReadTerminal` in 5 steps (`exit 1`).
-- **Regression tests:** Replayed offline in `tests/test_lifecycle_invariants.py`. `tests/test_photos.py` and `tests/test_lookup_speed.py` verify read-only `Photos.sqlite` pre-lookup, Live Photo pairing, missing managed-copy preservation, and `--skip-lookup`. The full suite ran 690 tests with 7 skipped and no failures.
+- **Regression tests:** Replayed offline in `tests/test_lifecycle_invariants.py`, `tests/test_photos.py`, and `tests/test_lookup_speed.py` alongside the full offline suite (0 failures).
 
 Treat any violation of these invariants or `NoDeadlock` as a release blocker.
 

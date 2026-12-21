@@ -1,22 +1,94 @@
-# linkget
+# LinkGet
 
 [English](README.md) · **简体中文**
 
 **官网：** [linkget.popcornnn.xyz](https://linkget.popcornnn.xyz) · **社区：** [LINUX DO](https://linux.do/)
 
-[![LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
+[![LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/) [![License: MIT](https://img.shields.io/badge/License-MIT-5E6AD2.svg)](LICENSE)
 
-将帖子或音乐链接中的图片、视频与音频保存到 **macOS 照片**或本地文件夹。
-一个本地优先的 macOS CLI（`MIT` · 当前稳定版本 `v0.4.1`），支持复用浏览器登录态、完整性校验且无需任何托管服务。
+**面向 macOS 的本地优先媒体、网盘、离线文章与 AI 阅读工作台**（`MIT` · `v0.4.1`），基于**三叉戟架构（Trident Architecture）**构建——无云端托管、零遥测、macOS 钥匙串 AES-GCM 会话加密，且 Apple 照片导入均经过字节级一致性校验。
 
 ```mermaid
-flowchart LR
-    A["帖子 / 音乐链接 · 批量 · 分享文本"] --> B["链接解析与可选浏览器登录态"]
-    B --> C["下载引擎 (gallery-dl · yt-dlp · 原生适配)"]
-    C --> D["ffprobe 与完整性检查 (+ 可选音频提取/标签)"]
-    D -->|"--photos"| E["macOS 照片 (字节级校验后清理)"]
-    D -->|"--folder / --audio"| F["本地文件夹 (+ 实况照片或带标签音频)"]
+flowchart TB
+    subgraph TRIDENT["三叉戟架构（Trident Architecture）— 三大核心入口"]
+        direction LR
+        M["1. macOS 菜单栏应用 (LinkGet)\n全民主力入口 · 剪贴板监听与拖放\nLinear 风格工作台 · 可视化扫码 · 一键复制 MCP"]
+        C["2. CLI 与暗色 TUI (linkget / linkget tui)\n极客工作台 · 多线程提速 · 网页嗅探 · 录播 · 评论\n离线文章 · AI 阅读 · Go pan-engine 网盘/BT/TG"]
+        A["3. 原生 MCP 服务 (linkget mcp)\nAI 时代护城河 · 20 个标准 stdio JSON-RPC 工具\nClaude Desktop · Cursor · Codex · T3 Code"]
+    end
+
+    subgraph CORE["本地优先核心引擎（零遥测）"]
+        direction LR
+        E1["媒体与文章\nyt-dlp · gallery-dl · 原生解析 · 嗅探 · Chromium"]
+        E2["Go pan-engine\n百度 · 夸克 · 123 · Mega · PikPak · BT · TG"]
+        E3["AI 阅读与本地库\nWhisper 语音 · Vision OCR/二维码 · SQLite FTS5 · 钥匙串"]
+    end
+
+    M --> CORE
+    C --> CORE
+    A --> CORE
+    CORE --> D1["Apple 照片（含实况照片与 X Article 高清长图）"]
+    CORE --> D2["本地文件夹 / Obsidian 笔记库 / Google Drive"]
 ```
+
+---
+
+## 三叉戟架构
+
+### 1. macOS 菜单栏应用（`LinkGet`）— 面向所有 macOS 用户的主入口
+
+使用 SwiftUI 原生开发（支持 macOS 13+，`LSUIElement` 常驻菜单栏不占程序坞），轻量菜单栏弹窗搭配按需呼出的 Linear 风格工作台：
+
+- **零门槛捕获：** 剪贴板自动识别、URL/文件拖放、全局快捷键（`⌥⌘L`），以及基于 Apple Vision 的**一键识别剪贴板二维码**。
+- **可视化扫码与零 F12 登录：** 图形化二维码登录（B 站及网盘），以及**无需打开 F12** 的微信视频号独立浏览器登录（`weixin`）。
+- **人话级错误诊断：** 自动对凭据脱敏，将晦涩的解析器、网络与 Cookie 报错翻译为清晰的排查与修复建议。
+- **一键复制 MCP 配置：** 在应用内直接复制 Claude Desktop、Cursor、Codex、T3 Code 的标准 MCP 配置 JSON。
+- **一条命令构建安装：**
+  ```sh
+  linkget install-menubar
+  ```
+  源码构建与打包细节请参阅 [macos/MenuBar/README.md](macos/MenuBar/README.md)。
+
+### 2. CLI 与暗色 TUI（`linkget` / `linkget tui`）— 面向进阶用户与自动化
+
+所有能力均可在**暗色终端界面（Dark TUI）**（`linkget tui`）中交互操作，也可通过命令行脚本化调用（`--non-interactive --json`）：
+
+- **全能高速媒体下载：** 多连接分片下载与断点续传（`--connections`、`--fragment-threads`）、B 站避开 PCDN 限速节点（`--no-pcdn`）、画质/编码/HDR 精细控制（`--quality`、`--codec`、`--no-hdr`）、帧级精准裁剪（`--clip --clip-accurate`）、封面与字幕保存/内嵌（`--save-cover`、`--embed-cover`、`--save-subs`、`--embed-subs`）、X ≤1MB GIF 自动压制（`--gif`、`--gif-max-size`）、图集按序号筛选（`--items`），以及自定义子目录与命名模板（`--subfolder`、`--filename-template`）。
+- **微信视频号与网页媒体嗅探：** 零 F12 微信视频号登录（`linkget auth weixin --browser-login`），以及静态/动态网页媒体流嗅探（`linkget sniff URL`、`--sniff`），直接捕获视频、音频、HLS 与 DASH 流。
+- **合集列表、直播录制、弹幕与评论：** 浏览筛选并下载播放列表、频道与 B 站空间/收藏夹/多 P 合集（`linkget list URL`）；防崩溃分片 MP4 直播录播（`linkget record URL`）；B 站 ASS 弹幕与硬烧录（`--danmaku ass|burn`）；B 站/YouTube 评论导出 HTML、XLSX、CSV、Markdown（`linkget comments URL`）。
+- **离线长文归档与 Obsidian 剪藏：** 自动离线归档 **X Articles**、**微信公众号**、**今日头条**、**知乎**及公开网页文章，输出 `article.md`、自包含 `article.html`、`content.json` 与本地 `assets/`；X Articles 还支持渲染高清长图直接导入 Apple 照片（`--photos`）。
+- **AI 内容阅读（`linkget read`）：** 后台管线提取字幕、Whisper 语音转录（ASR）、macOS Vision OCR、视频关键帧，以及附带原文定位的 `summarize` 摘要与 `translate` 翻译（[docs/READ.md](docs/READ.md)）。
+- **安全加密、Vision 二维码、SQLite FTS5 媒体库与云备份：** macOS 钥匙串 AES-GCM 会话加密（`linkget auth --encrypt-sessions`）、Apple Vision 二维码识别（`linkget qr --clipboard`）、本地 SQLite FTS5 全文检索媒体库（`linkget search`、`linkget history`、`linkget folders`、`linkget info`）及 Google Drive 备份（`linkget cloud`、`--upload-gdrive`）。
+- **Go `pan-engine`（网盘 · BT/磁力 · Telegram）：** 内置高性能 Go 传输引擎并与 `linkget` 无缝联动：
+  - **五大网盘（`linkget pan`）：** 百度网盘、夸克网盘、123 云盘、Mega、PikPak（链接识别、分享解析、登录、浏览搜索与下载）。
+  - **BT / 磁力 / 迅雷（`linkget bt`）：** 严格零上传（no-upload）解析与下载 `.torrent`、`magnet:`、`thunder://`。
+  - **Telegram（`linkget tg`）：** 只读浏览频道、群组与收藏夹（Saved Messages），支持扫描与媒体导出。
+
+### 3. 原生 MCP 服务（`linkget mcp`，20 个工具）— AI 时代的护城河
+
+零额外依赖的 Python 标准库 JSON-RPC 2.0 stdio MCP 服务，原生暴露 **20 个工具**，让 **Claude Desktop**、**Cursor**、**Codex** 与 **T3 Code** 直接调用 LinkGet 完成链接探测、媒体下载、流嗅探、网盘/BT/TG 解析、音视频与文章阅读、本地库检索及报错诊断：
+
+| 分类 | 工具列表（共 20 个） |
+| --- | --- |
+| **探测与媒体下载** | `inspect_url`、`download_media`、`batch_download`、`sniff_media`、`list_collection`、`record_live`、`fetch_comments` |
+| **AI 阅读与本地库** | `read_content`、`scan_qr`、`search_library`、`get_history` |
+| **Go `pan-engine`（网盘 / BT / TG）** | `pan_providers`、`pan_detect`、`pan_parse_share` |
+| **任务管理、健康与引导** | `get_task`、`retry_task`、`clean_stages`、`doctor`、`get_setup_guide`、`diagnose_error` |
+
+将以下配置添加到 **Claude Desktop**、**Cursor**、**Codex** 或 **T3 Code**（也可在菜单栏应用内一键复制）：
+
+```json
+{
+  "mcpServers": {
+    "linkget": {
+      "command": "linkget",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+---
 
 ## 安装
 
@@ -24,7 +96,8 @@ flowchart LR
 
 ```sh
 brew install Popcornnnnnnnn/tap/linkget
-linkget
+linkget install-menubar   # 构建并安装 macOS 菜单栏应用（推荐）
+linkget setup             # 可选：中英双语首次向导（--lang zh|en）
 ```
 
 关于 wheel 安装、升级与卸载说明，请参阅 [docs/INSTALL.md](docs/INSTALL.md)。
@@ -32,101 +105,118 @@ linkget
 ## 快速开始
 
 ```sh
-linkget                                              # 交互式输入（默认保存至照片）
-linkget 'https://www.bilibili.com/video/BV1bK411W797/' --folder ~/Downloads
-linkget 'PHOTO_URL' --as photo --photos              # 将静态图片保存到 Apple 照片
-linkget 'VIDEO_URL' --as video --folder ~/Downloads  # 通过 yt-dlp 保存单个视频
-linkget 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' --audio --folder ~/Music
-linkget 'https://soundcloud.com/artist/track'        # 音乐链接会自动下载音频
-linkget 'https://x.com/USER/status/ID' --folder ~/Articles   # 自动离线归档 X Articles
-linkget 'https://x.com/USER/article/ID' --photos             # 将 X Article 渲染为高清长图导入 Apple 照片
-linkget 'https://example.com/post' --as article --folder ~/Articles
-linkget --photos --live-photos                       # 封装静态图 + 动态视频为实况照片
-linkget batch                                        # 每行粘贴一个链接，空行开始下载
-linkget retry                                        # 重试最近一次任务中未完成的条目
-linkget read 'URL' --folder ./notes                  # 在后台提取字幕、语音转录与正文文本
+# 启动 macOS 菜单栏应用或暗色 TUI
+linkget install-menubar
+linkget tui
+
+# 媒体下载（Apple 照片、实况照片、画质/编码、精准裁剪、GIF、音频）
+linkget 'PHOTO_URL' --as photo --photos
+linkget 'https://v.douyin.com/EXAMPLE/' --photos --live-photos
+linkget 'https://www.bilibili.com/video/BV1bK411W797/' --no-pcdn --codec compat --danmaku ass --folder ~/Downloads
+linkget 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' --clip 0:30-1:00 --clip-accurate --embed-subs --folder ~/Downloads
+linkget 'https://x.com/USER/status/ID' --gif --gif-max-size 1MB --folder ~/Downloads
+linkget 'https://soundcloud.com/artist/track' --folder ~/Music
+
+# 微信视频号（零 F12）、网页嗅探、合集、直播录制与评论导出
+linkget auth weixin --browser-login
+linkget sniff 'https://example.com/watch' --json
+linkget list 'https://www.youtube.com/playlist?list=ID' --items 1-5 --folder ~/Downloads
+linkget record 'LIVE_STREAM_URL' --folder ~/Downloads
+linkget comments 'https://www.bilibili.com/video/BV1bK411W797/' --format md
+
+# 离线文章与 AI 内容阅读
+linkget 'https://x.com/USER/status/ID' --folder ~/Vault/Clippings     # X Article -> Markdown/HTML
+linkget 'https://x.com/USER/article/ID' --photos                      # X Article -> 高清长图导入 Apple 照片
+linkget 'https://mp.weixin.qq.com/s/ARTICLE_ID' --folder ~/Articles   # 公众号 / 头条 / 知乎 / 网页
+linkget read 'URL' --folder ./notes                                   # Whisper 语音、OCR、关键帧、摘要与翻译
+
+# Go pan-engine：网盘、BT/磁力与只读 Telegram
+linkget pan providers
+linkget pan get 'CLOUD_SHARE_URL' --folder ~/Downloads
+linkget bt get 'magnet:?xt=urn:btih:...' --folder ~/Downloads
+linkget tg dialogs
+
+# 本地库、二维码识别、批量、续传与云备份
+linkget qr --clipboard
+linkget search '关键词'
+linkget batch --jobs 3
+linkget retry
+linkget cloud status
 ```
 
 > 请始终使用直立 ASCII 引号（`'...'` 或 `"..."`）包裹 URL，避免 Shell 解析 `&` 或 `?`。
 
-开发版默认自动识别链接内容。可用 `--as photo`、`--as video` 或 `--as article` 指定要保存的内容，再用 `--photos` 选择 Apple 照片，或用 `--folder PATH` 选择本地文件夹。文章默认保存到文件夹（可通过 `linkget config --article-folder ~/path/to/Vault/Clippings` 直接归档至 Obsidian 等笔记库），X Articles 也可通过 `--photos` 或 `linkget config --x-article-photos` 渲染为高清长图并导入 Apple 照片。`--video` 和 `--article` 仍可作为快捷选项。
-
-视频模式可以尝试列表以外的网站。可用性取决于安装的 yt-dlp 版本和网站提供的 MP4 格式。
-
 ## 操作演示
 
-**将视频片段保存到本地文件夹。** 此演示使用开发版，示例视频为 [Blender 的《Big Buck Bunny》](https://vimeo.com/1084537)。
+**将视频片段保存到本地文件夹。** 示例视频为 [Blender 的《Big Buck Bunny》](https://vimeo.com/1084537)。
 
 ![终端演示：LinkGet 将五秒 Vimeo 视频片段保存为 MP4](docs/demos/save-video.gif)
 
-**将网页归档以供离线阅读。** 保存的文件夹包含 HTML、Markdown 和纯文本。
+**将网页归档以供离线阅读。** 输出 `article.md`、自包含 `article.html`、`content.json` 与本地 `assets/`。
 
 ![终端演示：LinkGet 归档网页并列出保存的文件](docs/demos/save-article.gif)
-
-终端下载时会显示当前文件的进度，图集可按已完成的文件数显示进度。总量未知时，活动条旁会显示已写入的大小。Raycast 的 Save Link 和 Status Board 也会显示进度。对于没有附件的普通 X 帖子，LinkGet 会检查它直接引用的帖子。
 
 ## 核心命令
 
 | 命令 | 用途 |
 | --- | --- |
-| `linkget help` / `linkget COMMAND --help` | 查看总览用法或子命令选项 |
-| `linkget sites` / `linkget doctor` | 列出支持的站点，或检查本地工具与登录态 |
-| `linkget inspect URL` | 不执行下载，仅检查路由、元数据、工具与登录态 |
-| `linkget config [--photos \| --folder [PATH] \| --audio-folder [PATH] \| --article-folder [PATH] \| --x-article-photos]` | 查看或修改媒体、音频、文章、X Article 照片及阅读器浏览器的默认配置 |
-| `linkget batch [URL ...]` | 并发下载多个帖子或文章（`--jobs N`） |
-| `linkget tasks [TASK]` | 查看下载与后台阅读任务状态 |
-| `linkget retry [TASK]` / `linkget recover [TASK]` | 恢复失败任务或保存已校验的暂存媒体 |
-| `linkget clean [--apply] [--older-than 7d]` | 预览或清理旧的已完成临时暂存目录 |
-| `linkget mcp` | 运行基于标准库的 JSON-RPC 2.0 stdio MCP 服务器（`inspect_url`、`download_media`、`batch_download`、`read_content`、`get_task`、`retry_task`、`clean_stages`、`doctor`） |
-| `linkget read URL --folder DIR` | 提取正文/字幕/语音识别/关键帧、网页与微信文章，支持 `wait`、`show`、`summarize` 或 `translate`（[docs/READ.md](docs/READ.md)） |
-| `linkget auth [SITE]` / `linkget logout [SITE\|all]` | 查看、连接或断开可选站点登录 |
-| `linkget upgrade [--check]` | 检查更新并升级 linkget |
+| `linkget install-menubar` | 构建并打包原生 macOS 菜单栏应用（`LinkGetMenuBar.app`） |
+| `linkget tui` | 启动交互式暗色终端界面（Dark TUI） |
+| `linkget mcp` | 运行 20 工具标准库 JSON-RPC 2.0 stdio MCP 服务 |
+| `linkget setup [TOPIC]` / `linkget guide [TOPIC]` | 首次向导（`--lang zh\|en`）与分场景操作指南 |
+| `linkget inspect URL` / `linkget sniff URL` | 无副作用链接路由预检，或网页视频/音频/HLS/DASH 流嗅探 |
+| `linkget list URL` / `linkget record URL` | 列表/合集筛选下载，或将直播流录制为防崩溃分片 MP4 |
+| `linkget comments URL` | 拉取并导出 B 站 / YouTube 评论（HTML、XLSX、CSV、Markdown） |
+| `linkget read URL --folder DIR` | 后台 Whisper 转录、字幕、Vision OCR、关键帧、`summarize`、`translate`（[docs/READ.md](docs/READ.md)） |
+| `linkget pan` / `linkget bt` / `linkget tg` | Go `pan-engine`：百度/夸克/123/Mega/PikPak、零上传 BT/磁力/迅雷、只读 Telegram |
+| `linkget qr IMAGE\|--clipboard` | 通过 Apple Vision 识别本地图片或剪贴板中的二维码 |
+| `linkget search` / `history` / `folders` / `info` | 检索与管理本地 SQLite FTS5 媒体库 |
+| `linkget batch` / `tasks` / `retry` / `recover` | 并发批量下载、任务查询、断点续传与已校验暂存恢复 |
+| `linkget auth [SITE]` / `linkget logout [SITE\|all]` | 管理站点登录、扫码登录（`--qr`）、零 F12 浏览器登录（`--browser-login`）与钥匙串加密（`--encrypt-sessions`） |
+| `linkget config` / `doctor` / `clean` / `cloud` / `upgrade` | 默认配置、本地体检、只读预览清理、Google Drive 备份与版本升级 |
 
-> 自动化 / AI 智能体调用：请传入 `--non-interactive --json`（或在 `read` 中使用 `--stdout`）。详见 [智能体技能说明](docs/AGENT_SKILL.md)。
+> 自动化 / AI 智能体调用：可传入 `--non-interactive --json`（或在 `read` 中使用 `--stdout`），或直接接入 `linkget mcp`。详见 [智能体技能说明](docs/AGENT_SKILL.md)。
 
-## 支持站点（单条帖子）
+## 支持站点与来源
 
-| 站点 | 支持媒体 | 说明 |
+| 来源 | 支持内容 | 说明 |
 | --- | --- | --- |
-| Instagram | 图片、视频、Reels | — |
-| X / Twitter | 图片、视频、**X Articles** | 自动识别 `/status/ID` 与 `/article/ID` 文章（`--folder` / `--article-folder` 会写入 `article.md`、`article.html`、`content.json` 及本地 `assets/`；`--photos` 或 `config --x-article-photos` 可渲染为高清长图导入 Apple 照片） |
-| 微信 / 头条 / 知乎 / 网页*（文章）* | 离线文章（`article.md`、`article.html`、资源文件） | 微信/头条/知乎/公开网页文章默认自动开启（`--article` 强制检查 X `/status/ID`；`--no-assets` 跳过媒体下载） |
-| Bilibili | 视频（`BV`/`av`）、图文 Opus、音频（`au`） | 登录后可获取更高画质；每次仅下载单个分 P 或单曲 |
-| TikTok | 图文帖、视频 | 支持分享短链 |
-| 抖音 | 图文帖、视频 | 优先无水印播放源；可选 BrowserOS neo / Chrome 回退 |
-| 小红书 *（试用）* | 图集、视频 | 请保留包含 `xsec_token` 的完整链接 |
-| 微博 | 图片、视频 | 启发式无水印 JPEG 优选（[审计报告](docs/WEIBO_IMAGE_AUDIT.md)） |
-| YouTube / YouTube Music | 单个视频、Shorts、音乐单曲 | 不支持纯播放列表链接与直播流；`music.youtube.com` 自动提取音频 |
-| Vimeo（开发版） | 单个可公开嵌入的视频 | 支持 `vimeo.com/ID` 和 `player.vimeo.com/video/ID` |
-| Dailymotion（开发版） | 单个视频 | 支持 `dailymotion.com/video/ID` 和 `dai.ly/ID` |
-| Pornhub（开发版，试用） | 单个视频 | 支持 `view_video.php?viewkey=ID` 和 `/embed/ID`；可用性取决于 yt-dlp 和所在地区，暂不支持账号登录 |
-| SoundCloud | 单曲 | 支持公开单曲与 `on.soundcloud.com` 分享链接；不支持合集 |
-| Bandcamp | 单曲 | 支持公开 `/track/` 链接；不支持整张专辑 |
-| Reddit *（试用）* | 图片、图集、视频 | 通过 `gallery-dl` 支持 |
-| 快手 *（试用）* | `/short-video/` 视频 | 同分辨率下优先 HEVC |
-| LOFTER *（试用）* | 图片、视频 | 通过 `gallery-dl` 支持 |
-| Pixiv *（试用）* | 静态插画作品 | 不支持动图（Ugoira）与画集 |
-| Pinterest *（试用）* | Pin 与画板 | 通过 `gallery-dl` 支持 |
+| **X / Twitter** | 图片、视频、GIF（`--gif`）、**X Articles 长文** | 自动识别 `/status/ID` 与 `/article/ID` 长文（输出 Markdown/HTML 目录，或 `--photos` 渲染高清长图进 Apple 照片） |
+| **微信公众号 / 今日头条 / 知乎 / 网页** | 离线文章（`article.md`、`article.html`、`assets/`） | 适配 Obsidian 笔记库；`--no-assets` 跳过插图下载 |
+| **微信视频号** | 短视频与流媒体 | 零 F12 独立浏览器登录（`linkget auth weixin --browser-login`） |
+| **Bilibili（B 站）** | 视频（`BV`/`av`）、多 P/空间/收藏夹、专栏 Opus、音频（`au`）、弹幕、评论 | `--no-pcdn` 避开 PCDN 限速；支持扫码登录（`linkget auth bilibili --qr`）与 ASS/硬烧录弹幕 |
+| **YouTube / YouTube Music** | 单个视频、Shorts、播放列表（`list`）、直播（`record`）、评论、音乐单曲 | `music.youtube.com` 自动提取音频；支持精准裁剪、封面与字幕内嵌 |
+| **Instagram / TikTok / 抖音** | 图片、实况照片、视频、Reels | 图集完整度核对；抖音无水印优选与实况静动图配对 |
+| **小红书 / 微博 / 快手** | 图集、图片、视频 | 小红书需保留 `xsec_token`；微博无水印优选（[审计报告](docs/WEIBO_IMAGE_AUDIT.md)）；快手优先 HEVC |
+| **Vimeo / Dailymotion / SoundCloud / Bandcamp** | 视频与音乐单曲 | 音乐单曲支持自动写入元数据标签与封面 |
+| **Reddit / LOFTER / Pixiv / Pinterest** | 图片、图集、Pin、视频 | 通过 `gallery-dl` 支持，可用 `--items` 按序号截取 |
+| **网页媒体嗅探（`sniff`）** | 直链 MP4/WebM/音频、HLS（`.m3u8`）、DASH（`.mpd`） | 静态解析 + 动态浏览器嗅探公开网页媒体流 |
+| **主流网盘（`pan`）** | 百度网盘、夸克、123 云盘、Mega、PikPak | 由原生 Go `pan-engine` 驱动 |
+| **BT 与 Telegram（`bt`、`tg`）** | `.torrent`、`magnet:`、`thunder://`；Telegram 频道/群组/收藏夹 | 严格零上传 BT 与只读 Telegram |
 
-## 隐私与开发
+## 可选生态集成
 
-- **仅在本地运行：** 零遥测。保存的会话与任务回执仅保存在本地且采用仅当前用户可读权限；`--browser none` 会禁用所有浏览器读取。
-- **校验后入库：** 照片模式会在删除暂存下载文件（`~/Library/Application Support/linkget/`）前，逐字节校验照片图库中的托管原件副本。
+LinkGet 的三大核心入口（菜单栏应用、CLI/TUI、MCP 服务）完全独立运行，不依赖任何第三方启动器。如果你日常使用 Raycast 或 macOS 访达快速操作，仓库同样内置了可选扩展：
+
+- **Raycast 扩展（`raycast/`）** — 基于 `linkget` 的轻量双命令可选启动器封装（[raycast/README.md](raycast/README.md)）：
+  - **Save Link (`lg`)** — 快速粘贴单条或批量链接，切换保存类型/目标，或放入后台追踪。
+  - **Status Board (`lgs`)** — 查看近期下载与文章、内置 Markdown 阅读器、失败重试及本地诊断。
+- **macOS 分享 / 快速操作（`macos/`）** — 可选访达与系统分享面板集成（[docs/MAC_SHARE.md](docs/MAC_SHARE.md)）。
+
+## 隐私、安全与开发
+
+- **完全本地运行、零遥测：** 无托管服务器、无埋点上报；传入 `--browser none` 可彻底禁止读取本地浏览器。
+- **凭据加密与脱敏：** 支持 macOS 钥匙串 + AES-GCM 会话加密（`linkget auth --encrypt-sessions`），错误诊断输出自动对 Cookie/Token 脱敏。
+- **Apple 照片字节级校验：** 照片模式仅在确认托管照片图库副本与本地文件字节完全一致后，才清理 `~/Library/Application Support/linkget/` 暂存目录。
 
 ```sh
 PYTHONPATH=src python3 -m unittest discover -s tests -q
 uv build
 ```
 
-## Raycast 扩展
-
-可使用仓库内置的 [Raycast 扩展](raycast/README.md)（`raycast/`），通过专注的双命令 macOS 启动器界面操作 `linkget`（图片/视频默认存入 **Apple 照片**，文章默认存入 **`~/Downloads`**）：
-
-- **Save Link (`lg`)** — 粘贴一个或多个链接，预览要保存的内容和位置，按需调整类型或目标位置（支持多链接批量粘贴与 X Article → Apple 照片）。可直接保存，也可在后台保存并通过 Status Board 查看进度。
-- **Status Board (`lgs`)** — 统一看板，查看近期下载与已保存文章（封面与 Markdown 预览、行内阅读器、复制文章 Markdown、打开 `article.html`、重试失败项），以及 CLI 默认设置、引擎、站点登录态和 `linkget clean`。
-
 ## 文档索引
 
 - [详细用法与参考](docs/USAGE_REFERENCE.md) — 批量面板规则、任务恢复、`--report`、`--live-photos`、浏览器认证与各站点策略
-- [安装指南](docs/INSTALL.md) · [阅读模式](docs/READ.md) · [智能体技能](docs/AGENT_SKILL.md) · [测试范围](docs/TESTING.md) · [可靠性](docs/RELIABILITY.md) · [媒体校验](docs/MEDIA_VALIDATION.md)
+- [安装指南](docs/INSTALL.md) · [macOS 菜单栏应用](macos/MenuBar/README.md) · [阅读模式](docs/READ.md) · [智能体技能](docs/AGENT_SKILL.md) · [macOS 分享集成](docs/MAC_SHARE.md) · [Raycast（可选）](raycast/README.md)
+- [测试范围](docs/TESTING.md) · [可靠性](docs/RELIABILITY.md) · [媒体校验](docs/MEDIA_VALIDATION.md) · [兼容性说明](docs/COMPATIBILITY.md)
 - 缺陷反馈与支持：[GitHub Issues](https://github.com/Popcornnnnnnnn/linkget/issues)（请附上 `linkget --version` 与 `linkget doctor` 输出；切勿附上 Cookie）

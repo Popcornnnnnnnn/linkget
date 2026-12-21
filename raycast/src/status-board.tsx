@@ -46,6 +46,7 @@ import {
   clearArticleFolderConfig,
   getConfig,
   getDoctor,
+  getLibraryHistory,
   listTasks,
   normalizeLinkgetError,
   resolveEffectiveArticleFolder,
@@ -54,6 +55,7 @@ import {
   type DownloadProgress,
   runningProgress,
   runClean,
+  searchLibrary,
   setArticleFolderConfig,
   setDefaultDestinationConfig,
 } from "./lib/cli";
@@ -64,13 +66,14 @@ import type {
   DoctorResponse,
   DownloadTask,
   ExtensionPreferences,
+  LibraryItem,
   ReadTask,
   TaskEntry,
   UpgradeCheckResponse,
 } from "./lib/types";
 
 type BoardFilter =
-  "all" | "articles" | "media" | "reads" | "attention" | "system";
+  "all" | "library" | "articles" | "media" | "reads" | "attention" | "system";
 
 interface EnrichedTask {
   task: TaskEntry;
@@ -521,13 +524,98 @@ function formatDestinationSetting(
   return setting.path || "Folder";
 }
 
+function buildLibraryItemMarkdown(item: LibraryItem): string {
+  const title =
+    item.effective_title || item.original_title || item.canonical_url;
+  const parts = [`### ${title}`];
+  if (item.notes) {
+    parts.push(item.notes);
+  }
+  const paths = item.local_paths || [];
+  if (paths.length > 0) {
+    const visible = paths.slice(0, 8).map((p) => `- \`${shortenHomePath(p)}\``);
+    if (paths.length > 8) {
+      visible.push(`- … and ${paths.length - 8} more`);
+    }
+    parts.push(`**Local Files (${paths.length})**\n\n${visible.join("\n")}`);
+  }
+  if (item.tags && item.tags.length > 0) {
+    parts.push(`**Tags:** ${item.tags.map((t) => `\`${t}\``).join(" ")}`);
+  }
+  return parts.join("\n\n");
+}
+
+function LibraryItemMetadata({ item }: { item: LibraryItem }) {
+  const statusColor =
+    item.status === "completed"
+      ? Color.Green
+      : item.status === "failed"
+        ? Color.Red
+        : Color.Blue;
+
+  return (
+    <List.Item.Detail.Metadata>
+      <List.Item.Detail.Metadata.TagList title="Library">
+        <List.Item.Detail.Metadata.TagList.Item
+          text={item.status}
+          color={statusColor}
+        />
+        {item.site && (
+          <List.Item.Detail.Metadata.TagList.Item
+            text={item.site}
+            color={Color.Blue}
+          />
+        )}
+        {item.folder_name && (
+          <List.Item.Detail.Metadata.TagList.Item
+            text={item.folder_name}
+            color={Color.Purple}
+          />
+        )}
+      </List.Item.Detail.Metadata.TagList>
+      {item.author && (
+        <List.Item.Detail.Metadata.Label title="Author" text={item.author} />
+      )}
+      {item.quality_summary && (
+        <List.Item.Detail.Metadata.Label
+          title="Quality"
+          text={item.quality_summary}
+        />
+      )}
+      {typeof item.filesize_bytes === "number" && item.filesize_bytes > 0 && (
+        <List.Item.Detail.Metadata.Label
+          title="Size"
+          text={formatBytes(item.filesize_bytes)}
+        />
+      )}
+      {item.canonical_url && (
+        <List.Item.Detail.Metadata.Link
+          title="Source"
+          target={item.canonical_url}
+          text={item.canonical_url}
+        />
+      )}
+      {item.downloaded_at && (
+        <List.Item.Detail.Metadata.Label
+          title="Downloaded"
+          text={item.downloaded_at}
+        />
+      )}
+    </List.Item.Detail.Metadata>
+  );
+}
+
 export default function StatusBoardCommand() {
   const prefs = getPreferenceValues<ExtensionPreferences>();
   const { push } = useNavigation();
 
   const [filter, setFilter] = useState<BoardFilter>("all");
+  const [searchText, setSearchText] = useState<string>("");
   const [showDetail, setShowDetail] = useState<boolean>(true);
   const [entries, setEntries] = useState<EnrichedTask[]>([]);
+  const [libraryItems, setLibraryItems] = useState<LibraryItem[]>([]);
+  const [libraryFallback, setLibraryFallback] = useState<boolean>(false);
+  const [isSearchingLibrary, setIsSearchingLibrary] = useState<boolean>(false);
   const [doctor, setDoctor] = useState<DoctorResponse | null>(null);
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [cleanPreview, setCleanPreview] = useState<CleanResponse | null>(null);
@@ -617,6 +705,54 @@ export default function StatusBoardCommand() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (filter !== "library") {
+      setIsSearchingLibrary(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setIsSearchingLibrary(true);
+      const q = searchText.trim();
+      const promise = q
+        ? searchLibrary(
+            q,
+            { limit: 50 },
+            { binaryPath: prefs.linkgetPath, signal: controller.signal },
+          )
+        : getLibraryHistory(
+            { limit: 50 },
+            { binaryPath: prefs.linkgetPath, signal: controller.signal },
+          );
+      void promise
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          if (res.ok && Array.isArray(res.items)) {
+            setLibraryItems(res.items);
+            setLibraryFallback(res.items.length === 0 && !q);
+          } else {
+            setLibraryItems([]);
+            setLibraryFallback(true);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setLibraryItems([]);
+            setLibraryFallback(true);
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setIsSearchingLibrary(false);
+          }
+        });
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [filter, searchText, prefs.linkgetPath]);
 
   const [live, setLive] = useState(new Map<string, DownloadProgress>());
   const running = entries.some(
@@ -892,11 +1028,21 @@ export default function StatusBoardCommand() {
     }
   };
 
-  const showTasks = filter !== "system";
+  const isLibraryView = filter === "library";
+  const showTasks = filter !== "system" && (!isLibraryView || libraryFallback);
   const isFullSystemView = filter === "system";
 
   const matching = showTasks
     ? entries.filter((entry) => {
+        if (isLibraryView && libraryFallback) {
+          const q = searchText.trim().toLowerCase();
+          if (!q) return true;
+          return (
+            entry.displayTitle.toLowerCase().includes(q) ||
+            entry.displaySubtitle.toLowerCase().includes(q) ||
+            (entry.platform || "").toLowerCase().includes(q)
+          );
+        }
         if (filter === "articles") return entry.isArticle;
         if (filter === "media")
           return entry.task.kind === "download" && !entry.isArticle;
@@ -1054,17 +1200,32 @@ export default function StatusBoardCommand() {
 
   return (
     <List
-      isLoading={isLoading}
+      isLoading={isLoading || isSearchingLibrary}
       isShowingDetail={showDetail}
       navigationTitle="Linkget — Status Board"
-      searchBarPlaceholder="Filter downloads, articles, engines, or sessions…"
+      searchBarPlaceholder={
+        isLibraryView
+          ? "Search library history by title, author, site, folder, or tag…"
+          : "Filter downloads, articles, engines, or sessions…"
+      }
+      onSearchTextChange={isLibraryView ? setSearchText : undefined}
+      throttle={isLibraryView}
       searchBarAccessory={
         <List.Dropdown
           tooltip="Filter Status Board"
           value={filter}
-          onChange={(val) => setFilter(val as BoardFilter)}
+          onChange={(val) => {
+            setFilter(val as BoardFilter);
+            if (val !== "library") {
+              setSearchText("");
+            }
+          }}
         >
           <List.Dropdown.Item value="all" title="All (Downloads & System)" />
+          <List.Dropdown.Item
+            value="library"
+            title="Library Search & History"
+          />
           <List.Dropdown.Item value="articles" title="Saved Articles" />
           <List.Dropdown.Item value="media" title="Media & Audio" />
           <List.Dropdown.Item value="reads" title="Reads & Transcripts" />
@@ -1093,7 +1254,11 @@ export default function StatusBoardCommand() {
             </ActionPanel>
           }
         />
-      ) : filter !== "all" && filter !== "system" && isEmptyAll ? (
+      ) : filter !== "all" &&
+        filter !== "system" &&
+        (!isLibraryView ||
+          (libraryItems.length === 0 && matching.length === 0)) &&
+        isEmptyAll ? (
         <List.EmptyView
           icon={tasksError ? Icon.ExclamationMark : Icon.Tray}
           title={
@@ -1300,6 +1465,107 @@ export default function StatusBoardCommand() {
               />
             </List.Section>
           )}
+          {isLibraryView && libraryItems.length > 0 && (
+            <List.Section
+              title={
+                searchText.trim()
+                  ? `Library Matches (${libraryItems.length})`
+                  : `Library History (${libraryItems.length})`
+              }
+            >
+              {libraryItems.map((item) => {
+                const title =
+                  item.effective_title ||
+                  item.original_title ||
+                  item.canonical_url;
+                const firstExistingPath = (item.local_paths || []).find((p) =>
+                  pathExists(p),
+                );
+                const icon =
+                  item.media_type === "audio"
+                    ? Icon.Music
+                    : item.media_type === "article"
+                      ? Icon.Book
+                      : item.media_type === "photo"
+                        ? Icon.Image
+                        : Icon.Video;
+                const tintColor =
+                  item.status === "completed"
+                    ? Color.Green
+                    : item.status === "failed"
+                      ? Color.Red
+                      : Color.Blue;
+                const accessories: List.Item.Accessory[] = [];
+                if (item.folder_name) {
+                  accessories.push({
+                    tag: { value: item.folder_name, color: Color.Purple },
+                  });
+                }
+                if (item.site) {
+                  accessories.push({ text: item.site });
+                }
+                return (
+                  <List.Item
+                    key={`lib-${item.id}`}
+                    icon={{ source: icon, tintColor }}
+                    title={title}
+                    subtitle={showDetail ? undefined : item.author || item.site}
+                    accessories={accessories}
+                    detail={
+                      <List.Item.Detail
+                        markdown={buildLibraryItemMarkdown(item)}
+                        metadata={<LibraryItemMetadata item={item} />}
+                      />
+                    }
+                    actions={
+                      <ActionPanel>
+                        <ActionPanel.Section title="Library Item">
+                          {firstExistingPath && (
+                            <Action.Open
+                              title="Open Saved File"
+                              icon={Icon.Document}
+                              target={firstExistingPath}
+                            />
+                          )}
+                          {firstExistingPath && (
+                            <Action.ShowInFinder
+                              title="Show in Finder"
+                              path={firstExistingPath}
+                              shortcut={Keyboard.Shortcut.Common.Open}
+                            />
+                          )}
+                          <Action
+                            title="Re-Open in Save Link"
+                            icon={Icon.Download}
+                            onAction={() =>
+                              void launchCommand({
+                                name: "save-link",
+                                type: LaunchType.UserInitiated,
+                                context: { url: item.canonical_url },
+                              })
+                            }
+                          />
+                          <Action.CopyToClipboard
+                            title="Copy Source URL"
+                            content={item.canonical_url}
+                          />
+                          {firstExistingPath && (
+                            <Action.CopyToClipboard
+                              title="Copy Local File Path"
+                              content={firstExistingPath}
+                              shortcut={Keyboard.Shortcut.Common.CopyPath}
+                            />
+                          )}
+                        </ActionPanel.Section>
+                        {commonBoardActions}
+                      </ActionPanel>
+                    }
+                  />
+                );
+              })}
+            </List.Section>
+          )}
+
           {showTasks && filteredTasks.length > 0 && (
             <List.Section
               title={`Recent Downloads & Articles (${filteredTasks.length})`}

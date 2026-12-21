@@ -2,6 +2,7 @@ import {
   Action,
   ActionPanel,
   Clipboard,
+  Color,
   Detail,
   environment,
   Form,
@@ -10,6 +11,7 @@ import {
   launchCommand,
   LaunchProps,
   LaunchType,
+  List,
   openExtensionPreferences,
   showToast,
   Toast,
@@ -23,6 +25,7 @@ import { formatBytes, formatDuration } from "./lib/articles";
 import { getFrontmostBrowserUrl } from "./lib/browser";
 import {
   type DownloadProgress,
+  detectPanOrTransferLink,
   downloadBatch,
   downloadLink,
   effectiveSaveMode,
@@ -33,10 +36,13 @@ import {
   isArticleFolderRequiredError,
   isArticleInspectTarget,
   normalizeLinkgetError,
+  parseInspectFormats,
   resolveDefaultDownloadTarget,
   resolveEffectiveArticleFolder,
   resolveInputTarget,
   resolveReadOutputFolder,
+  scanClipboardQr,
+  sniffMedia,
   startBackgroundBatchDownload,
   startBackgroundDownload,
   submitReadTask,
@@ -44,21 +50,29 @@ import {
 import {
   allowsPhotosDestination,
   BATCH_ALLOWED_MODES,
+  buildQualityDropdownItems,
   buildSavePreviewText,
+  CODEC_PREFERENCE_OPTIONS,
+  formatLinkBadgeText,
   isXArticlePhotoCapable,
   isXUrl,
   resolveBatchDefaultTarget,
+  SUBFOLDER_MODE_OPTIONS,
 } from "./lib/save-helpers";
 import { shortenHomePath } from "./lib/task-format";
 import type {
   AudioFormat,
   BatchDownloadResponse,
   BrowserOption,
+  CodecPreference,
   ConfigResponse,
   DestinationChoice,
   ExtensionPreferences,
   InspectResponse,
+  QualityPreset,
   SaveMode,
+  SniffResponse,
+  SubfolderMode,
 } from "./lib/types";
 
 interface SaveLinkLaunchContext {
@@ -138,6 +152,104 @@ function summarizeInspect(res: InspectResponse | null): string {
   return parts.join("\n");
 }
 
+function SniffResultsView(props: {
+  response: SniffResponse;
+  onSelectUrl: (url: string) => void;
+}) {
+  const { pop } = useNavigation();
+  const { response, onSelectUrl } = props;
+  const media = response.media || [];
+
+  return (
+    <List
+      navigationTitle="Sniffed Page Media"
+      searchBarPlaceholder="Filter discovered streams…"
+    >
+      {response.drm_detected && (
+        <List.Section title="DRM Notice">
+          <List.Item
+            icon={{ source: Icon.Lock, tintColor: Color.Orange }}
+            title="DRM Protected Stream Detected"
+            subtitle={
+              response.drm_reason ||
+              "DRM streams cannot be bypassed or downloaded."
+            }
+          />
+        </List.Section>
+      )}
+      {media.length === 0 ? (
+        <List.EmptyView
+          icon={Icon.MagnifyingGlass}
+          title="No Playable Media Streams Found"
+          description={
+            response.errors?.join(" · ") ||
+            "No direct video, audio, HLS, or DASH streams were detected on this page."
+          }
+        />
+      ) : (
+        <List.Section title={`Discovered Streams (${media.length})`}>
+          {media.map((item, idx) => {
+            const tags: List.Item.Accessory[] = [
+              {
+                tag: {
+                  value: item.kind.toUpperCase(),
+                  color: item.is_drm
+                    ? Color.Orange
+                    : item.is_ad_or_preview
+                      ? Color.SecondaryText
+                      : Color.Blue,
+                },
+              },
+            ];
+            if (item.resolution) {
+              tags.push({ text: item.resolution });
+            }
+            if (item.is_ad_or_preview) {
+              tags.push({
+                tag: { value: "Preview/Ad", color: Color.SecondaryText },
+              });
+            }
+            if (item.is_drm) {
+              tags.push({ tag: { value: "DRM", color: Color.Orange } });
+            }
+            return (
+              <List.Item
+                key={`${item.url}-${idx}`}
+                icon={
+                  item.kind === "audio"
+                    ? Icon.Music
+                    : item.is_drm
+                      ? Icon.Lock
+                      : Icon.Video
+                }
+                title={item.url}
+                subtitle={[item.codec, item.source].filter(Boolean).join(" · ")}
+                accessories={tags}
+                actions={
+                  <ActionPanel>
+                    <Action
+                      title="Use Stream URL in Save Link"
+                      icon={Icon.Download}
+                      onAction={() => {
+                        onSelectUrl(item.url);
+                        pop();
+                      }}
+                    />
+                    <Action.CopyToClipboard
+                      title="Copy Stream URL"
+                      content={item.url}
+                    />
+                  </ActionPanel>
+                }
+              />
+            );
+          })}
+        </List.Section>
+      )}
+    </List>
+  );
+}
+
 export default function SaveLinkCommand(
   props: LaunchProps<{ launchContext?: SaveLinkLaunchContext }>,
 ) {
@@ -155,9 +267,24 @@ export default function SaveLinkCommand(
   const [folderError, setFolderError] = useState<string | undefined>();
   const [downloadAssets, setDownloadAssets] = useState<boolean>(true);
   const [audioFormat, setAudioFormat] = useState<AudioFormat>("original");
+  const [quality, setQuality] = useState<QualityPreset>("best");
+  const [codec, setCodec] = useState<CodecPreference | "">("");
+  const [allowHdr, setAllowHdr] = useState<boolean>(true);
   const [clipRange, setClipRange] = useState<string>("");
+  const [clipAccurate, setClipAccurate] = useState<boolean>(false);
   const [maxDuration, setMaxDuration] = useState<string>("");
   const [maxSize, setMaxSize] = useState<string>("");
+  const [itemsSpec, setItemsSpec] = useState<string>("");
+  const [saveCover, setSaveCover] = useState<boolean>(false);
+  const [embedCover, setEmbedCover] = useState<boolean>(false);
+  const [saveSubs, setSaveSubs] = useState<boolean>(false);
+  const [embedSubs, setEmbedSubs] = useState<boolean>(false);
+  const [asGif, setAsGif] = useState<boolean>(false);
+  const [danmaku, setDanmaku] = useState<boolean>(false);
+  const [subfolder, setSubfolder] = useState<SubfolderMode | "">("");
+  const [filenameTemplate, setFilenameTemplate] = useState<string>("");
+  const [proxyUrl, setProxyUrl] = useState<string>("");
+  const [uploadGdrive, setUploadGdrive] = useState<boolean>(false);
   const [extractFrames, setExtractFrames] = useState<boolean>(false);
   const [frameOcr, setFrameOcr] = useState<boolean>(false);
   const [livePhotos, setLivePhotos] = useState<boolean>(false);
@@ -180,7 +307,13 @@ export default function SaveLinkCommand(
   const isBatchMode = batchUrls.length > 1;
   const target = isBatchMode ? null : resolveInputTarget(urlInput);
   const hasTarget = isBatchMode || Boolean(target);
-  const isLocalPath = Boolean(target && !/^https?:\/\//.test(target));
+  const isLocalPath = Boolean(
+    target && !/^(?:https?:\/\/|magnet:\?|thunder:\/\/)/i.test(target),
+  );
+  const detectedLinkBadge = isBatchMode
+    ? null
+    : detectPanOrTransferLink(urlInput);
+  const detectedBadgeText = formatLinkBadgeText(detectedLinkBadge);
   const effectiveFormMode: SaveMode = isLocalPath
     ? "read"
     : isBatchMode && mode === "read"
@@ -191,6 +324,8 @@ export default function SaveLinkCommand(
     !isBatchMode && inspection?.key === inspectionKey
       ? inspection.result
       : null;
+  const inspectFormats = parseInspectFormats(inspectResult);
+  const qualityDropdown = buildQualityDropdownItems(inspectFormats);
   const previewMode = isLocalPath
     ? "read"
     : isBatchMode
@@ -373,6 +508,128 @@ export default function SaveLinkCommand(
       title: "Loaded Active Browser URL",
     });
   };
+
+  const handleScanClipboardQr = async () => {
+    const toast = await showToast({
+      style: Toast.Style.Animated,
+      title: "Scanning Clipboard QR Code…",
+    });
+    try {
+      const res = await scanClipboardQr({ binaryPath: prefs.linkgetPath });
+      if (!res.ok) {
+        const err = normalizeLinkgetError(res.error, "QR Scan Failed");
+        toast.style = Toast.Style.Failure;
+        toast.title = err.title;
+        toast.message = err.message;
+        return;
+      }
+      const supported = (res.supported || res.payloads || []).filter(
+        (item) => item.supported && item.url,
+      );
+      if (supported.length === 0) {
+        const skippedMsg = res.skipped?.[0]?.message;
+        toast.style = Toast.Style.Failure;
+        toast.title = "No Supported Link in QR Code";
+        toast.message =
+          skippedMsg ||
+          "Copy an image containing a downloadable URL, magnet, or share QR code.";
+        return;
+      }
+      const first = supported[0];
+      const nextText = first.passcode
+        ? `${first.url} 提取码: ${first.passcode}`
+        : String(first.url);
+      setInspection(null);
+      setMode("auto");
+      setUrlError(undefined);
+      setUrlInput(nextText);
+      toast.style = Toast.Style.Success;
+      toast.title = "Loaded Link from Clipboard QR";
+      toast.message = first.provider || first.kind;
+    } catch (error) {
+      toast.style = Toast.Style.Failure;
+      toast.title = "QR Scan Failed";
+      toast.message = error instanceof Error ? error.message : String(error);
+    }
+  };
+
+  const handleSniffPage = async () => {
+    if (isBatchMode) {
+      await showToast({
+        style: Toast.Style.Failure,
+        title: "Single URL Required",
+        message: "Media sniffing applies to a single http(s) URL.",
+      });
+      return;
+    }
+    const sniffTarget = resolveInputTarget(urlInput);
+    if (!sniffTarget || !/^https?:\/\//i.test(sniffTarget)) {
+      setUrlError("Enter a valid http(s) URL before sniffing page media.");
+      return;
+    }
+    const toast = await showToast({
+      style: Toast.Style.Animated,
+      title: "Sniffing Page Media Streams…",
+    });
+    try {
+      const res = await sniffMedia(
+        sniffTarget,
+        { browser },
+        { binaryPath: prefs.linkgetPath },
+      );
+      if (!res.ok) {
+        const err = normalizeLinkgetError(res.error, "Media Sniff Failed");
+        toast.style = Toast.Style.Failure;
+        toast.title = err.title;
+        toast.message = err.message;
+        return;
+      }
+      const count = res.media?.length ?? 0;
+      toast.style = Toast.Style.Success;
+      toast.title =
+        count > 0
+          ? `Found ${count} Stream(s)`
+          : res.drm_detected
+            ? "DRM Protected Page Detected"
+            : "No Direct Streams Found";
+      push(
+        <SniffResultsView
+          response={res}
+          onSelectUrl={(chosenUrl) => {
+            setInspection(null);
+            setMode("video");
+            setUrlError(undefined);
+            setUrlInput(chosenUrl);
+          }}
+        />,
+      );
+    } catch (error) {
+      toast.style = Toast.Style.Failure;
+      toast.title = "Media Sniff Failed";
+      toast.message = error instanceof Error ? error.message : String(error);
+    }
+  };
+
+  const buildExtraDownloadOpts = () => ({
+    quality: quality && quality !== "best" ? quality : undefined,
+    codec: codec || undefined,
+    allowHdr,
+    clip: clipRange,
+    clipAccurate: clipRange.trim() ? clipAccurate : undefined,
+    maxDuration,
+    maxSize,
+    saveCover: saveCover || undefined,
+    embedCover: embedCover || undefined,
+    saveSubs: saveSubs || undefined,
+    embedSubs: embedSubs || undefined,
+    gif: asGif || undefined,
+    items: itemsSpec.trim() || undefined,
+    subfolder: subfolder || undefined,
+    filenameTemplate: filenameTemplate.trim() || undefined,
+    danmaku: danmaku || undefined,
+    proxy: proxyUrl.trim() || undefined,
+    uploadGdrive: uploadGdrive || undefined,
+  });
 
   const handleProbeRemote = async () => {
     if (isBatchMode) {
@@ -579,7 +836,8 @@ export default function SaveLinkCommand(
 
     const singleLocalPath =
       !singleTarget.startsWith("http://") &&
-      !singleTarget.startsWith("https://");
+      !singleTarget.startsWith("https://") &&
+      !/^(?:magnet:\?|thunder:\/\/)/i.test(singleTarget);
     let currentInspect = inspectResult;
     if (!currentInspect && !singleLocalPath && mode === "auto") {
       currentInspect = await inspectUrl(
@@ -775,9 +1033,7 @@ export default function SaveLinkCommand(
             allowArticlePhotos: prepared.allowArticlePhotos,
             noAssets: !downloadAssets,
             audioFormat,
-            clip: clipRange,
-            maxDuration,
-            maxSize,
+            ...buildExtraDownloadOpts(),
             livePhotos: prepared.pairLivePhotos,
             browser,
           },
@@ -805,9 +1061,7 @@ export default function SaveLinkCommand(
           allowArticlePhotos: prepared.allowArticlePhotos,
           noAssets: !downloadAssets,
           audioFormat,
-          clip: clipRange,
-          maxDuration,
-          maxSize,
+          ...buildExtraDownloadOpts(),
           livePhotos: prepared.pairLivePhotos,
           browser,
         },
@@ -918,9 +1172,7 @@ export default function SaveLinkCommand(
             allowArticlePhotos: prepared.allowArticlePhotos,
             noAssets: !downloadAssets,
             audioFormat,
-            clip: clipRange,
-            maxDuration,
-            maxSize,
+            ...buildExtraDownloadOpts(),
             livePhotos: prepared.pairLivePhotos,
             browser,
           },
@@ -984,9 +1236,7 @@ export default function SaveLinkCommand(
           allowArticlePhotos: prepared.allowArticlePhotos,
           noAssets: !downloadAssets,
           audioFormat,
-          clip: clipRange,
-          maxDuration,
-          maxSize,
+          ...buildExtraDownloadOpts(),
           livePhotos: prepared.pairLivePhotos,
           browser,
         },
@@ -1117,6 +1367,18 @@ export default function SaveLinkCommand(
             onAction={() => void handleProbeRemote()}
           />
           <Action
+            title="Scan Clipboard QR Code"
+            icon={Icon.Camera}
+            shortcut={{ modifiers: ["cmd", "shift"], key: "q" }}
+            onAction={() => void handleScanClipboardQr()}
+          />
+          <Action
+            title="Sniff Page Media"
+            icon={Icon.Waveform}
+            shortcut={{ modifiers: ["cmd", "opt"], key: "s" }}
+            onAction={() => void handleSniffPage()}
+          />
+          <Action
             title="Open Status Board"
             icon={Icon.List}
             shortcut={Keyboard.Shortcut.Common.Duplicate}
@@ -1208,8 +1470,11 @@ export default function SaveLinkCommand(
           title="Preview"
           text={
             !isBatchMode && inspectResult && !inspectResult.ok
-              ? summarizeInspect(inspectResult)
+              ? [detectedBadgeText, summarizeInspect(inspectResult)]
+                  .filter(Boolean)
+                  .join("\n")
               : [
+                  detectedBadgeText,
                   previewText,
                   !isBatchMode
                     ? inspectResult?.metadata?.title || inspectResult?.site
@@ -1219,6 +1484,61 @@ export default function SaveLinkCommand(
                   .join("\n")
           }
         />
+      )}
+
+      {showClipOptions && previewMode !== "audio" && (
+        <>
+          <Form.Dropdown
+            id="quality"
+            title="Quality / Format"
+            value={quality}
+            onChange={(next) => setQuality(next as QualityPreset)}
+          >
+            <Form.Dropdown.Section title="Presets">
+              {qualityDropdown.presets.map((preset) => (
+                <Form.Dropdown.Item
+                  key={preset.value}
+                  value={preset.value}
+                  title={preset.title}
+                />
+              ))}
+            </Form.Dropdown.Section>
+            {qualityDropdown.exactFormats.length > 0 && (
+              <Form.Dropdown.Section title="Detected Formats">
+                {qualityDropdown.exactFormats.map((fmt) => (
+                  <Form.Dropdown.Item
+                    key={fmt.value}
+                    value={fmt.value}
+                    title={fmt.title}
+                  />
+                ))}
+              </Form.Dropdown.Section>
+            )}
+          </Form.Dropdown>
+
+          <Form.Dropdown
+            id="codec"
+            title="Codec Strategy"
+            value={codec}
+            onChange={(next) => setCodec(next as CodecPreference | "")}
+          >
+            {CODEC_PREFERENCE_OPTIONS.map((item) => (
+              <Form.Dropdown.Item
+                key={item.value || "default"}
+                value={item.value}
+                title={item.title}
+              />
+            ))}
+          </Form.Dropdown>
+
+          <Form.Checkbox
+            id="allowHdr"
+            title="HDR / Dolby Vision"
+            label="Allow HDR & Dolby Vision streams (uncheck for SDR only)"
+            value={allowHdr}
+            onChange={setAllowHdr}
+          />
+        </>
       )}
 
       {(previewMode === "auto" || previewMode === "media") &&
@@ -1296,7 +1616,7 @@ export default function SaveLinkCommand(
       <Form.Checkbox
         id="showAdvanced"
         title="Advanced"
-        label="Show clip range, limits, and browser session"
+        label="Show clip, cover, subtitles, GIF, danmaku, gallery items, layout & backup"
         value={showAdvanced}
         onChange={setShowAdvanced}
       />
@@ -1312,6 +1632,13 @@ export default function SaveLinkCommand(
                 value={clipRange}
                 onChange={setClipRange}
               />
+              <Form.Checkbox
+                id="clipAccurate"
+                title="Accurate Clip"
+                label="Frame-accurate re-encode for clipped range (--clip-accurate)"
+                value={clipAccurate}
+                onChange={setClipAccurate}
+              />
               <Form.TextField
                 id="maxDuration"
                 title="Max Duration"
@@ -1322,14 +1649,109 @@ export default function SaveLinkCommand(
             </>
           )}
           {(showClipOptions || previewMode === "photo") && (
-            <Form.TextField
-              id="maxSize"
-              title="Max Size"
-              placeholder="Optional cap, e.g. 200MB or 1.5GB"
-              value={maxSize}
-              onChange={setMaxSize}
-            />
+            <>
+              <Form.TextField
+                id="items"
+                title="Gallery / List Items"
+                placeholder="Optional 1-based selection, e.g. 1,3-5"
+                value={itemsSpec}
+                onChange={setItemsSpec}
+              />
+              <Form.TextField
+                id="maxSize"
+                title="Max Size"
+                placeholder="Optional cap, e.g. 200MB or 1.5GB"
+                value={maxSize}
+                onChange={setMaxSize}
+              />
+            </>
           )}
+
+          {showClipOptions && (
+            <>
+              <Form.Checkbox
+                id="saveCover"
+                title="Cover Image"
+                label="Save sibling cover image (--save-cover)"
+                value={saveCover}
+                onChange={setSaveCover}
+              />
+              <Form.Checkbox
+                id="embedCover"
+                title="Embed Cover"
+                label="Embed cover thumbnail into video container (--embed-cover)"
+                value={embedCover}
+                onChange={setEmbedCover}
+              />
+              <Form.Checkbox
+                id="saveSubs"
+                title="Subtitles"
+                label="Save sibling .srt subtitles (--save-subs)"
+                value={saveSubs}
+                onChange={setSaveSubs}
+              />
+              <Form.Checkbox
+                id="embedSubs"
+                title="Embed Subtitles"
+                label="Soft-embed subtitles into video container (--embed-subs)"
+                value={embedSubs}
+                onChange={setEmbedSubs}
+              />
+              <Form.Checkbox
+                id="gif"
+                title="X Animated GIF"
+                label="Convert X animated video to <=1MB GIF (--gif)"
+                value={asGif}
+                onChange={setAsGif}
+              />
+              <Form.Checkbox
+                id="danmaku"
+                title="Bilibili Danmaku"
+                label="Save / include Bilibili danmaku (--danmaku)"
+                value={danmaku}
+                onChange={setDanmaku}
+              />
+            </>
+          )}
+
+          <Form.Dropdown
+            id="subfolder"
+            title="Subfolder Layout"
+            value={subfolder}
+            onChange={(next) => setSubfolder(next as SubfolderMode | "")}
+          >
+            {SUBFOLDER_MODE_OPTIONS.map((opt) => (
+              <Form.Dropdown.Item
+                key={opt.value || "default"}
+                value={opt.value}
+                title={opt.title}
+              />
+            ))}
+          </Form.Dropdown>
+
+          <Form.TextField
+            id="filenameTemplate"
+            title="Filename Template"
+            placeholder="Optional, e.g. {author}_{title}_{quality}"
+            value={filenameTemplate}
+            onChange={setFilenameTemplate}
+          />
+
+          <Form.TextField
+            id="proxy"
+            title="Proxy Override"
+            placeholder="Optional, e.g. http://127.0.0.1:7890 or socks5://..."
+            value={proxyUrl}
+            onChange={setProxyUrl}
+          />
+
+          <Form.Checkbox
+            id="uploadGdrive"
+            title="Google Drive Backup"
+            label="Upload saved media to Google Drive after download (--upload-gdrive)"
+            value={uploadGdrive}
+            onChange={setUploadGdrive}
+          />
 
           {inspectResult?.ok && (
             <Form.Description

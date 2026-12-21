@@ -1,0 +1,320 @@
+import AppKit
+import Foundation
+import LinkGetMenuBarCore
+import SwiftUI
+
+struct ScreenCaptureConfig {
+    let outputDir: URL
+    let defaultTheme: AppThemeMode
+    let lang: ResolvedLanguage
+
+    static func parse(arguments: [String]) -> ScreenCaptureConfig? {
+        guard let idx = arguments.firstIndex(of: "--capture-screens"),
+              idx + 1 < arguments.count else {
+            return nil
+        }
+        let rawDir = arguments[idx + 1]
+        let expanded = (rawDir as NSString).expandingTildeInPath
+        let outputDir = URL(fileURLWithPath: expanded, isDirectory: true)
+
+        var theme: AppThemeMode = .dark
+        if let tIdx = arguments.firstIndex(of: "--theme"), tIdx + 1 < arguments.count {
+            let val = arguments[tIdx + 1].lowercased()
+            if val == "light" { theme = .light } else { theme = .dark }
+        }
+
+        var lang: ResolvedLanguage = .zh
+        if let lIdx = arguments.firstIndex(of: "--lang"), lIdx + 1 < arguments.count {
+            let val = arguments[lIdx + 1].lowercased()
+            if val.hasPrefix("en") { lang = .en } else { lang = .zh }
+        }
+
+        return ScreenCaptureConfig(outputDir: outputDir, defaultTheme: theme, lang: lang)
+    }
+}
+
+/// Renders the full 18-screen Round 3 flagship capture matrix at 2x Retina into deterministic PNGs and exits 0.
+@MainActor
+enum ScreenCaptureRunner {
+    static func run(config: ScreenCaptureConfig) -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        do {
+            try FileManager.default.createDirectory(at: config.outputDir, withIntermediateDirectories: true)
+        } catch {
+            fputs("Failed to create output dir: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+
+        let workspaceSize = CGSize(width: 940, height: 640)
+        let primaryPalette: LinkGetPalette = config.defaultTheme == .light ? .swissLight : .obsidianDark
+        var capturedFiles: [String] = []
+
+        func save<V: View>(_ filename: String, size: CGSize? = nil, width: CGFloat? = nil, palette: LinkGetPalette = primaryPalette, view: V) {
+            let dest = config.outputDir.appendingPathComponent(filename)
+            do {
+                try renderToRetinaPNG(view: view, fixedSize: size, preferredWidth: width, isDark: palette.isDark, destination: dest)
+                capturedFiles.append(dest.path)
+            } catch {
+                fputs("Failed to render \(filename): \(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
+        }
+
+        func saveWorkspace(_ filename: String, model: AppModel) {
+            save(
+                filename,
+                size: workspaceSize,
+                view: WorkspaceView(model: model, forcedPalette: primaryPalette)
+                    .frame(width: workspaceSize.width, height: workspaceSize.height)
+            )
+        }
+
+        // 01. Popover (active queue + URL token + clipboard banner)
+        let popModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        popModel.showAdvancedOptions = false
+        save("01-popover.png", width: 360, view: PopoverView(model: popModel, forcedPalette: primaryPalette))
+
+        // 02. Popover Empty
+        let popEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
+        save("02-popover-empty.png", width: 360, view: PopoverView(model: popEmpty, forcedPalette: primaryPalette))
+
+        // 03. Popover Error + Failed Queue Item
+        let popErrModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        popErrModel.showAdvancedOptions = false
+        popErrModel.activeDiagnosis = ErrorDiagnoser.card(for: "weixin_hy_token_missing", lang: config.lang)
+        let failedTitle = config.lang.isChinese ? "微信视频号：独立开发者访谈实录" : "WeChat Channels: Indie Builder Interview"
+        popErrModel.activeDiagnosisTaskTitle = failedTitle
+        popErrModel.state.replaceTasks([
+            DownloadTaskItem(
+                id: "t-fail-pop",
+                url: "https://weixin.qq.com/sph/AbCdEf987654",
+                title: failedTitle,
+                site: "WeChat Channels",
+                mode: .video,
+                status: .failed,
+                progress: 0.0,
+                errorMessage: "weixin hy_token missing",
+                diagnosisCode: "weixin_hy_token_missing"
+            )
+        ])
+        save("03-popover-error-queue.png", width: 360, view: PopoverView(model: popErrModel, forcedPalette: primaryPalette))
+
+        // 04. Workspace Inbox (driven by real inspect + list CLI JSON fixtures)
+        let inboxModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        inboxModel.workspaceSection = .inbox
+        saveWorkspace("04-workspace-inbox.png", model: inboxModel)
+
+        // 05. Workspace Inbox Empty
+        let inboxEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
+        inboxEmpty.workspaceSection = .inbox
+        saveWorkspace("05-workspace-inbox-empty.png", model: inboxEmpty)
+
+        // 06. Workspace Library (driven by real history --json fixture)
+        let libraryModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        libraryModel.workspaceSection = .library
+        saveWorkspace("06-workspace-library.png", model: libraryModel)
+
+        // 07. Workspace Library Empty
+        let libraryEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
+        libraryEmpty.workspaceSection = .library
+        saveWorkspace("07-workspace-library-empty.png", model: libraryEmpty)
+
+        // 08. Workspace Cloud (driven by real pan ls --json fixture)
+        let cloudModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        cloudModel.workspaceSection = .cloud
+        cloudModel.cloudSubTab = .pan
+        saveWorkspace("08-workspace-cloud.png", model: cloudModel)
+
+        // 09. Workspace Accounts (3 compact sections + connected mix)
+        let accountsModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        accountsModel.workspaceSection = .accounts
+        saveWorkspace("09-workspace-accounts.png", model: accountsModel)
+
+        // 10. Workspace Accounts Empty (all fresh unconnected/setup states)
+        let accountsEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
+        accountsEmpty.workspaceSection = .accounts
+        saveWorkspace("10-workspace-accounts-empty.png", model: accountsEmpty)
+
+        // 11. Workspace AI & MCP
+        let mcpModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        mcpModel.workspaceSection = .mcp
+        saveWorkspace("11-workspace-mcp.png", model: mcpModel)
+
+        // 12. Workspace Settings & Doctor (healthy)
+        let settingsModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        settingsModel.workspaceSection = .settings
+        saveWorkspace("12-workspace-settings.png", model: settingsModel)
+
+        // 13. Command Palette Overlay
+        let paletteModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        paletteModel.workspaceSection = .inbox
+        paletteModel.isCommandPaletteOpen = true
+        saveWorkspace("13-command-palette.png", model: paletteModel)
+
+        // 14. Onboarding Step 1 (over clean Empty Inbox!)
+        saveWorkspace("14-onboarding-step1.png", model: AppModel.makeOnboardingBackdropSample(lang: config.lang, theme: config.defaultTheme, step: 0))
+
+        // 15. Onboarding Step 2 (over clean Empty Inbox!)
+        saveWorkspace("15-onboarding-step2.png", model: AppModel.makeOnboardingBackdropSample(lang: config.lang, theme: config.defaultTheme, step: 1))
+
+        // 16. Onboarding Step 3 (over clean Empty Inbox, compact cards!)
+        saveWorkspace("16-onboarding-step3.png", model: AppModel.makeOnboardingBackdropSample(lang: config.lang, theme: config.defaultTheme, step: 2))
+
+        // 17. QR States (Waiting + Expired + Confirmed) & Clean Consumer Diagnosis Cards
+        let qrWaiting = QRLoginSessionState(
+            platformKey: "bilibili",
+            platformTitle: config.lang.isChinese ? "B站" : "Bilibili",
+            qrPayloadURL: "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=linkget_r3_preview",
+            sessionID: "qr_sess_01",
+            phase: .waiting,
+            remainingSeconds: 164
+        )
+        let qrExpired = QRLoginSessionState(
+            platformKey: "baidu",
+            platformTitle: config.lang.isChinese ? "百度网盘" : "Baidu Pan",
+            qrPayloadURL: "",
+            phase: .expired,
+            remainingSeconds: 0
+        )
+        let qrConfirmed = QRLoginSessionState(
+            platformKey: "quark",
+            platformTitle: config.lang.isChinese ? "夸克网盘" : "Quark Pan",
+            qrPayloadURL: "",
+            phase: .confirmed,
+            remainingSeconds: 0,
+            accountLabel: config.lang.isChinese ? "夸克账号 · 已连接" : "Quark · Connected"
+        )
+        let diagWeixin = ErrorDiagnoser.card(for: "weixin_hy_token_missing", lang: config.lang)
+        let diagProxy = ErrorDiagnoser.card(for: "proxy_overseas_timeout", lang: config.lang)
+
+        let qrAndDiagComposite = ZStack {
+            primaryPalette.canvas
+            VStack(spacing: 16) {
+                HStack(alignment: .top, spacing: 14) {
+                    QRLoginSheetView(session: qrWaiting, lang: config.lang, cardWidth: 286, onRefresh: {}, onClose: {})
+                    QRLoginSheetView(session: qrExpired, lang: config.lang, cardWidth: 286, onRefresh: {}, onClose: {})
+                    QRLoginSheetView(session: qrConfirmed, lang: config.lang, cardWidth: 286, onRefresh: {}, onClose: {})
+                }
+                HStack(alignment: .top, spacing: 14) {
+                    ErrorDiagnosisCardView(
+                        card: diagWeixin,
+                        lang: config.lang,
+                        compact: false,
+                        linkedTaskTitle: failedTitle,
+                        onFix: {},
+                        onCopyCommand: {},
+                        onDismiss: {}
+                    )
+                    .frame(maxWidth: .infinity)
+
+                    ErrorDiagnosisCardView(
+                        card: diagProxy,
+                        lang: config.lang,
+                        compact: false,
+                        onFix: {},
+                        onCopyCommand: {},
+                        onDismiss: {}
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(22)
+        }
+        .frame(width: workspaceSize.width, height: workspaceSize.height)
+        .environment(\.lgPalette, primaryPalette)
+        .preferredColorScheme(primaryPalette.isDark ? .dark : .light)
+        save("17-qr-states-and-diagnosis.png", size: workspaceSize, view: qrAndDiagComposite)
+
+        // 18. Settings Missing Engine (Honest unchecked/missing downloader state)
+        let missingEngineModel = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: false)
+        missingEngineModel.workspaceSection = .settings
+        saveWorkspace("18-settings-missing-engine.png", model: missingEngineModel)
+
+        for path in capturedFiles {
+            print(path)
+        }
+        fflush(stdout)
+        exit(0)
+    }
+
+    private static func renderToRetinaPNG<V: View>(
+        view: V,
+        fixedSize: CGSize?,
+        preferredWidth: CGFloat?,
+        isDark: Bool,
+        destination: URL
+    ) throws {
+        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        let hostingView = NSHostingView(rootView: view)
+        hostingView.appearance = appearance
+        hostingView.wantsLayer = true
+
+        let targetSize: CGSize
+        if let fixedSize {
+            targetSize = fixedSize
+        } else {
+            let w = preferredWidth ?? 400
+            hostingView.frame = NSRect(origin: .zero, size: CGSize(width: w, height: 1000))
+            hostingView.layoutSubtreeIfNeeded()
+            let fit = hostingView.fittingSize
+            targetSize = CGSize(width: w, height: min(610, max(220, ceil(fit.height))))
+        }
+        hostingView.frame = NSRect(origin: .zero, size: targetSize)
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: CGPoint(x: -10000, y: -10000), size: targetSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = appearance
+        window.isOpaque = true
+        window.backgroundColor = isDark
+            ? NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 10.0 / 255.0, alpha: 1.0)
+            : NSColor(srgbRed: 246.0 / 255.0, green: 247.0 / 255.0, blue: 249.0 / 255.0, alpha: 1.0)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+        hostingView.layoutSubtreeIfNeeded()
+
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        window.makeFirstResponder(nil)
+        hostingView.layoutSubtreeIfNeeded()
+
+        let scale = 2
+        let pixelWidth = Int(targetSize.width) * scale
+        let pixelHeight = Int(targetSize.height) * scale
+
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelWidth,
+            pixelsHigh: pixelHeight,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            throw NSError(domain: "LinkGetScreenCapture", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate bitmap"])
+        }
+        rep.size = targetSize
+
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            ctx.imageInterpolation = .high
+            hostingView.cacheDisplay(in: hostingView.bounds, to: rep)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        window.orderOut(nil)
+
+        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+            throw NSError(domain: "LinkGetScreenCapture", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"])
+        }
+        try pngData.write(to: destination, options: .atomic)
+    }
+}

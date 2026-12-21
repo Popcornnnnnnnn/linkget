@@ -693,7 +693,15 @@ class Phase3AutomationMCPTests(unittest.TestCase):
         tool_names = [t["name"] for t in by_id[3]["result"]["tools"]]
         self.assertEqual(
             tool_names,
-            ["inspect_url", "download_media", "batch_download", "read_content", "get_task", "retry_task", "clean_stages", "doctor"],
+            [
+                "inspect_url", "download_media", "sniff_media",
+                "list_collection", "fetch_comments", "scan_qr",
+                "search_library", "get_history", "record_live",
+                "pan_providers", "pan_detect", "pan_parse_share",
+                "batch_download", "read_content", "get_task",
+                "retry_task", "clean_stages", "doctor",
+                "get_setup_guide", "diagnose_error",
+            ],
         )
         self.assertEqual(by_id[4]["result"]["structuredContent"]["command"], "doctor")
         self.assertEqual(by_id[5]["result"]["structuredContent"]["command"], "inspect")

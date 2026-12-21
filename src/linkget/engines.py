@@ -8,15 +8,15 @@ if __package__:
     from .failures import classify
     from .links import BANDCAMP_RESERVED_HOSTS, canonical_post, single_video_target, soundcloud_track_parts
     from .web_article import validate_public_web_url
-    from . import media_limits
+    from . import bili_cdn, hls_fix, media_limits, quality, weixin_channels
 else:
     from runtime import run_process
     from failures import classify
     from links import BANDCAMP_RESERVED_HOSTS, canonical_post, single_video_target, soundcloud_track_parts
     from web_article import validate_public_web_url
-    import media_limits
+    import bili_cdn, hls_fix, media_limits, quality, weixin_channels
 SITES = (
-    "Instagram, X/Twitter, Bilibili, TikTok, Douyin, Kuaishou, Xiaohongshu, Weibo, "
+    "Instagram, X/Twitter, Bilibili, TikTok, Douyin, Kuaishou, Xiaohongshu, Weibo, WeChat Channels, "
     "Reddit, Lofter, Pixiv and Pinterest posts; YouTube videos and Shorts; "
     "Vimeo, Dailymotion and Pornhub videos; "
     "YouTube Music, Bilibili Audio, SoundCloud and Bandcamp tracks"
@@ -84,7 +84,51 @@ def restricted_bilibili_quality(info, messages):
 
 
 
-def prepare_bilibili(command, info_path, log, audio_only=False):
+def deprioritize_bilibili_pcdn(info):
+    """Reorder Bilibili candidate/backup URLs to prefer official CDN over PCDN nodes."""
+    if not isinstance(info, dict):
+        return info
+
+    def _rewrite_entry(entry):
+        if not isinstance(entry, dict):
+            return
+        primary = entry.get("url")
+        if not isinstance(primary, str) or not primary.strip():
+            return
+        backups = []
+        for key in ("backup_urls", "backupUrl", "backup_url"):
+            raw = entry.get(key)
+            if isinstance(raw, list):
+                backups.extend(u for u in raw if isinstance(u, str))
+            elif isinstance(raw, str):
+                backups.append(raw)
+        if backups:
+            ranked = bili_cdn.rank_bilibili_candidates(primary, backups, probe=False)
+            if ranked:
+                entry["url"] = ranked[0]
+                if "backup_urls" in entry and isinstance(entry["backup_urls"], list):
+                    entry["backup_urls"] = ranked[1:]
+
+    formats = info.get("formats")
+    if isinstance(formats, list):
+        for fmt in formats:
+            _rewrite_entry(fmt)
+        # Prefer non-PCDN format entries over PCDN entries while preserving relative order
+        # and keeping PCDN entries as fallback when no official CDN exists.
+        non_pcdn = [fmt for fmt in formats if not (isinstance(fmt, dict) and isinstance(fmt.get("url"), str) and bili_cdn.is_pcdn_url(fmt["url"]))]
+        if non_pcdn:
+            pcdn_only = [fmt for fmt in formats if isinstance(fmt, dict) and isinstance(fmt.get("url"), str) and bili_cdn.is_pcdn_url(fmt["url"])]
+            info["formats"] = pcdn_only + non_pcdn
+
+    requested = info.get("requested_formats")
+    if isinstance(requested, list):
+        for fmt in requested:
+            _rewrite_entry(fmt)
+    _rewrite_entry(info)
+    return info
+
+
+def prepare_bilibili(command, info_path, log, audio_only=False, no_pcdn=False):
     """Check quality before downloading; reuse the same metadata for the download."""
     probe = command[:-1] + ["--skip-download", "--dump-single-json", "--no-quiet", command[-1]]
     result = run_process(probe, capture_output=True, text=True, timeout=60)
@@ -106,6 +150,8 @@ def prepare_bilibili(command, info_path, log, audio_only=False):
     reason = None if audio_read else restricted_bilibili_quality(info, messages)
     if reason:
         raise LoginRequired(reason)
+    if no_pcdn:
+        deprioritize_bilibili_pcdn(info)
     proof = write_metadata(info_path, info)
     return PreparedCommand(command[:-1] + ["--load-info-json", str(info_path)], proof)
 
@@ -139,9 +185,9 @@ def selected_quality(info_path, audio_only=False):
 
 
 
-def prepare_video(command, info_path, log, domain, audio_only=False):
+def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=False):
     if domain == "bilibili.com":
-        return prepare_bilibili(command, info_path, log, audio_only=audio_only)
+        return prepare_bilibili(command, info_path, log, audio_only=audio_only, no_pcdn=no_pcdn)
     if domain == "youtube.com":
         site = "YouTube Music" if urlsplit(command[-1]).hostname == "music.youtube.com" else "YouTube"
     else:
@@ -242,6 +288,8 @@ def route(url):
         return "Pixiv", "pixiv", "pixiv.net"
     if host in {"pinterest.com", "www.pinterest.com", "pin.it"} or host.endswith(".pinterest.com") or host.endswith(".pinterest.co.uk"):
         return "Pinterest", "gallery-dl", "pinterest.com"
+    if weixin_channels.is_weixin_channels_url(url):
+        return "WeChat Channels", "weixin_channels", "channels.weixin.qq.com"
     raise ValueError("Unsupported URL. Supported: " + SITES)
 
 
@@ -317,8 +365,26 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
     else:
         command = [tools[engine], "--ignore-config", "--no-playlist", "--no-progress",
                    "--ffmpeg-location", str(Path(tools["ffmpeg"]).parent)]
+        req_quality = getattr(args, "quality", None)
+        req_codec = getattr(args, "codec", None)
+        no_hdr = bool(getattr(args, "no_hdr", False))
+        custom_quality = bool(req_quality is not None or req_codec is not None or no_hdr)
         if getattr(args, 'read_audio', False):
             command.extend(['-f', 'ba/b'])
+        elif custom_quality:
+            pref = quality.QualityPreference(
+                quality=("audio" if audio_only else (req_quality or "best")),
+                codec=(req_codec or "compat"),
+                allow_hdr=not no_hdr,
+            )
+            selector = quality.build_ytdlp_format_selector(pref)
+            if audio_only or pref.is_audio:
+                command.extend(["-f", selector])
+            elif domain is None:
+                command.extend(["--no-plugin-dirs", "--flat-playlist", "--playlist-items", "1",
+                                "-f", selector, "--merge-output-format", "mp4"])
+            else:
+                command.extend(["-f", selector, "--merge-output-format", "mp4"])
         elif audio_only:
             command.extend(["-f", "ba[ext=m4a]/ba/b"])
         elif domain == "reddit.com":
@@ -331,10 +397,30 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
         command.extend(["-o", str(media_dir / (prefix + "_%(id)s.%(ext)s"))])
         if domain == "youtube.com":
             command.extend(["--js-runtimes", "deno:" + tools["deno"]])
+        fragment_threads = getattr(args, "fragment_threads", None)
+        if fragment_threads is not None:
+            command.extend(hls_fix.build_ytdlp_fragment_args(fragment_threads=fragment_threads))
+        if not getattr(args, "read_audio", False):
+            if getattr(args, "save_cover", False) or getattr(args, "embed_cover", False):
+                command.append("--write-thumbnail")
+            wants_subs = bool(getattr(args, "save_subs", False) or getattr(args, "embed_subs", False))
+            wants_bili_danmaku = bool(domain == "bilibili.com" and getattr(args, "danmaku", None))
+            if wants_subs:
+                sub_langs = getattr(args, "sub_langs", None) or "zh.*,en.*"
+                if wants_bili_danmaku and sub_langs.strip().lower() != "all":
+                    lang_tokens = {tok.strip().lower() for tok in sub_langs.split(",") if tok.strip()}
+                    if "danmaku" not in lang_tokens:
+                        sub_langs = f"{sub_langs},danmaku"
+                command.extend(["--ignore-errors", "--write-subs", "--write-auto-subs", "--sub-format", "srt/vtt/best", "--sub-langs", sub_langs])
+            elif wants_bili_danmaku:
+                command.extend(["--ignore-errors", "--write-subs", "--sub-langs", "danmaku"])
         clip_raw = getattr(args, "clip", None)
-        if clip_raw:
+        if clip_raw and not getattr(args, "clip_accurate", False):
             clip_range = media_limits.parse_clip(clip_raw)
             command.extend(["--download-sections", media_limits.ytdlp_section(clip_range)])
+    proxy_url = getattr(args, "_resolved_proxy", None) or getattr(args, "proxy", None)
+    if proxy_url and str(proxy_url).lower() not in {"direct", "none"}:
+        command.extend(["--proxy", str(proxy_url)])
     if cookie_path is not None:
         command.extend(["--cookies", str(cookie_path)])
     command.append(url)

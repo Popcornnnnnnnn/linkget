@@ -42,10 +42,10 @@ class PhotosVerificationPending(RuntimeError):
 _URL = re.compile(r'https?://[^\s<>"\']+', re.I)
 _HEADER = re.compile(r'\b(authorization|proxy-authorization|cookies?|set-cookie)["\']?\s*[:=]\s*[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*', re.I)
 _SECRET_KEY = (
-    r'(?:access|refresh|id|auth(?:orization)?|csrf|xsec|session|bearer)[_-]?token'
+    r'(?:access|refresh|id|auth(?:orization)?|csrf|xsec|session|bearer|hy)[_-]?token'
     r'|oauth[_-]?token(?:[_-]?secret)?|token|signature|password|passwd'
-    r'|(?:api|client|consumer)[_-]?(?:key|secret)|(?:private|secret)[_-]?key'
-    r'|secret|session(?:[_-]?id)?|SESSDATA|csrf|csrftoken'
+    r'|(?:api|client|consumer)[_-]?(?:key|secret|hash)|(?:private|secret)[_-]?key'
+    r'|secret|session(?:[_-]?id)?|SESSDATA|bduss|stoken|csrf|csrftoken'
     r'|authorization|proxy[_-]?authorization|cookies?|set[_-]?cookie'
     r'|x[_-]?api[_-]?key|credentials?'
 )
@@ -372,6 +372,17 @@ def _typed_chain(error):
         current = reason if isinstance(reason, BaseException) else current.__cause__
 
 
+def _is_channels_auth_error(exc):
+    try:
+        if __package__:
+            from .weixin_channels import ChannelsAuthRequiredError
+        else:
+            from weixin_channels import ChannelsAuthRequiredError
+        return isinstance(exc, ChannelsAuthRequiredError)
+    except Exception:
+        return type(exc).__name__ == "ChannelsAuthRequiredError"
+
+
 def classify(error, *, phase=None):
     """Use affirmative observations and typed failures; otherwise report Unknown."""
     message = redact(error) or 'The operation failed without diagnostic details.'
@@ -379,6 +390,14 @@ def classify(error, *, phase=None):
     photos_error = next((cause for cause in chain if isinstance(cause, PhotosVerificationPending)), None)
     if photos_error is not None:
         return Failure('photos_verification_pending', 'Photos verification', message, photos_error.next_step)
+    channels_auth = next((cause for cause in chain if _is_channels_auth_error(cause)), None)
+    if channels_auth is not None:
+        return Failure(
+            'login_required',
+            'Login required',
+            message,
+            'Run `linkget setup weixin` (or `linkget auth weixin --browser-login`) to connect Tencent Yuanbao for WeChat Channels, then retry.',
+        )
     signals, flags, denied = _evidence(error)
     browser_error = next((cause for cause in chain if isinstance(cause, BrowserReadError)), None)
     if browser_error is not None:

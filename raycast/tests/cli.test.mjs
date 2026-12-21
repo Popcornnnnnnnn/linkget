@@ -18,18 +18,27 @@ import {
   augmentedEnv,
   buildBatchDownloadArgs,
   buildCleanArgs,
+  buildCollectionArgs,
   buildDownloadArgs,
   buildInspectArgs,
+  buildLibraryHistoryArgs,
+  buildLibrarySearchArgs,
   buildReadArgs,
   buildRecoverArgs,
+  buildScanQrArgs,
+  buildSniffArgs,
   buildTasksArgs,
+  detectPanOrTransferLink,
   effectiveSaveMode,
   extractUrlInput,
   extractUrlInputs,
+  getLibraryHistory,
   isArticleFolderRequiredError,
   isArticleInspectTarget,
   latestProgress,
+  listCollection,
   normalizeLinkgetError,
+  parseInspectFormats,
   parseLinkgetJson,
   resolveDefaultDownloadTarget,
   resolveEffectiveArticleFolder,
@@ -40,10 +49,15 @@ import {
   resolveReadOutputFolder,
   runLinkgetJson,
   runLinkgetJsonDetached,
+  scanClipboardQr,
+  searchLibrary,
+  sniffMedia,
 } from "../src/lib/cli.ts";
 import {
   allowsPhotosDestination,
+  buildQualityDropdownItems,
   buildSavePreviewText,
+  formatLinkBadgeText,
   isXArticlePhotoCapable,
   isXUrl,
   resolveBatchArticleFallbackFolder,
@@ -1082,4 +1096,293 @@ test("progress ignores diagnostics and torn writes and distinguishes unknown tot
   assert.match(markdown, /50% · 512 B/);
   const svg = Buffer.from(markdown.split("base64,")[1].slice(0, -1), "base64").toString();
   assert.match(svg, /width="208" height="8" rx="4"/);
+});
+
+test("buildDownloadArgs forwards all G04-G23 media, quality, layout, proxy, and backup flags safely", () => {
+  assert.deepEqual(
+    buildDownloadArgs("https://www.bilibili.com/video/BV1abc123", {
+      mode: "video",
+      destination: "folder",
+      folder: "/tmp/Media",
+      quality: "1080p",
+      codec: "compat",
+      allowHdr: false,
+      clip: "0:10-0:35",
+      clipAccurate: true,
+      saveCover: true,
+      embedCover: true,
+      saveSubs: true,
+      subLangs: "zh,en",
+      embedSubs: true,
+      gif: true,
+      items: "1,3-5",
+      subfolder: "site-author",
+      filenameTemplate: "{author}_{title}_{quality}",
+      danmaku: true,
+      proxy: "http://127.0.0.1:7890",
+      uploadGdrive: true,
+      browser: "chrome",
+    }),
+    [
+      "https://www.bilibili.com/video/BV1abc123",
+      "--as",
+      "video",
+      "--folder",
+      "/tmp/Media",
+      "--quality",
+      "1080p",
+      "--codec",
+      "compat",
+      "--no-hdr",
+      "--clip",
+      "0:10-0:35",
+      "--clip-accurate",
+      "--save-cover",
+      "--embed-cover",
+      "--save-subs",
+      "--sub-langs",
+      "zh,en",
+      "--embed-subs",
+      "--gif",
+      "--items",
+      "1,3-5",
+      "--subfolder",
+      "site-author",
+      "--filename-template",
+      "{author}_{title}_{quality}",
+      "--danmaku",
+      "--proxy",
+      "http://127.0.0.1:7890",
+      "--upload-gdrive",
+      "--browser",
+      "chrome",
+      "--non-interactive",
+      "--json",
+    ],
+  );
+
+  // quality="best" and allowHdr=true omit extra flags to keep default behavior clean
+  assert.deepEqual(
+    buildDownloadArgs("https://youtu.be/abc", {
+      mode: "auto",
+      quality: "best",
+      allowHdr: true,
+    }),
+    ["https://youtu.be/abc", "--non-interactive", "--json"],
+  );
+
+  // Flag injection and control characters are rejected cleanly
+  assert.throws(() => buildDownloadArgs("--exec", { mode: "auto" }), /must not start with '-'/);
+  assert.throws(
+    () => buildDownloadArgs("https://youtu.be/abc", { mode: "video", quality: "--exec" }),
+    /must not start with '-'/
+  );
+  assert.throws(
+    () => buildDownloadArgs("https://youtu.be/abc", { mode: "video", proxy: "http://127.0.0.1\n--bad" }),
+    /control characters/
+  );
+  assert.throws(
+    () => buildDownloadArgs("https://youtu.be/abc", { mode: "video", items: "-1" }),
+    /must not start with '-'/
+  );
+});
+
+test("new query argument builders construct injection-safe argv arrays", () => {
+  assert.deepEqual(buildSniffArgs("https://site.example/watch/1", { noDynamic: true, browser: "safari" }), [
+    "sniff",
+    "https://site.example/watch/1",
+    "--no-dynamic",
+    "--browser",
+    "safari",
+    "--non-interactive",
+    "--json",
+  ]);
+  assert.deepEqual(buildScanQrArgs({ clipboard: true }), [
+    "qr",
+    "--clipboard",
+    "--non-interactive",
+    "--json",
+  ]);
+  assert.deepEqual(buildScanQrArgs({ file: "/tmp/-weird.png" }), [
+    "qr",
+    "--non-interactive",
+    "--json",
+    "--",
+    "/tmp/-weird.png",
+  ]);
+  assert.deepEqual(buildCollectionArgs("https://space.bilibili.com/12345", { limit: 25 }), [
+    "list",
+    "https://space.bilibili.com/12345",
+    "--limit",
+    "25",
+    "--non-interactive",
+    "--json",
+  ]);
+  assert.deepEqual(
+    buildLibrarySearchArgs("rust tutorial", { folder: "Study", site: "YouTube", status: "completed", limit: 30 }),
+    [
+      "search",
+      "--folder",
+      "Study",
+      "--site",
+      "YouTube",
+      "--status",
+      "completed",
+      "--limit",
+      "30",
+      "--non-interactive",
+      "--json",
+      "rust tutorial",
+    ],
+  );
+  // Leading '-' search query is placed after all flags and '--' so argparse never treats it as a flag
+  assert.deepEqual(buildLibrarySearchArgs("-flaglike", { limit: 10 }), [
+    "search",
+    "--limit",
+    "10",
+    "--non-interactive",
+    "--json",
+    "--",
+    "-flaglike",
+  ]);
+  assert.deepEqual(buildLibraryHistoryArgs({ site: "Bilibili", limit: 20 }), [
+    "history",
+    "--site",
+    "Bilibili",
+    "--limit",
+    "20",
+    "--non-interactive",
+    "--json",
+  ]);
+});
+
+test("parseInspectFormats and buildQualityDropdownItems normalize formats for dropdowns", () => {
+  const formats = parseInspectFormats({
+    ok: true,
+    formats: [
+      { format_id: "137", height: 1080, vcodec: "h264", container: "mp4", label: "1080p · H.264 · MP4 · 45.0 MB" },
+      { format_id: "137", height: 1080, vcodec: "h264", container: "mp4" }, // duplicate skipped
+      { format_id: "401", height: 2160, vcodec: "av1", container: "mp4", is_hdr: true },
+      { format_id: "140", acodec: "aac", container: "m4a", is_audio_only: true },
+    ],
+  });
+  assert.equal(formats.length, 3);
+  assert.equal(formats[0].label, "1080p · H.264 · MP4 · 45.0 MB");
+  assert.equal(formats[1].label, "2160p · HDR · AV1 · MP4");
+  assert.equal(formats[2].label, "Audio · AAC · M4A");
+
+  const dropdown = buildQualityDropdownItems(formats);
+  assert.ok(dropdown.presets.some((p) => p.value === "best"));
+  assert.ok(dropdown.presets.some((p) => p.value === "4k"));
+  assert.equal(dropdown.exactFormats.length, 3);
+  assert.equal(dropdown.exactFormats[0].value, "137");
+  assert.match(dropdown.exactFormats[0].title, /\[137\]$/);
+});
+
+test("detectPanOrTransferLink recognizes Channels, Collections, Magnet, Thunder, Pan+Passcode, and Telegram", () => {
+  const channels = detectPanOrTransferLink("https://weixin.qq.com/sph/AbCdEf123");
+  assert.equal(channels?.kind, "wechat_channels");
+  assert.equal(formatLinkBadgeText(channels), "Detected: WeChat Channels");
+
+  const magnet = detectPanOrTransferLink("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567");
+  assert.equal(magnet?.kind, "magnet");
+  assert.equal(resolveInputTarget(magnet?.url), magnet?.url);
+
+  const thunder = detectPanOrTransferLink("thunder://QUFodHRwOi8vZXhhbXBsZS5jb20vYS5tcDRaWg==");
+  assert.equal(thunder?.kind, "thunder");
+  assert.equal(resolveInputTarget(thunder?.url), thunder?.url);
+
+  const baidu = detectPanOrTransferLink("链接: https://pan.baidu.com/s/1abcXYZ 提取码: 8k2m");
+  assert.equal(baidu?.kind, "pan_share");
+  assert.equal(baidu?.provider, "Baidu Pan");
+  assert.equal(baidu?.passcode, "8k2m");
+  assert.equal(formatLinkBadgeText(baidu), "Detected: Baidu Pan (Code: 8k2m)");
+
+  const telegram = detectPanOrTransferLink("https://t.me/channel_name/42");
+  assert.equal(telegram?.kind, "telegram");
+
+  const playlist = detectPanOrTransferLink("https://www.youtube.com/playlist?list=PL12345");
+  assert.equal(playlist?.kind, "collection");
+
+  assert.equal(detectPanOrTransferLink("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), null);
+});
+
+test("sniffMedia, scanClipboardQr, listCollection, searchLibrary, and getLibraryHistory execute safely via execFile", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "linkget-raycast-exec-"));
+  const pwnMarker = path.join(tmpDir, "pwned");
+  const stubBin = path.join(tmpDir, "linkget-stub");
+  fs.writeFileSync(
+    stubBin,
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const cmd = args[0];
+if (cmd === "sniff") {
+  console.log(JSON.stringify({
+    ok: true,
+    command: "sniff",
+    page_url: args[1],
+    drm_detected: false,
+    media: [{ url: "https://cdn.example/master.m3u8", kind: "hls", resolution: "1920x1080", source: "static" }]
+  }));
+} else if (cmd === "qr") {
+  console.log(JSON.stringify({
+    ok: true,
+    command: "qr",
+    total: 2,
+    supported_count: 1,
+    skipped_count: 1,
+    supported: [{ raw: "https://pan.quark.cn/s/abc", kind: "pan_share", url: "https://pan.quark.cn/s/abc", passcode: "9x8y", provider: "quark", supported: true }],
+    skipped: [{ raw: "https://u.wechat.com/M123", kind: "mini_program", supported: false, message: "Skipped mini-program" }]
+  }));
+} else if (cmd === "list") {
+  console.log(JSON.stringify({
+    ok: true,
+    command: "list",
+    site: "Bilibili",
+    title: "My Playlist",
+    entries: [{ index: 1, title: "Ep 1", url: "https://www.bilibili.com/video/BV1" }]
+  }));
+} else if (cmd === "search" || cmd === "history") {
+  console.log(JSON.stringify({
+    ok: true,
+    command: cmd,
+    query: args[args.length - 1],
+    items: [{ id: 1, canonical_url: "https://youtu.be/abc", effective_title: "Saved Video", site: "YouTube", status: "completed", folder_name: "YouTube" }]
+  }));
+} else {
+  console.log(JSON.stringify({ ok: false, error: { message: "unknown command" } }));
+  process.exit(1);
+}
+`,
+    { mode: 0o755 },
+  );
+
+  try {
+    const sniffRes = await sniffMedia("https://site.example/watch", {}, { binaryPath: stubBin });
+    assert.equal(sniffRes.ok, true);
+    assert.equal(sniffRes.media?.length, 1);
+    assert.equal(sniffRes.media?.[0].kind, "hls");
+
+    const qrRes = await scanClipboardQr({ binaryPath: stubBin });
+    assert.equal(qrRes.ok, true);
+    assert.equal(qrRes.supported?.[0].passcode, "9x8y");
+    assert.equal(qrRes.skipped_count, 1);
+
+    const colRes = await listCollection("https://space.bilibili.com/42", { limit: 10 }, { binaryPath: stubBin });
+    assert.equal(colRes.ok, true);
+    assert.equal(colRes.entries?.length, 1);
+
+    // Shell metacharacters in search query must NEVER be executed by a shell
+    const injectionQuery = `$(touch ${pwnMarker}); echo injected`;
+    const searchRes = await searchLibrary(injectionQuery, { site: "YouTube" }, { binaryPath: stubBin });
+    assert.equal(searchRes.ok, true);
+    assert.equal(searchRes.query, injectionQuery);
+    assert.equal(fs.existsSync(pwnMarker), false);
+
+    const histRes = await getLibraryHistory({ limit: 5 }, { binaryPath: stubBin });
+    assert.equal(histRes.ok, true);
+    assert.equal(histRes.items?.[0].effective_title, "Saved Video");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

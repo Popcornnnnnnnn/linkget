@@ -1,4 +1,4 @@
-/* Linkget Showcase Design Tokens — Warm Archival Paper & Darkroom
+/* LinkGet Showcase Design Tokens — Linear-Inspired Precision Dark & Crisp Light
  * Layer architecture + light-dark() + prefers-color-scheme + :has(meta[name="color-scheme"])
  */
 
@@ -6,49 +6,54 @@
 
 @layer theme {
   :root {
-    --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
-    --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
     --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", Consolas, monospace;
 
     /* Fluid typography (max <= 2.5 * min for WCAG 1.4.4 200% zoom) */
-    --text-hero: clamp(2.05rem, 1.3rem + 2.4vw, 3.25rem);
-    --text-h2: clamp(1.5rem, 1.15rem + 1.3vw, 2.25rem);
-    --text-h3: clamp(1.08rem, 0.98rem + 0.4vw, 1.32rem);
-    --text-lead: clamp(1.02rem, 0.95rem + 0.32vw, 1.2rem);
+    --text-hero: clamp(2.05rem, 1.35rem + 2.35vw, 3.3rem);
+    --text-h2: clamp(1.5rem, 1.15rem + 1.25vw, 2.2rem);
+    --text-h3: clamp(1.06rem, 0.98rem + 0.36vw, 1.26rem);
+    --text-lead: clamp(1.02rem, 0.95rem + 0.3vw, 1.18rem);
 
-    /* Warm Archival Paper (Light) & Warm Darkroom (Dark) */
-    --raw-bg-light: #F7F5F0;
-    --raw-bg-dark: #11100E;
+    /* Crisp Architectural Light & Linear Precision Dark (#08090A / #121316 / #282A30 / #5E6AD2) */
+    --raw-bg-light: #FAFAFB;
+    --raw-bg-dark: #08090A;
     --raw-surface-light: #FFFFFF;
-    --raw-surface-dark: #191714;
-    --raw-slab-light: #ECE8DF;
-    --raw-slab-dark: #24211C;
-    --raw-glass-light: rgba(247, 245, 240, 0.86);
-    --raw-glass-dark: rgba(17, 16, 14, 0.86);
+    --raw-surface-dark: #121316;
+    --raw-slab-light: #F2F3F7;
+    --raw-slab-dark: #181A1F;
+    --raw-glass-light: rgba(250, 250, 251, 0.84);
+    --raw-glass-dark: rgba(8, 9, 10, 0.84);
 
-    --raw-ink-light: #141311;
-    --raw-ink-dark: #F3EFE8;
-    --raw-ink-secondary-light: #4A453E;
-    --raw-ink-secondary-dark: #B9B1A5;
-    --raw-ink-muted-light: #6A6359;
-    --raw-ink-muted-dark: #938A7E;
+    --raw-ink-light: #0E1015;
+    --raw-ink-dark: #F2F3F7;
+    --raw-ink-secondary-light: #434857;
+    --raw-ink-secondary-dark: #A8AEBC;
+    --raw-ink-muted-light: #62687A;
+    --raw-ink-muted-dark: #7E8596;
 
-    --raw-border-light: rgba(20, 19, 17, 0.11);
-    --raw-border-dark: rgba(243, 239, 232, 0.12);
-    --raw-border-strong-light: rgba(20, 19, 17, 0.22);
-    --raw-border-strong-dark: rgba(243, 239, 232, 0.22);
+    --raw-border-light: #E4E6EE;
+    --raw-border-dark: #282A30;
+    --raw-border-strong-light: #CFD3DF;
+    --raw-border-strong-dark: #363942;
 
-    --raw-accent-light: #A83412;
-    --raw-accent-dark: #F2825A;
-    --raw-accent-solid-light: #A83412;
-    --raw-accent-solid-dark: #C2411C;
-    --raw-accent-tint-light: rgba(168, 52, 18, 0.10);
-    --raw-accent-tint-dark: rgba(242, 130, 90, 0.16);
+    --raw-accent-light: #4B56C8;
+    --raw-accent-dark: #8A95FF;
+    --raw-accent-solid-light: #4F5BD5;
+    --raw-accent-solid-dark: #5E6AD2;
+    --raw-accent-tint-light: rgba(94, 106, 210, 0.10);
+    --raw-accent-tint-dark: rgba(94, 106, 210, 0.18);
+
+    --raw-card-highlight-light: rgba(255, 255, 255, 0.7);
+    --raw-card-highlight-dark: rgba(255, 255, 255, 0.04);
+    --raw-shadow-light: 0 16px 38px rgba(14, 16, 21, 0.07);
+    --raw-shadow-dark: 0 22px 48px rgba(0, 0, 0, 0.45);
 
     --raw-ok-ink-light: #166534;
     --raw-ok-ink-dark: #4ADE80;
     --raw-ok-bg-light: #DCFCE7;
-    --raw-ok-bg-dark: rgba(34, 197, 94, 0.16);
+    --raw-ok-bg-dark: rgba(34, 197, 94, 0.14);
 
     --raw-info-ink-light: #1D4ED8;
     --raw-info-ink-dark: #60A5FA;
@@ -58,12 +63,12 @@
     --raw-warn-ink-light: #92400E;
     --raw-warn-ink-dark: #FBBF24;
     --raw-warn-bg-light: #FEF3C7;
-    --raw-warn-bg-dark: rgba(245, 158, 11, 0.16);
+    --raw-warn-bg-dark: rgba(245, 158, 11, 0.15);
 
-    --raw-scroll-track-light: #ECE8DF;
-    --raw-scroll-track-dark: #191714;
-    --raw-scroll-thumb-light: #8B8378;
-    --raw-scroll-thumb-dark: #5C554C;
+    --raw-scroll-track-light: #F2F3F7;
+    --raw-scroll-track-dark: #121316;
+    --raw-scroll-thumb-light: #B8BDCC;
+    --raw-scroll-thumb-dark: #3A3D47;
 
     /* Progressive enhancement defaults (light fallback) */
     --bg: var(--raw-bg-light);
@@ -78,6 +83,8 @@
     --accent: var(--raw-accent-light);
     --accent-solid: var(--raw-accent-solid-light);
     --accent-tint: var(--raw-accent-tint-light);
+    --card-highlight: var(--raw-card-highlight-light);
+    --shadow-elevated: var(--raw-shadow-light);
     --ok-ink: var(--raw-ok-ink-light);
     --ok-bg: var(--raw-ok-bg-light);
     --info-ink: var(--raw-info-ink-light);
@@ -100,6 +107,8 @@
       --accent: var(--raw-accent-dark);
       --accent-solid: var(--raw-accent-solid-dark);
       --accent-tint: var(--raw-accent-tint-dark);
+      --card-highlight: var(--raw-card-highlight-dark);
+      --shadow-elevated: var(--raw-shadow-dark);
       --ok-ink: var(--raw-ok-ink-dark);
       --ok-bg: var(--raw-ok-bg-dark);
       --info-ink: var(--raw-info-ink-dark);
@@ -123,6 +132,7 @@
       --accent: light-dark(var(--raw-accent-light), var(--raw-accent-dark));
       --accent-solid: light-dark(var(--raw-accent-solid-light), var(--raw-accent-solid-dark));
       --accent-tint: light-dark(var(--raw-accent-tint-light), var(--raw-accent-tint-dark));
+      --card-highlight: light-dark(var(--raw-card-highlight-light), var(--raw-card-highlight-dark));
       --ok-ink: light-dark(var(--raw-ok-ink-light), var(--raw-ok-ink-dark));
       --ok-bg: light-dark(var(--raw-ok-bg-light), var(--raw-ok-bg-dark));
       --info-ink: light-dark(var(--raw-info-ink-light), var(--raw-info-ink-dark));
@@ -139,10 +149,12 @@
 
     &:has(> head > meta[name="color-scheme"][content="dark"]) {
       color-scheme: dark;
+      --shadow-elevated: var(--raw-shadow-dark);
     }
 
     &:has(> head > meta[name="color-scheme"][content="light"]) {
       color-scheme: light;
+      --shadow-elevated: var(--raw-shadow-light);
     }
   }
 
@@ -160,6 +172,7 @@
       --accent: var(--raw-accent-dark);
       --accent-solid: var(--raw-accent-solid-dark);
       --accent-tint: var(--raw-accent-tint-dark);
+      --card-highlight: var(--raw-card-highlight-dark);
       --ok-ink: var(--raw-ok-ink-dark);
       --ok-bg: var(--raw-ok-bg-dark);
       --info-ink: var(--raw-info-ink-dark);
@@ -183,6 +196,7 @@
       --accent: var(--raw-accent-light);
       --accent-solid: var(--raw-accent-solid-light);
       --accent-tint: var(--raw-accent-tint-light);
+      --card-highlight: var(--raw-card-highlight-light);
       --ok-ink: var(--raw-ok-ink-light);
       --ok-bg: var(--raw-ok-bg-light);
       --info-ink: var(--raw-info-ink-light);
