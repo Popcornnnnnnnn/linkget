@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -796,6 +797,20 @@ def _persist_gdrive_oauth_token(
     )
 
 
+def _open_oauth_browser(url: str) -> bool:
+    if sys.platform == "darwin" and not os.environ.get("BROWSER"):
+        try:
+            subprocess.Popen(
+                ["/usr/bin/open", url],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+        except OSError:
+            pass
+    return bool(webbrowser.open(url))
+
+
 def _run_gdrive_pkce_oauth(
     cfg: gdrive_backup.OAuthClientConfig,
     *,
@@ -806,7 +821,7 @@ def _run_gdrive_pkce_oauth(
 ) -> tuple[gdrive_backup.OAuthToken, dict]:
     """Run loopback PKCE OAuth2 flow, exchange code, and save encrypted token in SecretStore."""
     state = secrets.token_urlsafe(24)
-    browser_opener = open_browser_fn or webbrowser.open
+    browser_opener = open_browser_fn or _open_oauth_browser
     with gdrive_backup.LoopbackOAuthCallbackServer(state) as callback_server:
         pkce = gdrive_backup.build_pkce_auth_request(
             cfg,

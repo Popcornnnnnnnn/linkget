@@ -374,6 +374,8 @@ final class CLIRunner: @unchecked Sendable {
                 }
                 env["LINKGET_NON_INTERACTIVE"] = "1"
                 env["PYTHONUNBUFFERED"] = "1"
+                // Never let an inherited IDE/agent BROWSER hook hijack macOS OAuth browser launches from the GUI app.
+                env.removeValue(forKey: "BROWSER")
                 let cleanProxy = proxyOverride.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleanProxy.isEmpty {
                     env["HTTP_PROXY"] = cleanProxy
