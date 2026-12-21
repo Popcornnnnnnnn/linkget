@@ -372,6 +372,7 @@ type Provider struct {
 	stagingPrefix string
 	userAgent     string
 	webUserAgent  string
+	qrPollTimeout time.Duration
 }
 
 // New constructs a Baidu Netdisk Provider with defaults suitable for production or httptest injection.
@@ -1425,12 +1426,21 @@ func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, er
 		Cookie      string `json:"cookie"`
 		Description string `json:"msg"`
 	}
-	pollCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	pollTimeout := p.qrPollTimeout
+	if pollTimeout <= 0 {
+		pollTimeout = 12 * time.Second
+	}
+	pollCtx, cancel := context.WithTimeout(ctx, pollTimeout)
 	defer cancel()
 	if err := p.doJSON(pollCtx, http.MethodGet, endpoint, nil, "", &resp); err != nil {
 		if ctx.Err() == nil {
 			var netErr net.Error
-			if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			lowerErr := strings.ToLower(err.Error())
+			if errors.Is(pollCtx.Err(), context.DeadlineExceeded) ||
+				errors.Is(err, context.DeadlineExceeded) ||
+				(errors.As(err, &netErr) && netErr.Timeout()) ||
+				strings.Contains(lowerErr, "context deadline exceeded") ||
+				strings.Contains(lowerErr, "client.timeout") {
 				return QRPollResult{Status: QRStatusWaiting, Message: "waiting for scan"}, nil
 			}
 		}

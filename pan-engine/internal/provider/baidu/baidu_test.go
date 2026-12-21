@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"linkget-pan/internal/staging"
 )
@@ -516,5 +517,24 @@ func TestBaiduQRTokenExchangeAndWebLoginStatusAndEncryptedDirectFallback(t *test
 	}
 	if !sawFilemetas.Load() || spec.URL != "https://d.pcs.baidu.com/file/web_staged" || spec.Checksum != "" || spec.ChecksumType != "" {
 		t.Fatalf("unexpected staged spec: %+v", spec)
+	}
+}
+
+func TestPollQRLongPollTimeoutReturnsWaiting(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Simulate Baidu /channel/unicast long-poll holding the connection open past pollCtx timeout.
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	p := New(Config{BaseURL: srv.URL, PassportURL: srv.URL, HTTPClient: srv.Client()})
+	p.qrPollTimeout = 80 * time.Millisecond
+
+	res, err := p.PollQR(context.Background(), QRSession{Sign: "qr-longpoll-sign"})
+	if err != nil {
+		t.Fatalf("expected nil error on long-poll timeout, got %v", err)
+	}
+	if res.Status != QRStatusWaiting {
+		t.Fatalf("expected QRStatusWaiting on long-poll timeout, got %v", res.Status)
 	}
 }
