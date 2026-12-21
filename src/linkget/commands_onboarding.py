@@ -62,7 +62,7 @@ def _build_menubar_bundle(build_script: Path, dest_dir: Path) -> Path:
     lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
     if lines:
         return Path(lines[-1])
-    return dest_dir / "LinkGetMenuBar.app"
+    return dest_dir / "LinkGet.app"
 
 
 def _shared_secret_store() -> secure_store.SecretStore:
@@ -342,12 +342,16 @@ def cmd_install_menubar(argv: list[str]) -> int:
         if raw_dest.is_symlink():
             raise ValueError(f"Refusing symlink destination directory: {raw_dest}")
         dest_dir = raw_dest.resolve()
-        app_path = dest_dir / "LinkGetMenuBar.app"
+        app_path = dest_dir / "LinkGet.app"
+        legacy_app_path = dest_dir / "LinkGetMenuBar.app"
         if app_path.is_symlink():
             raise ValueError(f"Refusing symlink target app bundle: {app_path}")
+        if legacy_app_path.is_symlink():
+            raise ValueError(f"Refusing symlink target app bundle: {legacy_app_path}")
         build_script = _default_menubar_build_script()
         swift_bin = shutil.which("swift")
-        already_exists = app_path.exists()
+        existing_bundle = app_path if app_path.exists() else (legacy_app_path if legacy_app_path.exists() else None)
+        already_exists = existing_bundle is not None
 
         if args.dry_run:
             payload = {
@@ -380,7 +384,7 @@ def cmd_install_menubar(argv: list[str]) -> int:
             raise RuntimeError("LinkGetMenuBar.app is supported on macOS only.")
         if already_exists:
             raise ValueError(
-                f"Existing bundle preserved at {app_path}; remove or move it first, or pass a different --dest."
+                f"Existing bundle preserved at {existing_bundle}; remove or move it first, or pass a different --dest."
             )
         if not build_script.is_file():
             raise FileNotFoundError(f"MenuBar build script not found: {build_script}")

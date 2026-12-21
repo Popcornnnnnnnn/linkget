@@ -709,6 +709,12 @@ def locate_pan_binary(
     if which_bin:
         candidates.append(Path(which_bin))
     candidates.append(default_pan_binary_cache_path())
+    if sys.platform == "darwin":
+        candidates.extend([
+            Path.home() / "Library" / "Application Support" / "linkget" / "bin" / "linkget-pan",
+            Path("/Applications/LinkGet.app/Contents/Resources/bin/linkget-pan"),
+            Path.home() / "Applications" / "LinkGet.app" / "Contents" / "Resources" / "bin" / "linkget-pan",
+        ])
 
     for cand in candidates:
         if cand.is_file() and os.access(cand, os.X_OK):

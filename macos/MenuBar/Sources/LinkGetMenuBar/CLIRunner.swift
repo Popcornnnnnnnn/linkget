@@ -457,6 +457,12 @@ final class CLIRunner: @unchecked Sendable {
                 }
                 env["LINKGET_NON_INTERACTIVE"] = "1"
                 env["PYTHONUNBUFFERED"] = "1"
+                // Prefer the bundled Go pan-engine inside LinkGet.app/Contents/Resources/bin/linkget-pan when present.
+                if (env["LINKGET_PAN_BIN"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   let bundledPan = Bundle.main.resourceURL?.appendingPathComponent("bin/linkget-pan").path,
+                   FileManager.default.isExecutableFile(atPath: bundledPan) {
+                    env["LINKGET_PAN_BIN"] = bundledPan
+                }
                 // Never let an inherited IDE/agent BROWSER hook hijack macOS OAuth browser launches from the GUI app.
                 env.removeValue(forKey: "BROWSER")
                 Self.applyProxyEnvironment(to: &env, proxyOverride: proxyOverride)

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+import platform
 import plistlib
 import shutil
 import subprocess
@@ -186,15 +188,29 @@ def generate_app_icon(destination_icns: Path) -> None:
         _run(["/usr/bin/iconutil", "-c", "icns", str(iconset_dir), "-o", str(destination_icns)])
 
 
-def build_bundle(output_dir: Path, *, create_dmg: bool = False) -> Path:
+def build_bundle(
+    output_dir: Path,
+    *,
+    create_dmg: bool = False,
+    create_zip: bool = False,
+    bundle_pan: Path | None = None,
+    with_pan: bool = False,
+    arch: str | None = None,
+) -> Path:
     output_dir = output_dir.expanduser().resolve()
     app_bundle = output_dir / "LinkGet.app"
     if app_bundle.exists():
         raise ValueError(f"Output app bundle already exists (preserving it): {app_bundle}")
 
-    _run(["swift", "build", "-c", "release"], cwd=ROOT)
+    swift_cmd = ["swift", "build", "-c", "release"]
+    if arch == "universal":
+        swift_cmd.extend(["--arch", "arm64", "--arch", "x86_64"])
+    elif arch in ("arm64", "x86_64"):
+        swift_cmd.extend(["--arch", arch])
+
+    _run(swift_cmd, cwd=ROOT)
     bin_dir_proc = subprocess.run(
-        ["swift", "build", "-c", "release", "--show-bin-path"],
+        [*swift_cmd, "--show-bin-path"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -212,6 +228,47 @@ def build_bundle(output_dir: Path, *, create_dmg: bool = False) -> Path:
     binary_dst = macos_dir / "LinkGetMenuBar"
     shutil.copy2(binary_src, binary_dst)
     binary_dst.chmod(0o755)
+
+    # Optionally bundle precompiled (or freshly built) Go `linkget-pan` inside Resources/bin/
+    pan_dst = resources_dir / "bin" / "linkget-pan"
+    if bundle_pan is not None:
+        pan_src = bundle_pan.expanduser().resolve()
+        if not pan_src.is_file():
+            raise FileNotFoundError(f"Requested --bundle-pan binary not found: {pan_src}")
+        pan_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pan_src, pan_dst)
+        pan_dst.chmod(0o755)
+    elif with_pan:
+        pan_src_dir = REPO_ROOT / "pan-engine"
+        if not (pan_src_dir / "go.mod").is_file():
+            raise FileNotFoundError(f"pan-engine/go.mod not found under {pan_src_dir}")
+        go_bin = shutil.which("go")
+        if not go_bin:
+            raise FileNotFoundError("go toolchain not found in PATH for --with-pan")
+        pan_dst.parent.mkdir(parents=True, exist_ok=True)
+        go_env = dict(os.environ)
+        go_env["CGO_ENABLED"] = "0"
+        go_env["GOOS"] = "darwin"
+        if arch in ("arm64", "x86_64"):
+            go_env["GOARCH"] = "arm64" if arch == "arm64" else "amd64"
+        subprocess.run(
+            [
+                go_bin,
+                "build",
+                "-tags",
+                "nowebtorrent,purego_utp,nosqlite",
+                "-ldflags",
+                "-s -w",
+                "-o",
+                str(pan_dst),
+                "./cmd/linkget-pan",
+            ],
+            cwd=str(pan_src_dir),
+            env=go_env,
+            stdout=sys.stderr,
+            check=True,
+        )
+        pan_dst.chmod(0o755)
 
     generate_app_icon(resources_dir / "AppIcon.icns")
 
@@ -232,11 +289,22 @@ def build_bundle(output_dir: Path, *, create_dmg: bool = False) -> Path:
     }
     _write_plist(app_bundle / "Contents" / "Info.plist", info_plist)
 
-    _run(["/usr/bin/codesign", "--force", "--sign", "-", str(app_bundle)])
+    if pan_dst.is_file():
+        _run(["/usr/bin/codesign", "--force", "--sign", "-", str(pan_dst)])
+    _run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(app_bundle)])
     _run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app_bundle)])
 
+    arch_label = arch or ("arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64")
+
+    if create_zip:
+        zip_path = output_dir / f"LinkGet-macOS-{arch_label}.app.zip"
+        if zip_path.exists():
+            raise ValueError(f"Output ZIP already exists (preserving it): {zip_path}")
+        _run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app_bundle), str(zip_path)])
+        print(f"ZIP created: {zip_path}", file=sys.stderr)
+
     if create_dmg:
-        dmg_path = output_dir / "LinkGet-macOS.dmg"
+        dmg_path = output_dir / f"LinkGet-macOS-{arch_label}.dmg"
         if dmg_path.exists():
             raise ValueError(f"Output DMG already exists (preserving it): {dmg_path}")
         with tempfile.TemporaryDirectory(prefix="linkget-dmg-stage-") as stage:
@@ -258,11 +326,22 @@ def build_bundle(output_dir: Path, *, create_dmg: bool = False) -> Path:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build ad-hoc signed LinkGet.app (and optional LinkGet-macOS.dmg).")
+    parser = argparse.ArgumentParser(description="Build ad-hoc signed LinkGet.app (and optional DMG/ZIP).")
     parser.add_argument("output", type=Path, help="Output directory where LinkGet.app will be created.")
-    parser.add_argument("--dmg", action="store_true", help="Also package LinkGet-macOS.dmg via hdiutil.")
+    parser.add_argument("--dmg", action="store_true", help="Also package LinkGet-macOS-<arch>.dmg via hdiutil.")
+    parser.add_argument("--zip", action="store_true", help="Also package LinkGet-macOS-<arch>.app.zip via ditto.")
+    parser.add_argument("--bundle-pan", type=Path, default=None, help="Embed an existing linkget-pan binary into Contents/Resources/bin/linkget-pan.")
+    parser.add_argument("--with-pan", action="store_true", help="Compile pan-engine/cmd/linkget-pan and embed it inside LinkGet.app.")
+    parser.add_argument("--arch", choices=("arm64", "x86_64", "universal"), default=None, help="Target macOS architecture (default: host arch).")
     args = parser.parse_args()
-    app_path = build_bundle(args.output, create_dmg=bool(args.dmg))
+    app_path = build_bundle(
+        args.output,
+        create_dmg=bool(args.dmg),
+        create_zip=bool(args.zip),
+        bundle_pan=args.bundle_pan,
+        with_pan=bool(args.with_pan),
+        arch=args.arch,
+    )
     print(app_path)
 
 

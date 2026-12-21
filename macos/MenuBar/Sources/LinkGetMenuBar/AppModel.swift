@@ -2249,13 +2249,25 @@ final class AppModel: ObservableObject {
         model.cliLoadState = .ready
         model.doctorLoadState = .ready
 
-        model.urlInput = "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"
-        model.state.recordClipboardDetection(DetectedLink(
-            url: "https://pan.baidu.com/s/1LinearDesignDemo?pwd=lg26",
-            kind: .panShare,
-            site: "Baidu Pan",
-            passcode: "lg26"
-        ))
+        let samplePrimaryURL = zh
+            ? "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"
+            : "https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PLcraft2026&index=2"
+        let sampleSite = zh ? "Bilibili" : "YouTube"
+        model.urlInput = samplePrimaryURL
+        if zh {
+            model.state.recordClipboardDetection(DetectedLink(
+                url: "https://pan.baidu.com/s/1LinearDesignDemo?pwd=lg26",
+                kind: .panShare,
+                site: "Baidu Pan",
+                passcode: "lg26"
+            ))
+        } else {
+            model.state.recordClipboardDetection(DetectedLink(
+                url: "https://x.com/systems_weekly/article/2026-local-first",
+                kind: .socialMedia,
+                site: "X"
+            ))
+        }
 
         // 1. Real Python `inspect --json` (nested `metadata`) + `list --json` fixtures
         let inspectTitle = zh
@@ -2266,8 +2278,8 @@ final class AppModel: ObservableObject {
         {
           "schema_version": "1",
           "ok": true,
-          "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
-          "site": "Bilibili",
+          "url": "\(samplePrimaryURL)",
+          "site": "\(sampleSite)",
           "kind": "video",
           "probe_status": "probed_metadata",
           "metadata": {
@@ -2299,18 +2311,18 @@ final class AppModel: ObservableObject {
           "schema_version": "1",
           "ok": true,
           "command": "list",
-          "site": "Bilibili",
+          "site": "\(sampleSite)",
           "kind": "collection",
           "title": "\(zh ? "macOS 桌面工程系列" : "macOS Desktop Engineering Series")",
-          "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
+          "url": "\(samplePrimaryURL)",
           "current_index": 2,
           "total_count": 4,
           "filtered_count": 4,
           "items": [
-            {"index": 1, "title": "\(zh ? "01. 异步进程管理与取消信号处理" : "01. Async Subprocess Cancellation")", "duration_seconds": 860, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=1"},
-            {"index": 2, "title": "\(zh ? "02. 本地优先状态同步与持久化实践" : "02. Local-First State & Persistence")", "duration_seconds": 1122, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"},
-            {"index": 3, "title": "\(zh ? "03. 菜单栏双形态窗口与全局快捷键" : "03. Dual-Form Menu Bar & Hotkeys")", "duration_seconds": 1275, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=3"},
-            {"index": 4, "title": "\(zh ? "04. 钥匙串安全与二维码识别实战" : "04. Keychain Security & Vision QR")", "duration_seconds": 968, "url": "https://www.bilibili.com/video/BV1xx411c7mD/?p=4"}
+            {"index": 1, "title": "\(zh ? "01. 异步进程管理与取消信号处理" : "01. Async Subprocess Cancellation")", "duration_seconds": 860, "url": "\(zh ? "https://www.bilibili.com/video/BV1xx411c7mD/?p=1" : "https://www.youtube.com/watch?v=aqz-KE-bpKQ&index=1")"},
+            {"index": 2, "title": "\(zh ? "02. 本地优先状态同步与持久化实践" : "02. Local-First State & Persistence")", "duration_seconds": 1122, "url": "\(samplePrimaryURL)"},
+            {"index": 3, "title": "\(zh ? "03. 菜单栏双形态窗口与全局快捷键" : "03. Dual-Form Menu Bar & Hotkeys")", "duration_seconds": 1275, "url": "\(zh ? "https://www.bilibili.com/video/BV1xx411c7mD/?p=3" : "https://www.youtube.com/watch?v=aqz-KE-bpKQ&index=3")"},
+            {"index": 4, "title": "\(zh ? "04. 钥匙串安全与二维码识别实战" : "04. Keychain Security & Vision QR")", "duration_seconds": 968, "url": "\(zh ? "https://www.bilibili.com/video/BV1xx411c7mD/?p=4" : "https://www.youtube.com/watch?v=aqz-KE-bpKQ&index=4")"}
           ]
         }
         """.data(using: .utf8)!
@@ -2332,16 +2344,16 @@ final class AppModel: ObservableObject {
         model.state.replaceTasks([
             DownloadTaskItem(
                 id: "t-run-1",
-                url: "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
+                url: samplePrimaryURL,
                 title: zh ? "02. 本地优先状态同步与持久化实践 (4K HDR)" : "02. Local-First State & Persistence (4K HDR)",
-                site: "Bilibili",
+                site: sampleSite,
                 mode: .video,
                 status: .running,
                 progress: 0.68,
                 speedText: "18.4 MB/s",
                 etaText: "00:09",
                 sizeText: "280.7 / 412.8 MB",
-                replayArguments: ["--as", "video", "--photos", "--quality", "4k-hdr", "--", "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"],
+                replayArguments: ["--as", "video", "--photos", "--quality", "4k-hdr", "--", samplePrimaryURL],
                 destinationLabel: zh ? "Apple 照片" : "Apple Photos",
                 scopeSummary: "4K UHD"
             ),
@@ -2363,15 +2375,15 @@ final class AppModel: ObservableObject {
             ),
             DownloadTaskItem(
                 id: "t-fail-1",
-                url: "https://weixin.qq.com/sph/AbCdEf987654",
-                title: zh ? "微信视频号：独立开发者访谈实录" : "WeChat Channels: Indie Builder Interview",
-                site: "WeChat Channels",
-                mode: .video,
+                url: zh ? "https://weixin.qq.com/sph/AbCdEf987654" : "https://www.instagram.com/p/C9localFirstDemo/",
+                title: zh ? "微信视频号：独立开发者访谈实录" : "Instagram Carousel: Studio Setup & Shots",
+                site: zh ? "WeChat Channels" : "Instagram",
+                mode: zh ? .video : .photo,
                 status: .failed,
                 progress: 0.0,
-                errorMessage: "weixin hy_token missing",
-                diagnosisCode: "weixin_hy_token_missing",
-                replayArguments: ["--as", "video", "--photos", "--", "https://weixin.qq.com/sph/AbCdEf987654"],
+                errorMessage: zh ? "weixin hy_token missing" : "session login required",
+                diagnosisCode: zh ? "weixin_hy_token_missing" : "generic_login_required_or_expired",
+                replayArguments: ["--as", zh ? "video" : "photo", "--photos", "--", zh ? "https://weixin.qq.com/sph/AbCdEf987654" : "https://www.instagram.com/p/C9localFirstDemo/"],
                 destinationLabel: zh ? "Apple 照片" : "Apple Photos",
                 scopeSummary: zh ? "最高画质" : "Best"
             ),

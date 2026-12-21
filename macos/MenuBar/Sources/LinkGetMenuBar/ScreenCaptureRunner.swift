@@ -74,11 +74,11 @@ enum ScreenCaptureRunner {
         // 01. Popover (active queue + URL token + clipboard banner)
         let popModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
         popModel.showAdvancedOptions = false
-        save("01-popover.png", width: 400, view: PopoverView(model: popModel, forcedPalette: primaryPalette))
+        save("01-popover.png", width: 360, view: PopoverView(model: popModel, forcedPalette: primaryPalette))
 
         // 02. Popover Empty
         let popEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
-        save("02-popover-empty.png", width: 400, view: PopoverView(model: popEmpty, forcedPalette: primaryPalette))
+        save("02-popover-empty.png", width: 360, view: PopoverView(model: popEmpty, forcedPalette: primaryPalette))
 
         // 03. Popover Error + Failed Queue Item
         let popErrModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
@@ -99,7 +99,7 @@ enum ScreenCaptureRunner {
                 diagnosisCode: "weixin_hy_token_missing"
             )
         ])
-        save("03-popover-error-queue.png", width: 400, view: PopoverView(model: popErrModel, forcedPalette: primaryPalette))
+        save("03-popover-error-queue.png", width: 360, view: PopoverView(model: popErrModel, forcedPalette: primaryPalette))
 
         // 04. Workspace Inbox (driven by real inspect + list CLI JSON fixtures)
         let inboxModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
@@ -279,6 +279,7 @@ enum ScreenCaptureRunner {
         hostingView.layoutSubtreeIfNeeded()
 
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        window.makeFirstResponder(nil)
         hostingView.layoutSubtreeIfNeeded()
 
         let scale = 2

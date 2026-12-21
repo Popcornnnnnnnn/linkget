@@ -21,8 +21,8 @@
   <meta name="twitter:image" content="https://linkget.popcornnn.xyz/assets/og-linkget.png">
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <link rel="stylesheet" href="./styles/tokens.css">
-  <link rel="stylesheet" href="./styles/main.css?v=0.4.1-1">
-  <script type="module" src="./scripts/main.js?v=0.4.1-1"></script>
+  <link rel="stylesheet" href="./styles/main.css?v=0.4.1-2">
+  <script type="module" src="./scripts/main.js?v=0.4.1-2"></script>
 </head>
 <body>
   <a class="skip-link visually-hidden" href="#main-content" data-i18n="nav.skip">Skip to main content</a>
@@ -37,6 +37,7 @@
       </a>
 
       <nav class="primary-nav" aria-label="Primary">
+        <a href="#showcase" data-i18n="nav.showcase">App</a>
         <a href="#surfaces" data-i18n="nav.trident">Trident</a>
         <a href="#router" data-i18n="nav.router">Router</a>
         <a href="#demos" data-i18n="nav.demos">Demos</a>
@@ -91,7 +92,7 @@
           <div class="highlight-strip">
             <div class="highlight-item">
               <strong data-i18n="hl.h1Title">1. macOS Menu Bar App</strong>
-              <span data-i18n="hl.h1Sub">Linear-style workspace · QR login · 1-click MCP</span>
+              <span data-i18n="hl.h1Sub">Native popover &amp; workspace · QR login · 1-click MCP</span>
             </div>
             <div class="highlight-item">
               <strong data-i18n="hl.h2Title">2. CLI &amp; Dark TUI</strong>
@@ -111,7 +112,7 @@
         <aside class="flow-card" aria-label="LinkGet Trident Architecture overview">
           <div class="flow-step is-primary">
             <div class="flow-kicker" data-i18n="flow.k1">01 · macOS Menu Bar App (Primary Entry)</div>
-            <p data-i18n="flow.v1">Lightweight menu bar popover + on-demand Linear-style workspace with clipboard watcher, drag-and-drop, visual QR login, zero-F12 WeChat Channels, human error diagnosis, and 1-click MCP copy.</p>
+            <p data-i18n="flow.v1">Lightweight native menu bar popover + on-demand workspace with clipboard watcher, drag-and-drop, visual QR login, zero-F12 WeChat Channels, human error diagnosis, and 1-click MCP copy.</p>
           </div>
           <div class="flow-arrow" aria-hidden="true">↓</div>
           <div class="flow-step">
@@ -124,6 +125,104 @@
             <p data-i18n="flow.v3">Zero-dependency stdio JSON-RPC 2.0 MCP server for AI agents, plus byte-verified Apple Photos imports, Obsidian Markdown archives, and optional Google Drive backup.</p>
           </div>
         </aside>
+      </div>
+    </section>
+
+    <section class="section" id="showcase">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="showcase.heading">Native macOS Menu Bar &amp; Workspace</h2>
+          <p data-i18n="showcase.sub">
+            Real 2× Retina captures of LinkGet.app — staying quietly in your menu bar for instant link capture, expanding on demand for format inspection, offline reading, and 1-click MCP setup. Automatically adapts to your language and light/dark theme.
+          </p>
+        </div>
+
+        <div class="tabs-widget showcase-widget" data-tabs-widget="showcase">
+          <div class="tablist-scroll" role="tablist" focusgroup="tablist nomemory" aria-label="LinkGet macOS app views">
+            <button type="button" class="tab-btn" role="tab" id="show-tab-dual" aria-controls="show-panel-dual" aria-selected="true" tabindex="0" focusgroupstart data-i18n="showcase.tDual">Menu Bar + Inbox</button>
+            <button type="button" class="tab-btn" role="tab" id="show-tab-library" aria-controls="show-panel-library" aria-selected="false" tabindex="-1" data-i18n="showcase.tLibrary">Library &amp; AI Reader</button>
+            <button type="button" class="tab-btn" role="tab" id="show-tab-mcp" aria-controls="show-panel-mcp" aria-selected="false" tabindex="-1" data-i18n="showcase.tMcp">20-Tool MCP Hub</button>
+          </div>
+
+          <div id="show-panel-dual" role="tabpanel" aria-labelledby="show-tab-dual" tabindex="0">
+            <div class="showcase-dual-stage">
+              <figure class="showcase-frame is-workspace">
+                <div class="showcase-chrome">
+                  <span class="traffic-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                  <span class="showcase-chrome-title" data-i18n="showcase.cInboxTitle">LinkGet · Inbox &amp; Format Inspector</span>
+                  <span class="showcase-chrome-meta">macOS 13+ · SwiftUI</span>
+                </div>
+                <img
+                  src="./assets/showcase/inbox-en-light.webp"
+                  data-showcase="inbox"
+                  data-alt-key="showcase.altInbox"
+                  alt="LinkGet macOS workspace showing 4K HDR format selection, Apple Photos routing, and live download queue"
+                  width="1880"
+                  height="1280"
+                  loading="eager"
+                >
+                <figcaption class="showcase-caption" data-i18n="showcase.cInboxDesc">Inspect 4K HDR formats, pick gallery items or multi-part episodes, and watch live download progress in one focused window.</figcaption>
+              </figure>
+
+              <figure class="showcase-frame is-popover">
+                <div class="showcase-chrome is-compact">
+                  <span class="showcase-chrome-title" data-i18n="showcase.cPopTitle">Menu Bar Popover</span>
+                  <span class="showcase-chrome-meta">⌥⌘L</span>
+                </div>
+                <img
+                  src="./assets/showcase/popover-en-light.webp"
+                  data-showcase="popover"
+                  data-alt-key="showcase.altPopover"
+                  alt="LinkGet menu bar popover with instant URL paste, clipboard detection, inline Photos/Folder options, and live queue"
+                  width="720"
+                  height="836"
+                  loading="eager"
+                >
+                <figcaption class="showcase-caption" data-i18n="showcase.cPopDesc">Zero-clutter menu bar entry: paste or press Enter to save straight to Apple Photos or a folder.</figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <div id="show-panel-library" role="tabpanel" aria-labelledby="show-tab-library" hidden="until-found">
+            <figure class="showcase-frame is-full">
+              <div class="showcase-chrome">
+                <span class="traffic-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                <span class="showcase-chrome-title" data-i18n="showcase.cLibraryTitle">LinkGet · Local Library &amp; Offline AI Reader</span>
+                <span class="showcase-chrome-meta">SQLite FTS5 · Whisper · Vision OCR</span>
+              </div>
+              <img
+                src="./assets/showcase/library-en-light.webp"
+                data-showcase="library"
+                data-alt-key="showcase.altLibrary"
+                alt="LinkGet offline library showing full-text search, saved X Articles, Markdown preview, and AI summary"
+                width="1880"
+                height="1280"
+                loading="lazy"
+              >
+              <figcaption class="showcase-caption" data-i18n="showcase.cLibraryDesc">Search every archived post, article, transcript, and video note offline with instant SQLite FTS5 and rendered Markdown.</figcaption>
+            </figure>
+          </div>
+
+          <div id="show-panel-mcp" role="tabpanel" aria-labelledby="show-tab-mcp" hidden="until-found">
+            <figure class="showcase-frame is-full">
+              <div class="showcase-chrome">
+                <span class="traffic-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                <span class="showcase-chrome-title" data-i18n="showcase.cMcpTitle">LinkGet · 20-Tool Native MCP Hub</span>
+                <span class="showcase-chrome-meta">Claude Desktop · Cursor · Codex · T3 Code</span>
+              </div>
+              <img
+                src="./assets/showcase/mcp-en-light.webp"
+                data-showcase="mcp"
+                data-alt-key="showcase.altMcp"
+                alt="LinkGet MCP Hub with 1-click client configuration copy and 20 categorized native agent tools"
+                width="1880"
+                height="1280"
+                loading="lazy"
+              >
+              <figcaption class="showcase-caption" data-i18n="showcase.cMcpDesc">Copy ready-to-paste stdio MCP config for Claude Desktop, Cursor, Codex, or T3 Code and browse all 20 built-in tools.</figcaption>
+            </figure>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -147,8 +246,8 @@
             <div class="surface-grid">
               <article class="feature-card">
                 <span class="feature-tag" data-i18n="surf.tagPrimary">PRIMARY ENTRY · macOS 13+</span>
-                <h3 data-i18n="surf.mb1Title">Menu Bar + Linear-Style Workspace</h3>
-                <p data-i18n="surf.mb1Desc">Native SwiftUI LSUIElement app stays quietly in your menu bar and expands into a focused Linear-style workspace whenever you manage queues, history, or presets.</p>
+                <h3 data-i18n="surf.mb1Title">Menu Bar + Native Workspace</h3>
+                <p data-i18n="surf.mb1Desc">Native SwiftUI LSUIElement app stays quietly in your menu bar and expands into a focused native workspace whenever you manage queues, history, or presets.</p>
                 <code class="cmd-inline">linkget install-menubar</code>
               </article>
 

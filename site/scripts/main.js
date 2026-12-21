@@ -158,6 +158,7 @@ const I18N = {
   en: {
     'meta.title': 'LinkGet — Local-First macOS Menu Bar App, CLI/TUI & 20-Tool MCP Workstation',
     'nav.skip': 'Skip to main content',
+    'nav.showcase': 'App',
     'nav.trident': 'Trident',
     'nav.router': 'Router',
     'nav.demos': 'Demos',
@@ -179,7 +180,7 @@ const I18N = {
     'hero.ctaRepo': 'GitHub Repo',
     'hero.ctaRelease': 'Releases',
     'hl.h1Title': '1. macOS Menu Bar App',
-    'hl.h1Sub': 'Linear-style workspace · QR login · 1-click MCP',
+    'hl.h1Sub': 'Native popover & workspace · QR login · 1-click MCP',
     'hl.h2Title': '2. CLI & Dark TUI',
     'hl.h2Sub': 'FastDL · Sniffer · Live · Danmaku · FTS5',
     'hl.h3Title': '3. Native MCP (20 Tools)',
@@ -187,11 +188,28 @@ const I18N = {
     'hl.h4Title': 'Go pan-engine & AI Read',
     'hl.h4Sub': '5 clouds · BT · TG · Whisper ASR · Vision OCR',
     'flow.k1': '01 · macOS Menu Bar App (Primary Entry)',
-    'flow.v1': 'Lightweight menu bar popover + on-demand Linear-style workspace with clipboard watcher, drag-and-drop, visual QR login, zero-F12 WeChat Channels, human error diagnosis, and 1-click MCP copy.',
+    'flow.v1': 'Lightweight native menu bar popover + on-demand workspace with clipboard watcher, drag-and-drop, visual QR login, zero-F12 WeChat Channels, human error diagnosis, and 1-click MCP copy.',
     'flow.k2': '02 · CLI, Dark TUI & Go pan-engine',
     'flow.v2': 'Segmented FastDL, Bilibili PCDN avoidance, web sniffer, live recording, danmaku/comments, offline articles, Whisper/Vision reading, SQLite FTS5, Keychain AES-GCM, plus Baidu/Quark/123/Mega/PikPak, BT & TG.',
     'flow.k3': '03 · 20-Tool Native MCP & Verified Output',
     'flow.v3': 'Zero-dependency stdio JSON-RPC 2.0 MCP server for AI agents, plus byte-verified Apple Photos imports, Obsidian Markdown archives, and optional Google Drive backup.',
+    'showcase.heading': 'Native macOS Menu Bar & Workspace',
+    'showcase.sub': 'Real 2× Retina captures of LinkGet.app — staying quietly in your menu bar for instant link capture, expanding on demand for format inspection, offline reading, and 1-click MCP setup. Automatically adapts to your language and light/dark theme.',
+    'showcase.tDual': 'Menu Bar + Inbox',
+    'showcase.tLibrary': 'Library & AI Reader',
+    'showcase.tMcp': '20-Tool MCP Hub',
+    'showcase.cInboxTitle': 'LinkGet · Inbox & Format Inspector',
+    'showcase.cInboxDesc': 'Inspect 4K HDR formats, pick gallery items or multi-part episodes, and watch live download progress in one focused window.',
+    'showcase.cPopTitle': 'Menu Bar Popover',
+    'showcase.cPopDesc': 'Zero-clutter menu bar entry: paste or press Enter to save straight to Apple Photos or a folder.',
+    'showcase.cLibraryTitle': 'LinkGet · Local Library & Offline AI Reader',
+    'showcase.cLibraryDesc': 'Search every archived post, article, transcript, and video note offline with instant SQLite FTS5 and rendered Markdown.',
+    'showcase.cMcpTitle': 'LinkGet · 20-Tool Native MCP Hub',
+    'showcase.cMcpDesc': 'Copy ready-to-paste stdio MCP config for Claude Desktop, Cursor, Codex, or T3 Code and browse all 20 built-in tools.',
+    'showcase.altInbox': 'LinkGet macOS workspace showing 4K HDR format selection, Apple Photos routing, and live download queue',
+    'showcase.altPopover': 'LinkGet menu bar popover with instant URL paste, clipboard detection, inline Photos/Folder options, and live queue',
+    'showcase.altLibrary': 'LinkGet offline library showing full-text search, saved X Articles, Markdown preview, and AI summary',
+    'showcase.altMcp': 'LinkGet MCP Hub with 1-click client configuration copy and 20 categorized native agent tools',
     'surfaces.heading': 'The Trident Architecture',
     'surfaces.sub': 'Three first-class surfaces powered by one local-first engine: native macOS Menu Bar App for everyone, CLI & Dark TUI for power users, and a 20-tool MCP server built as an AI-era moat.',
     'surfaces.tMenu': '1. macOS Menu Bar App',
@@ -201,8 +219,8 @@ const I18N = {
     'surf.tagCapture': 'CAPTURE & VISION QR',
     'surf.tagLogin': 'ZERO-F12 & DIAGNOSIS',
     'surf.tagMcpCopy': '1-CLICK AGENT BRIDGE',
-    'surf.mb1Title': 'Menu Bar + Linear-Style Workspace',
-    'surf.mb1Desc': 'Native SwiftUI LSUIElement app stays quietly in your menu bar and expands into a focused Linear-style workspace whenever you manage queues, history, or presets.',
+    'surf.mb1Title': 'Menu Bar + Native Workspace',
+    'surf.mb1Desc': 'Native SwiftUI LSUIElement app stays quietly in your menu bar and expands into a focused native workspace whenever you manage queues, history, or presets.',
     'surf.mb2Title': 'Clipboard, Drag-Drop & Visual QR',
     'surf.mb2Desc': 'Auto-detects social links, WeChat Channels, magnets, and cloud shares (with passcodes), accepts drag-and-drop URLs/files, and decodes clipboard QR codes with Apple Vision.',
     'surf.mb3Title': 'Visual QR Login & Human Error Diagnosis',
@@ -356,6 +374,7 @@ const I18N = {
   'zh-Hans': {
     'meta.title': 'LinkGet — 本地优先 macOS 菜单栏应用、CLI/暗色 TUI 与 20 工具 MCP 工作台',
     'nav.skip': '跳到正文',
+    'nav.showcase': '原生界面',
     'nav.trident': '三叉戟架构',
     'nav.router': '命令路由',
     'nav.demos': '实际录屏',
@@ -377,7 +396,7 @@ const I18N = {
     'hero.ctaRepo': 'GitHub 仓库',
     'hero.ctaRelease': '版本发布',
     'hl.h1Title': '1. macOS 菜单栏应用',
-    'hl.h1Sub': 'Linear 风格工作台 · 扫码登录 · 一键复制 MCP',
+    'hl.h1Sub': '原生弹窗与工作台 · 扫码登录 · 一键复制 MCP',
     'hl.h2Title': '2. CLI 与暗色 TUI',
     'hl.h2Sub': '多线程提速 · 嗅探 · 录播 · 弹幕 · FTS5',
     'hl.h3Title': '3. 原生 MCP（20 工具）',
@@ -385,11 +404,28 @@ const I18N = {
     'hl.h4Title': 'Go pan-engine 与 AI 阅读',
     'hl.h4Sub': '五大网盘 · BT · TG · Whisper 语音 · Vision OCR',
     'flow.k1': '01 · macOS 菜单栏应用（全民主力入口）',
-    'flow.v1': '轻量菜单栏弹窗 + 按需展开的 Linear 风格工作台：剪贴板监听、拖放链接、可视化扫码、零 F12 微信视频号、人话错误诊断与一键复制 MCP 配置。',
+    'flow.v1': '轻量原生菜单栏弹窗 + 按需展开的工作台：剪贴板监听、拖放链接、可视化扫码、零 F12 微信视频号、人话错误诊断与一键复制 MCP 配置。',
     'flow.k2': '02 · CLI、暗色 TUI 与 Go pan-engine',
     'flow.v2': '多分片高速下载、B 站避开 PCDN、网页流嗅探、直播录制、弹幕与评论、离线长文、Whisper/Vision 阅读、SQLite FTS5、钥匙串加密，以及百度/夸克/123/Mega/PikPak、BT 与 TG。',
     'flow.k3': '03 · 20 工具原生 MCP 与校验输出',
     'flow.v3': '零外部依赖 stdio JSON-RPC 2.0 MCP 服务直接赋能 AI Agent，并保证 Apple 照片字节级校验、Obsidian 离线归档与可选 Google Drive 备份。',
+    'showcase.heading': '原生 macOS 菜单栏与工作台实拍',
+    'showcase.sub': 'LinkGet.app 2× Retina 真机实拍：平时安静常驻菜单栏一键保存链接，按需展开工作台管理画质、离线阅读库与 20 工具 MCP 配置，并自动跟随当前语言与深浅色主题切换。',
+    'showcase.tDual': '菜单栏 + 收件箱',
+    'showcase.tLibrary': '媒体库与 AI 阅读',
+    'showcase.tMcp': '20 工具 MCP 中心',
+    'showcase.cInboxTitle': 'LinkGet · 收件箱与画质解析',
+    'showcase.cInboxDesc': '一键解析 4K HDR 画质、勾选图集或合集分 P，并在同一视窗内实时掌控下载进度。',
+    'showcase.cPopTitle': '菜单栏极速弹窗',
+    'showcase.cPopDesc': '零多余干扰的菜单栏入口：粘贴链接回车即存至 Apple 照片或指定本地文件夹。',
+    'showcase.cLibraryTitle': 'LinkGet · 本地媒体库与离线 AI 阅读',
+    'showcase.cLibraryDesc': '本地 SQLite FTS5 毫秒级全文检索已归档长文、语音转录与视频笔记，内置 Markdown 阅读视图。',
+    'showcase.cMcpTitle': 'LinkGet · 20 工具原生 MCP 中心',
+    'showcase.cMcpDesc': '一键复制适配 Claude Desktop、Cursor、Codex、T3 Code 的标准 stdio MCP 配置，随时查阅全部 20 个工具。',
+    'showcase.altInbox': 'LinkGet macOS 工作台实拍：4K HDR 画质选择、Apple 照片目标切换与实时下载队列',
+    'showcase.altPopover': 'LinkGet 菜单栏弹窗实拍：粘贴链接、剪贴板自动识别、行内保存目标选择与实时队列',
+    'showcase.altLibrary': 'LinkGet 本地媒体库实拍：全文检索、离线长文归档、Markdown 预览与 AI 摘要',
+    'showcase.altMcp': 'LinkGet MCP 中心实拍：一键复制客户端配置与 20 个分组原生工具总览',
     'surfaces.heading': '三叉戟架构（Trident Architecture）',
     'surfaces.sub': '三大一等公民入口共享同一套本地引擎：面向所有 macOS 用户的菜单栏应用、面向极客的 CLI 与暗色 TUI，以及面向 AI 时代的 20 工具原生 MCP 护城河。',
     'surfaces.tMenu': '1. macOS 菜单栏应用',
@@ -399,8 +435,8 @@ const I18N = {
     'surf.tagCapture': '零门槛捕获与 Vision 二维码',
     'surf.tagLogin': '零 F12 与人话诊断',
     'surf.tagMcpCopy': '一键接入 AI Agent',
-    'surf.mb1Title': '菜单栏常驻 + Linear 风格工作台',
-    'surf.mb1Desc': '原生 SwiftUI（LSUIElement）常驻菜单栏不占程序坞，需要管理队列、历史或参数时一键展开精密的 Linear 风格工作台。',
+    'surf.mb1Title': '菜单栏常驻 + 原生工作台',
+    'surf.mb1Desc': '原生 SwiftUI（LSUIElement）常驻菜单栏不占程序坞，需要管理队列、历史或参数时一键展开简洁的原生工作台。',
     'surf.mb2Title': '剪贴板监听、拖放与 Vision 扫码',
     'surf.mb2Desc': '自动识别社媒分享、微信视频号、磁力与带提取码的网盘链接，支持直接拖放 URL/文件，并可一键调用 Apple Vision 解析剪贴板二维码。',
     'surf.mb3Title': '可视化扫码登录与人话错误诊断',
@@ -837,6 +873,32 @@ function initRouter() {
   syncRouterButtons();
 }
 
+function getRenderedTheme() {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta && (meta.content === 'dark' || meta.content === 'light')) {
+    return meta.content;
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function syncShowcaseAssets() {
+  const langCode = activeLang === 'zh-Hans' ? 'zh' : 'en';
+  const theme = getRenderedTheme();
+  const dict = I18N[activeLang] || I18N.en;
+  document.querySelectorAll('img[data-showcase]').forEach((img) => {
+    const key = img.getAttribute('data-showcase');
+    if (!key) return;
+    const nextSrc = `./assets/showcase/${key}-${langCode}-${theme}.webp`;
+    if (img.getAttribute('src') !== nextSrc) {
+      img.setAttribute('src', nextSrc);
+    }
+    const altKey = img.getAttribute('data-alt-key');
+    if (altKey && Object.hasOwn(dict, altKey)) {
+      img.setAttribute('alt', dict[altKey]);
+    }
+  });
+}
+
 function initThemeToggle() {
   const btn = document.getElementById('theme-toggle');
   const meta = document.querySelector('meta[name="color-scheme"]');
@@ -844,22 +906,16 @@ function initThemeToggle() {
 
   const systemDarkMQ = window.matchMedia('(prefers-color-scheme: dark)');
 
-  function currentRenderedTheme() {
-    if (meta.content === 'dark' || meta.content === 'light') {
-      return meta.content;
-    }
-    return systemDarkMQ.matches ? 'dark' : 'light';
-  }
-
   function syncThemeAria() {
     const dict = I18N[activeLang] || I18N.en;
-    const isDark = currentRenderedTheme() === 'dark';
+    const isDark = getRenderedTheme() === 'dark';
     btn.setAttribute('aria-label', isDark ? dict['controls.toLight'] : dict['controls.toDark']);
+    syncShowcaseAssets();
   }
 
   btn.addEventListener('click', () => {
     const sys = systemDarkMQ.matches ? 'dark' : 'light';
-    const next = currentRenderedTheme() === 'dark' ? 'light' : 'dark';
+    const next = getRenderedTheme() === 'dark' ? 'light' : 'dark';
     try {
       if (next !== sys) {
         localStorage.setItem('linkget.theme', next);
@@ -923,6 +979,7 @@ function applyLanguage(lang, { rebuildRouter = true } = {}) {
   if (rebuildRouter) {
     buildCommandAndPreview();
   }
+  syncShowcaseAssets();
 }
 
 function initLanguageToggle() {

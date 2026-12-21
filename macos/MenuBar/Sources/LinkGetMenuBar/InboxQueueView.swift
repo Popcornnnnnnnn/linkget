@@ -13,7 +13,7 @@ struct InboxQueueView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 11) {
                 WorkspacePageHeader(
                     title: model.t(.navInbox),
                     subtitle: model.t(.inboxSubtitle)
@@ -81,7 +81,8 @@ struct InboxQueueView: View {
 
                 downloadQueueSection
             }
-            .padding(22)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
         }
         .background(palette.canvas)
     }
@@ -95,7 +96,7 @@ struct InboxQueueView: View {
         let savedTotal = model.state.history.count
         let readyAccounts = model.accounts.filter { $0.state == .connected }.count
 
-        return LinearSurfaceCard(elevated: false, padding: 11) {
+        return LinearSurfaceCard(elevated: false, padding: 9) {
             HStack(spacing: 0) {
                 inboxKpiCell(
                     label: isZh ? "进行中" : "Active",
@@ -293,8 +294,8 @@ struct InboxQueueView: View {
         let tabs = model.availableInspectorTabs
         let activeTab = tabs.contains(model.inspectorTab) ? model.inspectorTab : (tabs.first ?? .formats)
 
-        return LinearSurfaceCard(elevated: false, padding: 13) {
-            VStack(alignment: .leading, spacing: 11) {
+        return LinearSurfaceCard(elevated: false, padding: 11) {
+            VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 10) {
                     if tabs.count > 1 {
                         LinearSegmentedControl(
