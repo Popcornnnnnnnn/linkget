@@ -261,6 +261,22 @@ struct WorkspaceView: View {
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(palette.accentSoft))
                         .clipShape(Capsule())
+                } else if section == .accounts {
+                    let expiredCount = model.accounts.filter { $0.state == .expired }.count
+                    if expiredCount > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 8.5))
+                            Text("\(expiredCount)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(palette.amberText)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(palette.amberSoft))
+                        .clipShape(Capsule())
+                    }
                 }
             }
             .padding(.horizontal, 10)

@@ -148,17 +148,64 @@ def _provider_secret_name(provider: str) -> str:
     return f"pan_{norm}"
 
 
+_CREDENTIAL_FIELDS = ("bduss", "cookie", "access_token", "refresh_token", "session_b64", "stoken")
+
+
 def _save_provider_creds(provider: str, updates: dict[str, Any]) -> str:
     """Persist provider credentials encrypted at rest via LinkGet's SecretStore."""
     name = _provider_secret_name(provider)
     store = _secret_store()
     existing = _load_provider_creds(provider)
     merged = dict(existing)
+    refreshed_auth = False
     for k, v in updates.items():
         if v not in (None, ""):
             merged[k] = v
+            if k in _CREDENTIAL_FIELDS:
+                refreshed_auth = True
+    if refreshed_auth:
+        merged.pop("session_expired", None)
+        merged.pop("expired_reason", None)
     store.save_secret(name, json.dumps(merged, separators=(",", ":")).encode("utf-8"))
     return name
+
+
+def _mark_provider_session_expired(provider: str, reason: str = "") -> bool:
+    """Mark an existing saved provider credential blob as expired without deleting it."""
+    existing = _load_provider_creds(provider)
+    if not existing:
+        return False
+    updated = dict(existing)
+    updated["session_expired"] = True
+    if reason:
+        updated["expired_reason"] = failures.redact(reason)[:160]
+    try:
+        _secret_store().save_secret(
+            _provider_secret_name(provider),
+            json.dumps(updated, separators=(",", ":")).encode("utf-8"),
+        )
+        return True
+    except (secure_store.SecretStoreError, OSError):
+        return False
+
+
+def _is_auth_expired_error(error: BaseException) -> bool:
+    if isinstance(error, pan_client.PanAuthRequiredError):
+        return True
+    if getattr(error, "code", None) == -32003:
+        return True
+    lower = str(error).lower()
+    return any(
+        needle in lower
+        for needle in (
+            "authentication required",
+            "session expired",
+            "session invalid",
+            "login required",
+            "invalid bduss",
+            "cookie expired",
+        )
+    )
 
 
 def _load_provider_creds(provider: str) -> dict[str, Any]:
@@ -761,30 +808,35 @@ def _handle_pan_login(args) -> int:
 
 
 def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
-    _, creds = _resolve_cloud_creds_for_url(args.url)
-    with _open_pan_client(auto_build=True) as client:
-        common = dict(
-            passcode=args.passcode or "",
-            dir_path=args.dir_path or "",
-            cookie=str(creds.get("cookie") or ""),
-            bduss=str(creds.get("bduss") or ""),
-            stoken=str(creds.get("stoken") or ""),
-            access_token=str(creds.get("access_token") or ""),
-            account_id=str(creds.get("account_id") or ""),
-        )
-        full_items: list[dict[str, Any]] = []
-        if is_search:
-            res = client.pan_search_files(args.url, args.keyword, **common)
-            cmd_name = "pan search"
-            if res.get("items"):
-                try:
-                    full_res = client.pan_list_files(args.url, **{**common, "dir_path": ""})
-                    full_items = list(full_res.get("items") or [])
-                except (pan_client.PanEngineError, RuntimeError):
-                    full_items = []
-        else:
-            res = client.pan_list_files(args.url, **common)
-            cmd_name = "pan ls"
+    provider, creds = _resolve_cloud_creds_for_url(args.url)
+    try:
+        with _open_pan_client(auto_build=True) as client:
+            common = dict(
+                passcode=args.passcode or "",
+                dir_path=args.dir_path or "",
+                cookie=str(creds.get("cookie") or ""),
+                bduss=str(creds.get("bduss") or ""),
+                stoken=str(creds.get("stoken") or ""),
+                access_token=str(creds.get("access_token") or ""),
+                account_id=str(creds.get("account_id") or ""),
+            )
+            full_items: list[dict[str, Any]] = []
+            if is_search:
+                res = client.pan_search_files(args.url, args.keyword, **common)
+                cmd_name = "pan search"
+                if res.get("items"):
+                    try:
+                        full_res = client.pan_list_files(args.url, **{**common, "dir_path": ""})
+                        full_items = list(full_res.get("items") or [])
+                    except (pan_client.PanEngineError, RuntimeError):
+                        full_items = []
+            else:
+                res = client.pan_list_files(args.url, **common)
+                cmd_name = "pan ls"
+    except pan_client.PanEngineError as exc:
+        if provider and creds and _is_auth_expired_error(exc):
+            _mark_provider_session_expired(provider, str(exc))
+        raise
 
     if is_search:
         items = _annotate_pan_search_select_indices(list(res.get("items") or []), full_items)
@@ -820,21 +872,26 @@ def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
 def _handle_pan_get(args) -> int:
     selected = _parse_explicit_select(args.select)
     dest_dir = _resolve_folder(args.folder)
-    _, creds = _resolve_cloud_creds_for_url(args.url)
-    with _open_pan_client(auto_build=True) as client:
-        res = client.pan_download(
-            args.url,
-            dest_dir,
-            passcode=args.passcode or "",
-            selected_files=selected,
-            connections=args.connections,
-            speed_limit=args.speed_limit,
-            cookie=str(creds.get("cookie") or ""),
-            bduss=str(creds.get("bduss") or ""),
-            stoken=str(creds.get("stoken") or ""),
-            access_token=str(creds.get("access_token") or ""),
-            account_id=str(creds.get("account_id") or ""),
-        )
+    provider, creds = _resolve_cloud_creds_for_url(args.url)
+    try:
+        with _open_pan_client(auto_build=True) as client:
+            res = client.pan_download(
+                args.url,
+                dest_dir,
+                passcode=args.passcode or "",
+                selected_files=selected,
+                connections=args.connections,
+                speed_limit=args.speed_limit,
+                cookie=str(creds.get("cookie") or ""),
+                bduss=str(creds.get("bduss") or ""),
+                stoken=str(creds.get("stoken") or ""),
+                access_token=str(creds.get("access_token") or ""),
+                account_id=str(creds.get("account_id") or ""),
+            )
+    except pan_client.PanEngineError as exc:
+        if provider and creds and _is_auth_expired_error(exc):
+            _mark_provider_session_expired(provider, str(exc))
+        raise
     downloaded = list(res.get("downloaded") or [])
     payload = {
         "schema_version": agent_output.SCHEMA_VERSION,

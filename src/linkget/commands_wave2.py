@@ -1565,16 +1565,91 @@ _PAN_PLATFORM_META: tuple[tuple[str, str, str, bool, bool, str], ...] = (
 )
 
 
-def collect_auth_status() -> dict:
-    """Inspect local auth/session readiness across all 16 platforms with zero network or browser prompts."""
+def _inspect_pan_secret(store: secure_store.SecretStore, secret_key: str) -> tuple[bool, dict | None]:
+    """Read a stored pan_<provider> secret if decryptable by the active key.
+
+    Returns (marked_expired, creds_dict_or_none). Never fails on foreign test keys.
+    """
+    try:
+        raw = store.load_secret(secret_key)
+    except (secure_store.SecretStoreError, OSError):
+        return False, None
+    if not raw:
+        return True, {}
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return True, {}
+    if not isinstance(data, dict):
+        return True, {}
+    if data.get("session_expired") is True:
+        return True, data
+    has_cred = any(
+        bool(str(data.get(field) or "").strip())
+        for field in ("bduss", "cookie", "access_token", "refresh_token", "session_b64")
+    )
+    return (not has_cred), data
+
+
+def _verify_pan_provider_live(prov_id: str, creds: dict) -> tuple[bool, str]:
+    """Verify a saved cloud drive session via linkget-pan `pan_account_check`.
+
+    Returns (is_expired, account_label). Pure network timeouts return (False, "")
+    so transient offline states never falsely mark a healthy session expired.
+    """
+    try:
+        if __package__:
+            from . import commands_pan, pan_client
+        else:
+            import commands_pan, pan_client
+    except Exception:
+        return False, ""
+
+    binary = commands_pan._find_ready_binary()
+    if binary is None:
+        return False, ""
+    try:
+        with pan_client.PanClient(binary_path=binary, state_dir=commands_pan._pan_state_dir()) as client:
+            res = client.pan_account_check(
+                prov_id,
+                cookie=str(creds.get("cookie") or ""),
+                bduss=str(creds.get("bduss") or ""),
+                stoken=str(creds.get("stoken") or ""),
+                access_token=str(creds.get("access_token") or ""),
+                account_id=str(creds.get("account_id") or ""),
+                timeout=10.0,
+            )
+        acct = dict(res.get("account") or {})
+        label = str(acct.get("username") or acct.get("nickname") or acct.get("account_id") or "").strip()
+        if res.get("authenticated") is False:
+            commands_pan._mark_provider_session_expired(prov_id, "session rejected by provider")
+            return True, ""
+        return False, label
+    except pan_client.PanEngineError as exc:
+        if commands_pan._is_auth_expired_error(exc):
+            commands_pan._mark_provider_session_expired(prov_id, str(exc))
+            return True, ""
+        return False, ""
+    except (OSError, RuntimeError, ValueError):
+        return False, ""
+
+
+def collect_auth_status(*, verify: bool = False) -> dict:
+    """Inspect local auth/session readiness across all 16 platforms.
+
+    Default (`verify=False`) performs zero network or browser prompts.
+    When `verify=True`, saved cloud-drive sessions are also probed via `pan_account_check`
+    so expired cookies/BDUSS are surfaced honestly instead of showing as connected.
+    """
     try:
         prefs = accounts.preferences()
     except Exception:
         prefs = {}
     blocked = set(prefs.get("blocked", []) or [])
 
+    store = secure_store.SecretStore(secure_store_root())
     try:
-        stored_secrets = set(secure_store.SecretStore(secure_store_root()).list_secrets())
+        stored_secrets = set(store.list_secrets())
     except Exception:
         stored_secrets = set()
 
@@ -1640,18 +1715,43 @@ def collect_auth_status() -> dict:
     for prov_id, display_name, auth_method, auth_req, anon_ok, setup_cmd in _PAN_PLATFORM_META:
         secret_key = f"pan_{prov_id}"
         has_secret = secret_key in stored_secrets
-        platforms[prov_id] = {
+        prov_ready = False
+        prov_state = "missing"
+        prov_source = "none"
+        prov_label = ""
+        if has_secret:
+            prov_source = "secret_store"
+            marked_expired, creds_dict = _inspect_pan_secret(store, secret_key)
+            if marked_expired:
+                prov_ready = False
+                prov_state = "expired"
+            elif verify and creds_dict:
+                is_expired, live_label = _verify_pan_provider_live(prov_id, creds_dict)
+                if is_expired:
+                    prov_ready = False
+                    prov_state = "expired"
+                else:
+                    prov_ready = True
+                    prov_state = "saved"
+                    prov_label = live_label
+            else:
+                prov_ready = True
+                prov_state = "saved"
+        entry: dict = {
             "id": prov_id,
             "display_name": display_name,
             "category": "cloud_drive",
-            "ready": has_secret,
-            "state": "saved" if has_secret else "missing",
+            "ready": prov_ready,
+            "state": prov_state,
             "auth_required": auth_req,
             "anonymous_supported": anon_ok,
             "auth_method": auth_method,
-            "source": "secret_store" if has_secret else "none",
+            "source": prov_source,
             "setup_command": setup_cmd,
         }
+        if prov_label:
+            entry["account_label"] = prov_label
+        platforms[prov_id] = entry
 
     # 14. Mega.nz (zero login required)
     platforms["mega"] = {
@@ -1856,12 +1956,13 @@ def cmd_auth_status(argv: list[str]) -> int:
         prog="linkget auth status",
         description="Inspect offline login/readiness status across all supported LinkGet platforms without browser prompts or network calls.",
     )
+    parser.add_argument("--verify", action="store_true", help="Actively verify saved cloud-drive sessions via pan-engine and surface expired credentials")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output on stdout")
     parser.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
     args = parser.parse_args(argv)
     _setup_modes(args)
     try:
-        payload = collect_auth_status()
+        payload = collect_auth_status(verify=bool(args.verify))
         if args.json:
             agent_output.emit(payload)
         else:

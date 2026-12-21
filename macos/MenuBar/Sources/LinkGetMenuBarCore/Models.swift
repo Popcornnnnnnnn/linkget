@@ -813,6 +813,7 @@ public enum PlatformCategory: String, CaseIterable, Codable, Sendable, Identifia
 
 public enum AccountConnectionState: String, Codable, Sendable, Equatable {
     case connected
+    case expired
     case disconnected
     case needsSetup
 }

@@ -172,6 +172,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
     // Accounts & Wizards (U07)
     case accountsSubtitle
     case accountConnected
+    case accountExpired
     case accountDisconnected
     case accountNeedsSetup
     case accountEncryptedBadge
@@ -521,6 +522,7 @@ public enum L10n {
 
         .accountsSubtitle: "平台登录与云端备份",
         .accountConnected: "已连接",
+        .accountExpired: "登录已过期",
         .accountDisconnected: "未连接",
         .accountNeedsSetup: "待配置",
         .accountEncryptedBadge: "凭据仅存本机 macOS 钥匙串",
@@ -794,6 +796,7 @@ public enum L10n {
 
         .accountsSubtitle: "Platform sign-ins & cloud backup",
         .accountConnected: "Connected",
+        .accountExpired: "Expired",
         .accountDisconnected: "Not Connected",
         .accountNeedsSetup: "Setup Needed",
         .accountEncryptedBadge: "Stored locally in macOS Keychain",

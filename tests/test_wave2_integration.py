@@ -1259,6 +1259,38 @@ class Wave2IntegrationTests(unittest.TestCase):
                 cli.main(bad_argv)
             self.assertEqual(ctx.exception.code, 2)
 
+    def test_pan_expired_session_surfaced_and_cleared_on_relogin(self):
+        import linkget.commands_pan as commands_pan
+        mem_key = secure_store.MemoryKeyProvider()
+        mem_store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=mem_key)
+
+        with patch.object(commands_pan, "_secret_store", return_value=mem_store), \
+                patch.object(secure_store, "SecretStore", return_value=mem_store):
+            commands_pan._save_provider_creds("baidu", {"bduss": "OLD_EXPIRED_BDUSS"})
+            status_before = commands_wave2.collect_auth_status()
+            self.assertTrue(status_before["platforms"]["baidu"]["ready"])
+            self.assertEqual(status_before["platforms"]["baidu"]["state"], "saved")
+
+            # Marking expired surfaces state="expired" and ready=False offline
+            self.assertTrue(commands_pan._mark_provider_session_expired("baidu", "session expired or invalid"))
+            status_expired = commands_wave2.collect_auth_status()
+            self.assertFalse(status_expired["platforms"]["baidu"]["ready"])
+            self.assertEqual(status_expired["platforms"]["baidu"]["state"], "expired")
+
+            # Re-saving fresh credentials automatically clears expired marker
+            commands_pan._save_provider_creds("baidu", {"bduss": "FRESH_BDUSS_VALUE"})
+            status_fresh = commands_wave2.collect_auth_status()
+            self.assertTrue(status_fresh["platforms"]["baidu"]["ready"])
+            self.assertEqual(status_fresh["platforms"]["baidu"]["state"], "saved")
+
+            # `--verify` marks expired when live check reports expired
+            with patch.object(commands_wave2, "_verify_pan_provider_live", return_value=(True, "")):
+                code, out, err = self.run_cli("auth", "status", "--verify", "--json")
+            self.assertEqual(code, 0, out + err)
+            verified = json.loads(out)
+            self.assertFalse(verified["platforms"]["baidu"]["ready"])
+            self.assertEqual(verified["platforms"]["baidu"]["state"], "expired")
+
 
 if __name__ == "__main__":
     unittest.main()

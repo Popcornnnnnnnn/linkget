@@ -1024,4 +1024,27 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertNil(directNull.selectIndex)
         XCTAssertFalse(directNull.isSelectable)
     }
+
+    func testAuthStatusVerifyArgumentsAndExpiredAccountStateParsing() throws {
+        XCTAssertEqual(CommandBuilder.buildAuthStatusArguments(), ["auth", "status", "--json"])
+        XCTAssertEqual(CommandBuilder.buildAuthStatusArguments(verify: true), ["auth", "status", "--verify", "--json"])
+
+        let expiredJSON = """
+        {
+          "schema_version": 1,
+          "ok": true,
+          "command": "auth status",
+          "platforms": {
+            "baidu": {"id": "baidu", "ready": false, "state": "expired"},
+            "bilibili": {"id": "bilibili", "ready": true, "state": "saved"}
+          }
+        }
+        """.data(using: .utf8)!
+        let parsed = try JSONParsers.parseAuthStatusDetailJSON(expiredJSON)
+        XCTAssertEqual(parsed["baidu"]?.ready, false)
+        XCTAssertEqual(parsed["baidu"]?.state, "expired")
+        XCTAssertEqual(parsed["bilibili"]?.ready, true)
+        XCTAssertEqual(L10n.text(.accountExpired, lang: .zh), "登录已过期")
+        XCTAssertEqual(L10n.text(.accountExpired, lang: .en), "Expired")
+    }
 }

@@ -443,8 +443,8 @@ public enum CommandBuilder {
 
     // MARK: - Accounts, Doctor, Setup & Cancel
 
-    public static func buildAuthStatusArguments() -> [String] {
-        ["auth", "status", "--json"]
+    public static func buildAuthStatusArguments(verify: Bool = false) -> [String] {
+        verify ? ["auth", "status", "--verify", "--json"] : ["auth", "status", "--json"]
     }
 
     public static func buildAuthLogoutArguments(platform: String) throws -> [String] {

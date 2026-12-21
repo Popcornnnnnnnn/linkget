@@ -1,3 +1,4 @@
+import CFNetwork
 import Foundation
 import LinkGetMenuBarCore
 
@@ -337,6 +338,88 @@ final class CLIRunner: @unchecked Sendable {
         )
     }
 
+    /// Applies an explicit proxy override or inherits active macOS System Proxy settings
+    /// (HTTP / HTTPS / SOCKS) so Go (`linkget-pan`), Python, yt-dlp, and gallery-dl honor
+    /// macOS system proxies when the user leaves Network Proxy set to "Follow system".
+    /// Always preserves localhost exclusions so local OAuth callbacks never hit a proxy.
+    static func applyProxyEnvironment(to env: inout [String: String], proxyOverride: String) {
+        let baseNoProxy = ["localhost", "127.0.0.1", "::1", ".local"]
+        let existingNoProxy = (env["NO_PROXY"] ?? env["no_proxy"] ?? "")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var noProxyEntries = existingNoProxy
+        for entry in baseNoProxy where !noProxyEntries.contains(entry) {
+            noProxyEntries.append(entry)
+        }
+
+        let cleanProxy = proxyOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanProxy.isEmpty {
+            env["HTTP_PROXY"] = cleanProxy
+            env["http_proxy"] = cleanProxy
+            env["HTTPS_PROXY"] = cleanProxy
+            env["https_proxy"] = cleanProxy
+            env["ALL_PROXY"] = cleanProxy
+            env["all_proxy"] = cleanProxy
+            let mergedNoProxy = noProxyEntries.joined(separator: ",")
+            env["NO_PROXY"] = mergedNoProxy
+            env["no_proxy"] = mergedNoProxy
+            return
+        }
+
+        let hasExistingHTTP = !(env["HTTP_PROXY"] ?? env["http_proxy"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasExistingHTTPS = !(env["HTTPS_PROXY"] ?? env["https_proxy"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !hasExistingHTTP && !hasExistingHTTPS,
+           let rawSettings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] {
+            if let exceptions = rawSettings[kCFNetworkProxiesExceptionsList as String] as? [String] {
+                for item in exceptions {
+                    let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty && !noProxyEntries.contains(trimmed) {
+                        noProxyEntries.append(trimmed)
+                    }
+                }
+            }
+
+            var appliedHTTP = false
+            if (rawSettings[kCFNetworkProxiesHTTPEnable as String] as? NSNumber)?.intValue == 1,
+               let host = rawSettings[kCFNetworkProxiesHTTPProxy as String] as? String,
+               !host.isEmpty,
+               let port = (rawSettings[kCFNetworkProxiesHTTPPort as String] as? NSNumber)?.intValue,
+               port > 0 {
+                let proxyURL = "http://\(host):\(port)"
+                env["HTTP_PROXY"] = proxyURL
+                env["http_proxy"] = proxyURL
+                appliedHTTP = true
+            }
+
+            if (rawSettings[kCFNetworkProxiesHTTPSEnable as String] as? NSNumber)?.intValue == 1,
+               let host = rawSettings[kCFNetworkProxiesHTTPSProxy as String] as? String,
+               !host.isEmpty,
+               let port = (rawSettings[kCFNetworkProxiesHTTPSPort as String] as? NSNumber)?.intValue,
+               port > 0 {
+                let proxyURL = "http://\(host):\(port)"
+                env["HTTPS_PROXY"] = proxyURL
+                env["https_proxy"] = proxyURL
+                appliedHTTP = true
+            }
+
+            if !appliedHTTP,
+               (rawSettings[kCFNetworkProxiesSOCKSEnable as String] as? NSNumber)?.intValue == 1,
+               let host = rawSettings[kCFNetworkProxiesSOCKSProxy as String] as? String,
+               !host.isEmpty,
+               let port = (rawSettings[kCFNetworkProxiesSOCKSPort as String] as? NSNumber)?.intValue,
+               port > 0 {
+                let socksURL = "socks5://\(host):\(port)"
+                env["ALL_PROXY"] = socksURL
+                env["all_proxy"] = socksURL
+            }
+        }
+
+        let mergedNoProxy = noProxyEntries.joined(separator: ",")
+        env["NO_PROXY"] = mergedNoProxy
+        env["no_proxy"] = mergedNoProxy
+    }
+
     private func execute(
         executable: URL,
         arguments: [String],
@@ -376,12 +459,7 @@ final class CLIRunner: @unchecked Sendable {
                 env["PYTHONUNBUFFERED"] = "1"
                 // Never let an inherited IDE/agent BROWSER hook hijack macOS OAuth browser launches from the GUI app.
                 env.removeValue(forKey: "BROWSER")
-                let cleanProxy = proxyOverride.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !cleanProxy.isEmpty {
-                    env["HTTP_PROXY"] = cleanProxy
-                    env["HTTPS_PROXY"] = cleanProxy
-                    env["ALL_PROXY"] = cleanProxy
-                }
+                Self.applyProxyEnvironment(to: &env, proxyOverride: proxyOverride)
                 process.environment = env
 
                 let stdoutPipe = Pipe()

@@ -24,7 +24,7 @@ struct AccountsView: View {
                             borderColor: palette.secondaryControlBorder
                         )
                         Button {
-                            Task { await model.refreshAccountsStatus() }
+                            Task { await model.refreshAccountsStatus(verify: true) }
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "arrow.clockwise")
@@ -41,6 +41,12 @@ struct AccountsView: View {
 
                 // Stats-style Visual Account Readiness Overview (Ring Gauge + Segmented Breakdown Bar)
                 accountReadinessSummaryCard
+
+                // Prominent actionable alert whenever one or more saved sessions have expired
+                let expiredAccounts = model.accounts.filter { $0.state == .expired }
+                if !expiredAccounts.isEmpty {
+                    expiredWarningBanner(accounts: expiredAccounts)
+                }
 
                 if let banner = model.authActivityBanner {
                     HStack(spacing: 10) {
@@ -94,6 +100,46 @@ struct AccountsView: View {
             .padding(22)
         }
         .background(palette.canvas)
+        .task {
+            if !model.isHeadlessCapture {
+                await model.refreshAccountsStatus(verify: true)
+            }
+        }
+    }
+
+    private func expiredWarningBanner(accounts expired: [PlatformAccountStatus]) -> some View {
+        let isZh = model.lang.isChinese
+        let names = expired.map { $0.displayName(lang: model.lang) }.joined(separator: isZh ? "、" : ", ")
+        return HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(Color(hex: 0xFF9F0A))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isZh ? "\(names) 登录态已过期" : "\(names) session expired")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                Text(isZh ? "当前凭据已失效，请重新扫码登录以恢复下载。" : "Saved credentials are no longer valid. Sign in again to restore downloads.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(palette.textSecondary)
+            }
+            Spacer(minLength: 8)
+            if let first = expired.first {
+                Button {
+                    triggerPrimaryAuth(for: first)
+                } label: {
+                    Text(isZh ? "立即重登" : "Re-sign In")
+                        .lineLimit(1)
+                }
+                .buttonStyle(LinearPrimaryButtonStyle(compact: true))
+            }
+        }
+        .padding(12)
+        .background(palette.amberSoft)
+        .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                .strokeBorder(Color(hex: 0xFF9F0A).opacity(0.45), lineWidth: 1.0)
+        )
     }
 
     private func sectionTitle(for category: PlatformCategory) -> String {
@@ -108,6 +154,7 @@ struct AccountsView: View {
         let isZh = model.lang.isChinese
         let connectedCount = model.accounts.filter { $0.state == .connected && $0.authKind != .noLoginNeeded }.count
         let noLoginCount = model.accounts.filter { $0.authKind == .noLoginNeeded }.count
+        let expiredCount = model.accounts.filter { $0.state == .expired }.count
         let setupCount = model.accounts.filter { $0.state == .needsSetup }.count
         let disconnectedCount = model.accounts.filter { $0.state == .disconnected }.count
         let readyTotal = connectedCount + noLoginCount
@@ -118,7 +165,7 @@ struct AccountsView: View {
             HStack(spacing: 16) {
                 StatsGaugeRing(
                     progress: ratio,
-                    color: Color(hex: 0x34C759),
+                    color: expiredCount > 0 ? Color(hex: 0xFF9F0A) : Color(hex: 0x34C759),
                     centerText: "\(readyTotal)/\(total)",
                     secondaryColor: Color(hex: 0x30B0C7),
                     size: 50,
@@ -131,16 +178,24 @@ struct AccountsView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(palette.textPrimary)
                         Spacer()
-                        Text(isZh ? "\(Int(ratio * 100))% 可直接下载" : "\(Int(ratio * 100))% ready")
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.greenText)
+                        if expiredCount > 0 {
+                            Text(isZh ? "\(expiredCount) 个账号已过期" : "\(expiredCount) expired")
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.amberText)
+                        } else {
+                            Text(isZh ? "\(Int(ratio * 100))% 可直接下载" : "\(Int(ratio * 100))% ready")
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.greenText)
+                        }
                     }
 
                     StatsSegmentedMeterBar(
                         slices: [
                             StatsSegmentSlice(id: "conn", label: isZh ? "已登录" : "Signed In", count: connectedCount, color: Color(hex: 0x34C759)),
                             StatsSegmentSlice(id: "anon", label: isZh ? "免登录" : "No Sign-In", count: noLoginCount, color: Color(hex: 0x0EA5E9)),
+                            StatsSegmentSlice(id: "exp", label: isZh ? "已过期" : "Expired", count: expiredCount, color: Color(hex: 0xFF3B30)),
                             StatsSegmentSlice(id: "setup", label: isZh ? "待配置" : "Setup", count: setupCount, color: Color(hex: 0xFF9F0A)),
                             StatsSegmentSlice(id: "off", label: isZh ? "未连接" : "Not Connected", count: disconnectedCount, color: palette.isDark ? Color.white.opacity(0.24) : Color.black.opacity(0.18)),
                         ]
@@ -152,7 +207,8 @@ struct AccountsView: View {
 
     private func accountCard(_ account: PlatformAccountStatus) -> some View {
         let brandColor = StatsBrandColors.forPlatform(account.key)
-        return LinearSurfaceCard(elevated: false, highlighted: false, padding: 12) {
+        let isExpired = account.state == .expired
+        return LinearSurfaceCard(elevated: false, highlighted: isExpired, padding: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 // Row 1: Vibrant brand-colored MacIconTile + Status pill
                 HStack(alignment: .center, spacing: 8) {
@@ -177,8 +233,8 @@ struct AccountsView: View {
                         .lineLimit(1)
                     if !account.accountLabel.isEmpty {
                         Text(account.accountLabel)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(palette.textTertiary)
+                            .font(.system(size: 10.5, weight: isExpired ? .medium : .regular))
+                            .foregroundStyle(isExpired ? palette.amberText : palette.textTertiary)
                             .lineLimit(1)
                     }
                 }
@@ -215,6 +271,13 @@ struct AccountsView: View {
                     symbol: "checkmark.circle.fill",
                     tint: palette.greenText,
                     background: palette.greenSoft
+                )
+            case .expired:
+                LinearPillBadge(
+                    text: model.t(.accountExpired),
+                    symbol: "exclamationmark.triangle.fill",
+                    tint: palette.amberText,
+                    background: palette.amberSoft
                 )
             case .disconnected:
                 LinearPillBadge(
@@ -291,6 +354,20 @@ struct AccountsView: View {
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
+
+            case .expired:
+                Button {
+                    triggerPrimaryAuth(for: account)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(model.t(.reloginAction))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(LinearPrimaryButtonStyle(compact: true))
 
             case .disconnected:
                 Button {

@@ -941,6 +941,7 @@ final class AppModel: ObservableObject {
                 cloudDiagnosis = card
                 cloudError = card.plainReason
                 activeDiagnosis = card
+                handlePotentialSessionExpiry(rawError: rawErr, url: targetURL)
                 return
             }
             let parsed = try JSONParsers.parsePanListJSON(result.stdout, sourceURL: targetURL, sourcePasscode: targetPasscode)
@@ -1120,6 +1121,7 @@ final class AppModel: ObservableObject {
                     self.cloudDiagnosis = card
                     self.cloudError = card.plainReason
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
+                    self.handlePotentialSessionExpiry(rawError: message, url: url)
                 }
             } catch is CancellationError {
                 return
@@ -1231,11 +1233,55 @@ final class AppModel: ObservableObject {
 
     // MARK: - Accounts, QR Login & Wizards
 
-    func refreshAccountsStatus() async {
+    func handlePotentialSessionExpiry(rawError: String, url: String) {
+        let lower = "\(rawError) \(url)".lowercased()
+        let looksExpired = lower.contains("authentication required")
+            || lower.contains("session expired")
+            || lower.contains("session invalid")
+            || lower.contains("-32003")
+            || lower.contains("login_expired")
+            || lower.contains("hy_token")
+            || lower.contains("bduss")
+        guard looksExpired else { return }
+
+        let matchedKey: String?
+        if lower.contains("baidu") || lower.contains("pan.baidu.com") || lower.contains("bduss") {
+            matchedKey = "baidu"
+        } else if lower.contains("quark") || lower.contains("pan.quark.cn") {
+            matchedKey = "quark"
+        } else if lower.contains("123pan") || lower.contains("pan123") || lower.contains("123684") || lower.contains("123865") {
+            matchedKey = "pan123"
+        } else if lower.contains("pikpak") {
+            matchedKey = "pikpak"
+        } else if lower.contains("weixin") || lower.contains("yuanbao") || lower.contains("hy_token") {
+            matchedKey = "weixin"
+        } else if lower.contains("bilibili") || lower.contains("b23.tv") {
+            matchedKey = "bilibili"
+        } else {
+            matchedKey = nil
+        }
+
+        if let key = matchedKey {
+            updateAccount(
+                key: key,
+                state: .expired,
+                label: lang.isChinese ? "登录态已失效，请重新登录" : "Session expired · Re-sign in"
+            )
+        }
+        Task { [weak self] in
+            await self?.refreshAccountsStatus(verify: false)
+        }
+    }
+
+    func refreshAccountsStatus(verify: Bool = false) async {
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
         isBusy = true
         defer { isBusy = false }
-        if let result = try? await runner.run(executable: executable, arguments: CommandBuilder.buildAuthStatusArguments()),
+        if let result = try? await runner.run(
+            executable: executable,
+            arguments: CommandBuilder.buildAuthStatusArguments(verify: verify),
+            proxyOverride: state.settings.proxyOverride
+        ),
            result.exitCode == 0,
            let detailMap = try? JSONParsers.parseAuthStatusDetailJSON(result.stdout) {
             if let gdriveSnap = detailMap["gdrive"] {
@@ -1256,6 +1302,12 @@ final class AppModel: ObservableObject {
                 if let snap = detailMap[key] {
                     if snap.ready {
                         accounts[idx].state = .connected
+                        if accounts[idx].accountLabel == "登录态已失效，请重新登录" || accounts[idx].accountLabel == "Session expired · Re-sign in" {
+                            accounts[idx].accountLabel = ""
+                        }
+                    } else if snap.state == "expired" || snap.state == "invalid" {
+                        accounts[idx].state = .expired
+                        accounts[idx].accountLabel = lang.isChinese ? "登录态已失效，请重新登录" : "Session expired · Re-sign in"
                     } else if key == "gdrive" && snap.clientConfigured {
                         accounts[idx].state = .needsSetup
                         accounts[idx].accountLabel = lang.isChinese ? "凭据已导入 · 待授权" : "JSON Ready · Sign In"
@@ -1471,6 +1523,43 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func humanizeQRError(_ raw: String, platformTitle: String) -> String {
+        let trimmed = LinkDetector.redactSensitive(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if trimmed.isEmpty {
+            return lang.isChinese
+                ? "获取二维码失败，请稍后重试。"
+                : "Failed to load QR code. Please retry."
+        }
+        if lower.contains("usage: linkget") || lower.contains("unrecognized arguments") {
+            return lang.isChinese
+                ? "检测到旧版 LinkGet 命令行引擎，请前往「设置」检查路径后重试。"
+                : "Detected an older LinkGet CLI binary. Check its path in Settings and retry."
+        }
+        if lower.contains("context deadline exceeded")
+            || lower.contains("timed out")
+            || lower.contains("timeout")
+            || lower.contains("request failed")
+            || lower.contains("connection refused")
+            || lower.contains("no such host")
+            || lower.contains("eof") {
+            return lang.isChinese
+                ? "连接\(platformTitle)登录服务超时，请检查网络或「设置」中的代理后点击重试。"
+                : "Timed out reaching \(platformTitle). Check your network or Proxy in Settings and retry."
+        }
+        if lower.contains("429") || lower.contains("too many") || lower.contains("rate limit") || lower.contains("flood") {
+            return lang.isChinese
+                ? "请求过于频繁，请稍等片刻后点击重试。"
+                : "Too many requests. Wait a moment and retry."
+        }
+        if lower.contains("json-rpc error") {
+            return lang.isChinese
+                ? "连接\(platformTitle)失败，请检查网络或代理设置后重试。"
+                : "Could not reach \(platformTitle). Check your network or proxy settings and retry."
+        }
+        return trimmed
+    }
+
     private func failQRSession(platformKey: String, platformTitle: String, message: String) {
         qrCountdownTimer?.invalidate()
         qrCountdownTimer = nil
@@ -1481,7 +1570,7 @@ final class AppModel: ObservableObject {
             qrIsImage: false,
             phase: .failed,
             remainingSeconds: 0,
-            errorMessage: message
+            errorMessage: humanizeQRError(message, platformTitle: platformTitle)
         )
     }
 
