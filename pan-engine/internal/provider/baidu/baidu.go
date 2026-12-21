@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -1424,7 +1425,15 @@ func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, er
 		Cookie      string `json:"cookie"`
 		Description string `json:"msg"`
 	}
-	if err := p.doJSON(ctx, http.MethodGet, endpoint, nil, "", &resp); err != nil {
+	pollCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	if err := p.doJSON(pollCtx, http.MethodGet, endpoint, nil, "", &resp); err != nil {
+		if ctx.Err() == nil {
+			var netErr net.Error
+			if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+				return QRPollResult{Status: QRStatusWaiting, Message: "waiting for scan"}, nil
+			}
+		}
 		return QRPollResult{Status: QRStatusFailed}, err
 	}
 
