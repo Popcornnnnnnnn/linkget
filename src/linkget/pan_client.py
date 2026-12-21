@@ -630,7 +630,13 @@ def detect_all_links_fallback(text: str) -> list[DetectedLink]:
 
 def default_pan_engine_source_dir() -> Path:
     """Return the expected `pan-engine/` Go module directory in this repository."""
-    return Path(__file__).resolve().parents[2] / "pan-engine"
+    pkg_candidate = Path(__file__).resolve().parents[2] / "pan-engine"
+    if (pkg_candidate / "go.mod").is_file():
+        return pkg_candidate
+    cwd_candidate = Path.cwd() / "pan-engine"
+    if (cwd_candidate / "go.mod").is_file():
+        return cwd_candidate
+    return pkg_candidate
 
 
 def default_pan_binary_cache_path() -> Path:

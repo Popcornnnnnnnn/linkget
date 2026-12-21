@@ -34,7 +34,13 @@ def _emit_error(cmd_name: str, args, error: BaseException, *, exit_code: int = 1
 
 
 def _default_menubar_build_script() -> Path:
-    return Path(__file__).resolve().parents[2] / "macos" / "MenuBar" / "build.py"
+    pkg_candidate = Path(__file__).resolve().parents[2] / "macos" / "MenuBar" / "build.py"
+    if pkg_candidate.is_file():
+        return pkg_candidate
+    cwd_candidate = Path.cwd() / "macos" / "MenuBar" / "build.py"
+    if cwd_candidate.is_file():
+        return cwd_candidate
+    return pkg_candidate
 
 
 def _default_menubar_dest() -> Path:
@@ -372,14 +378,14 @@ def cmd_install_menubar(argv: list[str]) -> int:
 
         if sys.platform != "darwin":
             raise RuntimeError("LinkGetMenuBar.app is supported on macOS only.")
-        if not build_script.is_file():
-            raise FileNotFoundError(f"MenuBar build script not found: {build_script}")
-        if not swift_bin:
-            raise RuntimeError("Swift toolchain not found. Install Xcode Command Line Tools (`xcode-select --install`).")
         if already_exists:
             raise ValueError(
                 f"Existing bundle preserved at {app_path}; remove or move it first, or pass a different --dest."
             )
+        if not build_script.is_file():
+            raise FileNotFoundError(f"MenuBar build script not found: {build_script}")
+        if not swift_bin:
+            raise RuntimeError("Swift toolchain not found. Install Xcode Command Line Tools (`xcode-select --install`).")
 
         dest_dir.mkdir(parents=True, exist_ok=True)
         built_app = _build_menubar_bundle(build_script, dest_dir)

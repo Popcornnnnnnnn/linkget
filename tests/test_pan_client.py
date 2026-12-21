@@ -221,7 +221,11 @@ class TestRealCompiledGoBinaryIntegration(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._build_dir = tempfile.TemporaryDirectory(prefix="linkget-pan-bin-")
-        cls._binary_path = build_pan_engine(Path(cls._build_dir.name) / "linkget-pan")
+        repo_pan_dir = Path(__file__).resolve().parents[1] / "pan-engine"
+        cls._binary_path = build_pan_engine(
+            Path(cls._build_dir.name) / "linkget-pan",
+            source_dir=repo_pan_dir,
+        )
 
     @classmethod
     def tearDownClass(cls) -> None:
