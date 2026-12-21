@@ -89,6 +89,56 @@ struct InboxQueueView: View {
     private var quickCaptureCard: some View {
         LinearSurfaceCard(elevated: false, highlighted: model.isDropTargeted, padding: 14) {
             VStack(alignment: .leading, spacing: 11) {
+                if let pending = model.state.pendingClipboardLink, pending.url != model.urlInput {
+                    let localizedSite = pending.localizedSiteName(lang: model.lang)
+                    let bannerText = model.lang.isChinese
+                        ? "剪贴板中检测到\(localizedSite)链接"
+                        : "\(localizedSite) link detected on clipboard"
+                    let buttonLabel = model.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? (model.lang.isChinese ? "一键填入" : "Paste")
+                        : model.t(.useClipboardAction)
+
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(palette.accent)
+                            .frame(width: 6, height: 6)
+                        Text(bannerText)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(palette.textPrimary)
+                            .lineLimit(1)
+                        Text(pending.url)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(palette.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 6)
+                        Button {
+                            model.applyPendingClipboardLink()
+                        } label: {
+                            Text(buttonLabel)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(palette.accentText)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 3.5)
+                                .background(Capsule().fill(palette.isDark ? palette.accent.opacity(0.24) : palette.surface))
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(palette.accent.opacity(0.35), lineWidth: hairline)
+                                )
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6.5)
+                    .background(palette.accentSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                            .strokeBorder(palette.accent.opacity(0.26), lineWidth: hairline)
+                    )
+                }
+
                 HStack(spacing: 8) {
                     Image(systemName: model.detectedInputLink?.symbolName ?? "link")
                         .font(.system(size: 13.5, weight: .medium))
@@ -255,7 +305,7 @@ struct InboxQueueView: View {
 
     private func formatCardsGrid(_ formats: [FormatEntry]) -> some View {
         let visibleFormats = (showAllFormats || formats.count <= 4) ? formats : Array(formats.prefix(4))
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: min(4, max(1, visibleFormats.count)))
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: min(2, max(1, visibleFormats.count)))
         return VStack(alignment: .leading, spacing: 8) {
             LazyVGrid(columns: cols, spacing: 10) {
                 ForEach(visibleFormats) { fmt in
@@ -271,7 +321,7 @@ struct InboxQueueView: View {
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundStyle(palette.textPrimary)
                                     .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
+                                    .truncationMode(.tail)
                                 Spacer(minLength: 4)
                                 if let hdr = fmt.hdrTag {
                                     LinearPillBadge(text: hdr, tint: palette.amberText, background: palette.amberSoft)

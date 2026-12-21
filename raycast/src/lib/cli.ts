@@ -32,7 +32,8 @@ import type {
 } from "./types";
 
 export const DEFAULT_LINKGET_PATH = "/opt/homebrew/bin/linkget";
-const HOMEBREW_PATHS = ["/opt/homebrew/bin", "/usr/local/bin"];
+const USER_LOCAL_BIN = path.join(os.homedir(), ".local", "bin");
+const HOMEBREW_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", USER_LOCAL_BIN];
 const DEFAULT_FAST_TIMEOUT_MS = 30_000;
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -83,6 +84,7 @@ export function resolveLinkgetBinary(preferredPath?: string): string {
     return custom;
   }
   for (const candidate of [
+    path.join(os.homedir(), ".local", "bin", "linkget"),
     "/opt/homebrew/bin/linkget",
     "/usr/local/bin/linkget",
   ]) {

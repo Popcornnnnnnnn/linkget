@@ -216,6 +216,9 @@ struct LibraryReaderView: View {
             }
         }
         .background(palette.canvas)
+        .task {
+            await model.refreshHistory()
+        }
     }
 
     private func sortLabel(_ order: LibrarySortOrder) -> String {

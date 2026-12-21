@@ -139,8 +139,14 @@ final class AppModel: ObservableObject {
     @Published var tgApiIDInput: String = ""
     @Published var tgApiHashInput: String = ""
     @Published var tgWizardError: String?
+    @Published var telegramAPIConfigured: Bool = false
     @Published var gdriveClientPath: String = ""
     @Published var gdriveJSONValid: Bool? = nil
+    @Published var gdriveClientConfigured: Bool = false
+    @Published var gdriveAuthInProgress: Bool = false
+    @Published var gdriveAuthError: String? = nil
+    @Published var gdriveDetectedDownloadsFile: URL? = nil
+    @Published var authActivityBanner: String? = nil
 
     // U19 MCP
     @Published var selectedMCPClient: MCPClientTarget = .claudeDesktop
@@ -162,6 +168,8 @@ final class AppModel: ObservableObject {
     private var qrCountdownTimer: Timer?
     private var qrTask: Task<Void, Never>?
     private var activeQRTaskID: String?
+    private var activeGDriveAuthTaskID: String?
+    private var gdriveAuthTask: Task<Void, Never>?
     private var qrLineContinuation: AsyncStream<String>.Continuation?
     private var qrRequestID: UInt64 = 0
     private var doctorRequestID: UInt64 = 0
@@ -170,7 +178,7 @@ final class AppModel: ObservableObject {
     private var lastCLIPathOverride: String = ""
     private var pendingAuthRetryTaskID: String?
     private var isSeedingSample: Bool = false
-    private let isHeadlessCapture: Bool
+    let isHeadlessCapture: Bool
 
     init(isHeadlessCapture: Bool = false) {
         self.isHeadlessCapture = isHeadlessCapture
@@ -199,7 +207,8 @@ final class AppModel: ObservableObject {
     private func bootstrapLiveState() async {
         async let doc: Void = runDoctor()
         async let acc: Void = refreshAccountsStatus()
-        _ = await (doc, acc)
+        async let hist: Void = refreshHistory()
+        _ = await (doc, acc, hist)
     }
 
     /// Single source of truth for MCP preview snippet AND Copy Configuration clipboard output.
@@ -1228,16 +1237,31 @@ final class AppModel: ObservableObject {
         defer { isBusy = false }
         if let result = try? await runner.run(executable: executable, arguments: CommandBuilder.buildAuthStatusArguments()),
            result.exitCode == 0,
-           let statusMap = try? JSONParsers.parseAuthStatusJSON(result.stdout) {
+           let detailMap = try? JSONParsers.parseAuthStatusDetailJSON(result.stdout) {
+            if let gdriveSnap = detailMap["gdrive"] {
+                gdriveClientConfigured = gdriveSnap.ready || gdriveSnap.clientConfigured
+                if gdriveClientConfigured && gdriveJSONValid == nil {
+                    gdriveJSONValid = true
+                }
+            }
+            if let tgSnap = detailMap["telegram"] {
+                telegramAPIConfigured = tgSnap.ready || tgSnap.apiConfigured
+            }
             for idx in accounts.indices {
                 let key = accounts[idx].key.lowercased()
                 if accounts[idx].authKind == .noLoginNeeded {
                     accounts[idx].state = .connected
                     continue
                 }
-                if let ready = statusMap[key] {
-                    if ready {
+                if let snap = detailMap[key] {
+                    if snap.ready {
                         accounts[idx].state = .connected
+                    } else if key == "gdrive" && snap.clientConfigured {
+                        accounts[idx].state = .needsSetup
+                        accounts[idx].accountLabel = lang.isChinese ? "凭据已导入 · 待授权" : "JSON Ready · Sign In"
+                    } else if key == "telegram" && snap.apiConfigured {
+                        accounts[idx].state = .needsSetup
+                        accounts[idx].accountLabel = lang.isChinese ? "API 已就绪 · 待扫码" : "API Ready · Scan QR"
                     } else {
                         accounts[idx].state = (accounts[idx].authKind == .telegramDual || accounts[idx].authKind == .gdriveWizard) ? .needsSetup : .disconnected
                         accounts[idx].accountLabel = ""
@@ -1253,11 +1277,17 @@ final class AppModel: ObservableObject {
             return
         }
         isBusy = true
-        defer { isBusy = false }
+        authActivityBanner = lang.isChinese
+            ? "正在打开腾讯元宝登录窗口：请用微信扫码，登录成功后 LinkGet 会自动捕获并关闭浏览器…"
+            : "Opening Tencent Yuanbao sign-in window: scan with WeChat and LinkGet will auto-capture and close it…"
+        defer {
+            isBusy = false
+            authActivityBanner = nil
+        }
         do {
             let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildWeixinBrowserLoginArguments())
             if result.exitCode == 0 {
-                updateAccount(key: "weixin", state: .connected, label: lang.isChinese ? "腾讯元宝 · 已授权" : "Yuanbao · Active")
+                updateAccount(key: "weixin", state: .connected, label: lang.isChinese ? "微信视频号 · 已授权" : "WeChat · Active")
                 statusBanner = t(.accountConnected)
                 await refreshAccountsStatus()
                 retryPendingAuthTaskIfAny()
@@ -1275,7 +1305,13 @@ final class AppModel: ObservableObject {
             return
         }
         isBusy = true
-        defer { isBusy = false }
+        authActivityBanner = lang.isChinese
+            ? "正在打开 PikPak 登录授权，请在弹出的页面完成登录后返回 LinkGet…"
+            : "Opening PikPak account sign-in; complete authorization and return to LinkGet…"
+        defer {
+            isBusy = false
+            authActivityBanner = nil
+        }
         do {
             let result = try await runner.run(
                 executable: executable,
@@ -1555,6 +1591,7 @@ final class AppModel: ObservableObject {
 
     func dismissActiveSheet() {
         cancelActiveQRProcess()
+        cancelGDriveBrowserAuth()
         qrRequestID &+= 1
         activeSheet = nil
     }
@@ -1608,67 +1645,160 @@ final class AppModel: ObservableObject {
                 defer { isBusy = false }
                 let result = try await runner.run(executable: executable, arguments: args)
                 if result.exitCode == 0 {
-                    updateAccount(key: "telegram", state: .connected, label: "API #\(tgApiIDInput)")
-                    dismissActiveSheet()
+                    telegramAPIConfigured = true
+                    updateAccount(
+                        key: "telegram",
+                        state: .needsSetup,
+                        label: lang.isChinese ? "API 已就绪 · 待扫码" : "API Ready · Scan QR"
+                    )
+                    // Seamlessly transition from Step 1 (API credentials) into Step 2 (Telegram QR login)
+                    startQRLogin(for: "telegram")
                 } else {
-                    tgWizardError = result.stderr
+                    tgWizardError = LinkDetector.redactSensitive(result.stderr.isEmpty ? "Failed to save Telegram API credentials." : result.stderr)
                 }
             } else {
-                updateAccount(key: "telegram", state: .connected, label: "API #\(tgApiIDInput)")
-                dismissActiveSheet()
+                tgWizardError = lang.isChinese ? "未检测到 LinkGet 下载引擎，请先前往「设置」检查环境。" : "LinkGet CLI engine not found. Check Settings first."
             }
         } catch {
             tgWizardError = error.localizedDescription
         }
     }
 
+    func scanDownloadsForGDriveClientJSON() {
+        guard !isHeadlessCapture else { return }
+        let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: downloads,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            gdriveDetectedDownloadsFile = nil
+            return
+        }
+        let matching = urls
+            .filter { $0.pathExtension.lowercased() == "json" && $0.lastPathComponent.lowercased().contains("client_secret") }
+            .sorted { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return da > db
+            }
+        for candidate in matching {
+            if let data = try? Data(contentsOf: candidate), CommandBuilder.validateGDriveClientJSON(data) {
+                gdriveDetectedDownloadsFile = candidate
+                return
+            }
+        }
+        gdriveDetectedDownloadsFile = nil
+    }
+
     func validateAndLoadGDriveJSON(url: URL) {
         gdriveClientPath = url.path
+        gdriveAuthError = nil
         if let data = try? Data(contentsOf: url) {
-            gdriveJSONValid = CommandBuilder.validateGDriveClientJSON(data)
-            if gdriveJSONValid == true {
-                Task { await applyGDriveSetup(path: url.path) }
+            let valid = CommandBuilder.validateGDriveClientJSON(data)
+            gdriveJSONValid = valid
+            if valid {
+                Task { await persistGDriveClientSecret(path: url.path) }
             }
         } else {
             gdriveJSONValid = false
         }
     }
 
-    private func applyGDriveSetup(path: String) async {
+    private func persistGDriveClientSecret(path: String) async {
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride),
               let setupArgs = try? CommandBuilder.buildGDriveSetupArguments(clientSecretPath: path) else {
+            gdriveAuthError = lang.isChinese ? "未检测到 LinkGet 引擎，请先前往「设置」检查环境。" : "LinkGet CLI engine not found. Check Settings first."
             return
         }
         guard let setupRes = try? await runner.run(executable: executable, arguments: setupArgs),
               setupRes.exitCode == 0 else {
+            gdriveAuthError = lang.isChinese ? "保存 JSON 凭据失败，请确认文件格式正确后重试。" : "Failed to save OAuth JSON. Verify the file and try again."
             return
         }
-
-        // `cloud setup` only persists client_secret.json; verify/trigger `cloud login --json` before marking `.connected`.
-        let loginRes = try? await runner.run(
-            executable: executable,
-            arguments: CommandBuilder.buildGDriveLoginArguments(),
-            proxyOverride: state.settings.proxyOverride
+        gdriveClientConfigured = true
+        gdriveJSONValid = true
+        gdriveAuthError = nil
+        updateAccount(
+            key: "gdrive",
+            state: .needsSetup,
+            label: lang.isChinese ? "凭据已导入 · 待授权" : "JSON Ready · Sign In"
         )
-        let authenticated: Bool = {
-            guard let data = loginRes?.stdout,
-                  loginRes?.exitCode == 0,
-                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let auth = dict["authenticated"] as? Bool else {
-                return false
-            }
-            return auth
-        }()
+    }
 
-        if authenticated {
-            updateAccount(key: "gdrive", state: .connected, label: "drive.file PKCE")
-        } else {
-            updateAccount(
-                key: "gdrive",
-                state: .needsSetup,
-                label: lang.isChinese ? "凭据已保存 · 待浏览器授权" : "Client Saved · Authorize"
-            )
+    func startGDriveBrowserAuth() {
+        guard !isHeadlessCapture else { return }
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
+            gdriveAuthError = lang.isChinese ? "未检测到 LinkGet 引擎，请先前往「设置」检查环境。" : "LinkGet CLI engine not found."
+            return
         }
+        cancelGDriveBrowserAuth()
+        let taskID = "gdrive-auth-\(UUID().uuidString)"
+        activeGDriveAuthTaskID = taskID
+        gdriveAuthInProgress = true
+        gdriveAuthError = nil
+
+        gdriveAuthTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.activeGDriveAuthTaskID == taskID {
+                    self.activeGDriveAuthTaskID = nil
+                    self.gdriveAuthInProgress = false
+                }
+            }
+            do {
+                let loginRes = try await self.runner.run(
+                    executable: executable,
+                    arguments: CommandBuilder.buildGDriveLoginArguments(),
+                    taskID: taskID,
+                    proxyOverride: self.state.settings.proxyOverride
+                )
+                guard !Task.isCancelled else { return }
+                let authenticated: Bool = {
+                    guard loginRes.exitCode == 0,
+                          let dict = try? JSONSerialization.jsonObject(with: loginRes.stdout) as? [String: Any] else {
+                        return false
+                    }
+                    return (dict["authenticated"] as? Bool) ?? (dict["ok"] as? Bool) ?? false
+                }()
+                if authenticated {
+                    self.gdriveClientConfigured = true
+                    self.gdriveAuthError = nil
+                    self.updateAccount(key: "gdrive", state: .connected, label: "Google Drive")
+                    await self.refreshAccountsStatus()
+                } else {
+                    let combined = "\(String(data: loginRes.stdout, encoding: .utf8) ?? "") \(loginRes.stderr)"
+                    if combined.localizedCaseInsensitiveContains("access_denied") {
+                        self.gdriveAuthError = self.lang.isChinese
+                            ? "Google 拒绝了授权：请点击上方「② 添加测试用户」，将你的 Gmail 加入测试用户列表后再点授权。"
+                            : "Google denied access: open Step ② above, add your Gmail under Test Users, then try again."
+                    } else if combined.localizedCaseInsensitiveContains("timeout") || combined.localizedCaseInsensitiveContains("timed out") {
+                        self.gdriveAuthError = self.lang.isChinese
+                            ? "等待浏览器授权超时，请重新点击下方按钮在浏览器中点「允许」。"
+                            : "Timed out waiting for browser approval. Click Sign in with Google again."
+                    } else {
+                        self.gdriveAuthError = self.lang.isChinese
+                            ? "授权未完成，请确认代理可用并在浏览器点击「允许」后重试。"
+                            : "Authorization did not complete. Check proxy/browser approval and try again."
+                    }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.gdriveAuthError = LinkDetector.redactSensitive(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelGDriveBrowserAuth() {
+        if let taskID = activeGDriveAuthTaskID {
+            runner.cancel(taskID: taskID)
+            activeGDriveAuthTaskID = nil
+        }
+        gdriveAuthTask?.cancel()
+        gdriveAuthTask = nil
+        gdriveAuthInProgress = false
     }
 
     func updateAccount(key: String, state newState: AccountConnectionState, label: String = "") {
@@ -1777,6 +1907,9 @@ final class AppModel: ObservableObject {
             if result.exitCode == 0 {
                 let entries = try JSONParsers.parseHistoryJSON(result.stdout)
                 state.replaceHistory(entries)
+                if selectedHistoryID == nil || !entries.contains(where: { $0.id == selectedHistoryID }) {
+                    selectedHistoryID = entries.first?.id
+                }
             }
         } catch {
             // Retain existing local list on transient errors

@@ -633,30 +633,74 @@ public enum JSONParsers {
         return QrScanResult(payloads: payloads, message: message)
     }
 
-    public static func parseAuthStatusJSON(_ data: Data) throws -> [String: Bool] {
+    public struct AuthPlatformSnapshot: Equatable, Sendable {
+        public let ready: Bool
+        public let state: String
+        public let clientConfigured: Bool
+        public let apiConfigured: Bool
+
+        public init(ready: Bool, state: String = "", clientConfigured: Bool = false, apiConfigured: Bool = false) {
+            self.ready = ready
+            self.state = state
+            self.clientConfigured = clientConfigured
+            self.apiConfigured = apiConfigured
+        }
+    }
+
+    public static func parseAuthStatusDetailJSON(_ data: Data) throws -> [String: AuthPlatformSnapshot] {
         guard let dict = try jsonObject(with: data) as? [String: Any] else {
             throw JSONParseError.unexpectedShape("auth payload must be an object")
         }
-        var result: [String: Bool] = [:]
+        var result: [String: AuthPlatformSnapshot] = [:]
         if let sites = (dict["sites"] ?? dict["accounts"] ?? dict["providers"] ?? dict["platforms"]) as? [String: Any] {
             for (k, v) in sites {
                 if let sub = v as? [String: Any] {
-                    result[k.lowercased()] = boolValue(sub["ready"] ?? sub["connected"] ?? sub["authenticated"] ?? sub["ok"])
+                    let ready = boolValue(sub["ready"] ?? sub["connected"] ?? sub["authenticated"] ?? sub["ok"])
+                    let state = stringValue(sub["state"]).lowercased()
+                    let clientConfigured = boolValue(sub["client_configured"]) || state == "configured"
+                    let apiConfigured = boolValue(sub["api_configured"])
+                    result[k.lowercased()] = AuthPlatformSnapshot(
+                        ready: ready,
+                        state: state,
+                        clientConfigured: clientConfigured,
+                        apiConfigured: apiConfigured
+                    )
                 } else {
-                    result[k.lowercased()] = boolValue(v)
+                    result[k.lowercased()] = AuthPlatformSnapshot(ready: boolValue(v))
                 }
             }
         } else if let list = (dict["platforms"] ?? dict["sites"] ?? dict["accounts"]) as? [[String: Any]] {
             for row in list {
                 let key = stringValue(row["key"] ?? row["site"] ?? row["id"] ?? row["name"]).lowercased()
                 if !key.isEmpty {
-                    result[key] = boolValue(row["ready"] ?? row["connected"] ?? row["authenticated"] ?? row["ok"])
+                    let ready = boolValue(row["ready"] ?? row["connected"] ?? row["authenticated"] ?? row["ok"])
+                    let state = stringValue(row["state"]).lowercased()
+                    let clientConfigured = boolValue(row["client_configured"]) || state == "configured"
+                    let apiConfigured = boolValue(row["api_configured"])
+                    result[key] = AuthPlatformSnapshot(
+                        ready: ready,
+                        state: state,
+                        clientConfigured: clientConfigured,
+                        apiConfigured: apiConfigured
+                    )
                 }
             }
         } else if let site = dict["site"] as? String {
-            result[site.lowercased()] = boolValue(dict["ready"] ?? dict["authenticated"] ?? dict["ok"])
+            let ready = boolValue(dict["ready"] ?? dict["authenticated"] ?? dict["ok"])
+            let state = stringValue(dict["state"]).lowercased()
+            result[site.lowercased()] = AuthPlatformSnapshot(
+                ready: ready,
+                state: state,
+                clientConfigured: boolValue(dict["client_configured"]) || state == "configured",
+                apiConfigured: boolValue(dict["api_configured"])
+            )
         }
         return result
+    }
+
+    public static func parseAuthStatusJSON(_ data: Data) throws -> [String: Bool] {
+        let detailed = try parseAuthStatusDetailJSON(data)
+        return detailed.mapValues { $0.ready }
     }
 
     public static func parseDiagnosisJSON(_ data: Data, lang: ResolvedLanguage = .zh) throws -> DiagnosisCard {

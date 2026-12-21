@@ -39,6 +39,23 @@ struct AccountsView: View {
                     }
                 }
 
+                if let banner = model.authActivityBanner {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(banner)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.textPrimary)
+                        Spacer()
+                    }
+                    .padding(11)
+                    .background(palette.accentSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                            .strokeBorder(palette.accent.opacity(0.30), lineWidth: hairline)
+                    )
+                }
+
                 ForEach(PlatformCategory.allCases) { category in
                     let groupAccounts = model.accounts.filter { $0.category == category }
                     if !groupAccounts.isEmpty {
@@ -248,9 +265,9 @@ struct AccountsView: View {
                     triggerPrimaryAuth(for: account)
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "slider.horizontal.3")
+                        Image(systemName: needsSetupSymbol(for: account))
                             .font(.system(size: 11))
-                        Text(model.t(.setupWizardAction))
+                        Text(needsSetupLabel(for: account))
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
@@ -258,6 +275,26 @@ struct AccountsView: View {
                 .buttonStyle(LinearSoftAccentButtonStyle(compact: true))
             }
         }
+    }
+
+    private func needsSetupSymbol(for account: PlatformAccountStatus) -> String {
+        if account.key == "gdrive" && model.gdriveClientConfigured {
+            return "person.badge.key"
+        }
+        if account.key == "telegram" && model.telegramAPIConfigured {
+            return "qrcode.viewfinder"
+        }
+        return "slider.horizontal.3"
+    }
+
+    private func needsSetupLabel(for account: PlatformAccountStatus) -> String {
+        if account.key == "gdrive" && model.gdriveClientConfigured {
+            return model.lang.isChinese ? "授权 Google 账号" : "Sign in with Google"
+        }
+        if account.key == "telegram" && model.telegramAPIConfigured {
+            return model.t(.qrLoginAction)
+        }
+        return model.t(.setupWizardAction)
     }
 
     private func disconnectedSymbol(for account: PlatformAccountStatus) -> String {
@@ -289,10 +326,10 @@ struct AccountsView: View {
         case .accountSignIn:
             Task { await model.startPikPakAccountSignIn() }
         case .telegramDual:
-            if account.state == .needsSetup {
-                model.activeSheet = .telegramWizard
-            } else {
+            if model.telegramAPIConfigured {
                 model.startQRLogin(for: "telegram")
+            } else {
+                model.activeSheet = .telegramWizard
             }
         case .gdriveWizard:
             model.activeSheet = .gdriveWizard

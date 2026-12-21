@@ -132,7 +132,7 @@ struct PopoverView: View {
             Button {
                 onDismissPopover?()
                 dismiss()
-                model.openWorkspace()
+                model.commandPaletteQuery = ""
                 model.isCommandPaletteOpen = true
             } label: {
                 HStack(spacing: 4) {
@@ -214,7 +214,9 @@ struct PopoverView: View {
                     Button {
                         model.applyPendingClipboardLink()
                     } label: {
-                        Text(model.t(.useClipboardAction))
+                        Text(model.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                             ? (model.lang.isChinese ? "填入" : "Paste")
+                             : model.t(.useClipboardAction))
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(palette.accentText)
                             .padding(.horizontal, 9)
