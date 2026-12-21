@@ -267,7 +267,7 @@ const I18N = {
     'guards.sub': 'Engineered so media never vanishes mid-failure, cloud/BT transfers stay strictly controlled, and secrets never leave your Mac.',
     'guards.g1Tag': 'APPLE PHOTOS & LIVE PHOTOS',
     'guards.g1Title': 'Byte-Verified Stage Cleanup',
-    'guards.g1Desc': 'Media is staged under ~/Library/Application Support/linkget/ and verified inside the managed Apple Photos library byte-for-byte before staging files are removed — with formal TLA+ lifecycle invariants.',
+    'guards.g1Desc': 'Media is staged under ~/Library/Application Support/linkget/ and verified inside the managed Apple Photos library byte-for-byte before owned staging files are removed — keeping shared originals and recovery receipts protected under formal TLA+ lifecycle invariants.',
     'guards.g2Tag': 'ARTICLES & AI READING',
     'guards.g2Title': 'Offline Archives, Chromium PNGs & Whisper/Vision',
     'guards.g2Desc': 'Save X, WeChat, Toutiao, Zhihu, and web articles to Obsidian-ready Markdown or network-disabled Chromium PNGs, and run local Whisper ASR, Vision OCR, keyframes, summarize, and translate.',
@@ -465,7 +465,7 @@ const I18N = {
     'guards.sub': '避免半途失败丢失媒体，严控网盘与 BT 传输边界，并确保所有会话凭据绝不离开你的 Mac。',
     'guards.g1Tag': 'APPLE 照片与实况图',
     'guards.g1Title': '字节级核对后清理暂存',
-    'guards.g1Desc': '媒体先保存在 ~/Library/Application Support/linkget/ 暂存区，经 Apple 照片托管库逐字节校验并配合 TLA+ 形式化不变量保护后，才删除临时副本。',
+    'guards.g1Desc': '媒体先保存在 ~/Library/Application Support/linkget/ 暂存区，经 Apple 照片托管库逐字节校验并配合 TLA+ 形式化不变量保护后，才清理所属临时副本，同时完整保留共享原文件与恢复回执。',
     'guards.g2Tag': '离线文章与 AI 阅读',
     'guards.g2Title': 'Markdown 归档、禁网长图与 Whisper/Vision',
     'guards.g2Desc': '将 X、公众号、头条、知乎与网页保存为 Obsidian 目录或禁网 Chromium 高清长图，并支持本地 Whisper 转录、Vision OCR、关键帧、摘要与翻译。',
@@ -732,19 +732,19 @@ function buildCommandAndPreview() {
         : `Job receipt + per-item checkpoints\n├─ ${dest === 'photos' ? 'Apple Photos verified imports' : `${folderPath}/`}\n└─ Transient errors resume via linkget retry keeping ${dest === 'photos' ? '--photos' : `--folder ${folderPath}`}`;
     } else if (xArticlePhotos) {
       outEl.textContent = isZh
-        ? 'Apple 照片图库\n└─ 2026-11-27-user-article.png（禁网 Chromium 本地渲染）\n暂存目录：~/Library/Application Support/linkget/（字节核对后删除）'
-        : 'Apple Photos Library\n└─ 2026-11-27-user-article.png (offline Chromium render)\nStaging: ~/Library/Application Support/linkget/ (removed after byte check)';
+        ? 'Apple 照片图库\n└─ 2026-11-27-user-article.png（禁网 Chromium 本地渲染）\n逐字节核对后，仅删除 Linkget 创建的临时副本。'
+        : 'Apple Photos Library\n└─ 2026-11-27-user-article.png (offline Chromium render)\nOnly Linkget’s temporary copy is removed after byte verification.';
     } else if (effectiveMode === 'article') {
       outEl.textContent = `${folderPath}/<Article Title>/\n├─ article.md\n├─ article.html\n├─ content.txt\n├─ content.json\n├─ assets/\n└─ source/`;
     } else if (effectiveMode === 'audio') {
       outEl.textContent = `${folderPath}/\n└─ Track Title (tagged audio stream + embedded cover)`;
     } else if (livePhotosActive) {
       outEl.textContent = isZh
-        ? 'Apple 照片图库\n├─ Live_Photo_01.HEIC + .MOV（已配对实况）\n└─ Live_Photo_02.HEIC + .MOV\n暂存目录：字节校验后自动清理'
-        : 'Apple Photos Library\n├─ Live_Photo_01.HEIC + .MOV (paired motion)\n└─ Live_Photo_02.HEIC + .MOV\nStaging cleared only after byte verification';
+        ? 'Apple 照片图库\n├─ Live_Photo_01.HEIC + .MOV（已配对实况）\n└─ Live_Photo_02.HEIC + .MOV\n逐字节核对后，仅删除 Linkget 创建的临时副本。'
+        : 'Apple Photos Library\n├─ Live_Photo_01.HEIC + .MOV (paired motion)\n└─ Live_Photo_02.HEIC + .MOV\nOnly Linkget’s temporary copy is removed after byte verification.';
     } else if (dest === 'photos') {
       outEl.textContent = isZh
-        ? 'Apple 照片图库\n└─ 已导入并完成字节级核对（~/Library/Application Support/linkget/ 已清理）'
+        ? 'Apple 照片图库\n└─ 已导入 Apple 照片并逐字节核对'
         : 'Apple Photos Library\n└─ Imported asset verified byte-for-byte in managed library';
     } else {
       outEl.textContent = `${folderPath}/\n└─ media_file.${effectiveMode === 'video' ? 'mp4' : 'jpg'} (completeness verified + FTS5 indexed)`;
