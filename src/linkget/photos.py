@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
+import sys
 import threading
 import time
 
@@ -144,15 +146,39 @@ def retain_originals(files):
 
 
 
+class _PhotosNotRunning(RuntimeError):
+    pass
+
+
+def _photos_pids():
+    processes = subprocess.run(["/usr/bin/pgrep", "-u", str(os.getuid()), "-x", "Photos"],
+                               text=True, capture_output=True, timeout=10)
+    pids = processes.stdout.split()
+    if processes.returncode == 1 and not pids and not processes.stderr.strip():
+        raise _PhotosNotRunning("Could not identify the running Photos app to verify its library.")
+    if processes.returncode or not pids or any(not pid.isdecimal() for pid in pids):
+        raise RuntimeError("Could not identify the running Photos app to verify its library.")
+    return pids
+
+
+def _launch_photos_background():
+    if sys.platform != "darwin":
+        return False
+    try:
+        result = subprocess.run(
+            ["/usr/bin/osascript", "-e", 'tell application "Photos" to launch'],
+            text=True, capture_output=True, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
 def library_directory():
     # Inspect the running Photos process, rather than preferences that can
     # differ between Terminal and other callers. Read only open-file paths:
     # never open the library database or launch/activate Photos here.
-    processes = subprocess.run(["/usr/bin/pgrep", "-u", str(os.getuid()), "-x", "Photos"],
-                               text=True, capture_output=True, timeout=10)
-    pids = processes.stdout.split()
-    if processes.returncode or not pids or any(not pid.isdecimal() for pid in pids):
-        raise RuntimeError("Could not identify the running Photos app to verify its library.")
+    pids = _photos_pids()
     result = subprocess.run(["/usr/sbin/lsof", "-a", "-p", ",".join(pids), "-Fn"],
                             text=True, capture_output=True, timeout=10)
     if result.returncode:
@@ -173,6 +199,90 @@ def library_directory():
     if not library.is_dir():
         raise RuntimeError("The open Photos library is unavailable or cannot be accessed: " + str(library))
     return library
+
+
+def _pick_existing_uuid(uuids, originals_root):
+    if len(uuids) == 1:
+        return uuids[0]
+    for uuid in uuids:
+        bucket = originals_root / uuid[0]
+        try:
+            for entry in bucket.iterdir():
+                if entry.name[:36].upper() == uuid and not entry.is_symlink() and entry.is_file():
+                    return uuid
+        except OSError:
+            continue
+    return uuids[0]
+
+
+def lookup_library_filenames(names, *, launch_if_stopped=False):
+    """Read-only lookup of non-trashed Photos assets by original filename.
+
+    Avoids Photos AppleScript's ``media items whose filename is ...``, which
+    triggers per-asset CoreData queries on Photos' main thread and can exceed
+    120 seconds on large libraries. Returns ``{filename: "<UUID>/L0/001"}``
+    when the active library database can be queried, or ``None`` if unavailable
+    so callers can fall back to AppleScript lookup. Never grants deletion
+    authority on its own: callers still run ``verify_library_copies``.
+    """
+    unique_names = list(dict.fromkeys(name for name in names if isinstance(name, str) and name))
+    if not unique_names:
+        return {}
+    library = None
+    try:
+        library = library_directory()
+    except _PhotosNotRunning:
+        if launch_if_stopped and _launch_photos_background():
+            for delay in (0.2, 0.4, 0.8, 1.5, 2.0):
+                time.sleep(delay)
+                try:
+                    library = library_directory()
+                    break
+                except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                    continue
+        if library is None:
+            return None
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return None
+    resolved_library = library.resolve()
+    database = resolved_library / "database" / "Photos.sqlite"
+    if database.is_symlink() or not database.is_file():
+        return None
+    connection = None
+    try:
+        connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2.0)
+        connection.execute("PRAGMA query_only = ON")
+        candidates = {}
+        for start in range(0, len(unique_names), 500):
+            chunk = unique_names[start:start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = connection.execute(
+                "SELECT aa.ZORIGINALFILENAME, a.ZUUID "
+                "FROM ZASSET a "
+                "JOIN ZADDITIONALASSETATTRIBUTES aa ON aa.ZASSET = a.Z_PK "
+                f"WHERE aa.ZORIGINALFILENAME IN ({placeholders}) "
+                "AND COALESCE(a.ZTRASHEDSTATE, 0) = 0 "
+                "ORDER BY COALESCE(a.ZADDEDDATE, 0) DESC, a.Z_PK DESC",
+                chunk,
+            ).fetchall()
+            for filename, uuid in rows:
+                if not isinstance(filename, str) or not isinstance(uuid, str):
+                    continue
+                normalized = asset_uuid(uuid)
+                if normalized is not None:
+                    bucket = candidates.setdefault(filename, [])
+                    if normalized not in bucket:
+                        bucket.append(normalized)
+        originals_root = resolved_library / "originals"
+        return {
+            filename: f"{_pick_existing_uuid(uuids, originals_root)}/L0/001"
+            for filename, uuids in candidates.items()
+        }
+    except (sqlite3.Error, OSError):
+        return None
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 def asset_uuid(identifier):

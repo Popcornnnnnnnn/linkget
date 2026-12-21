@@ -98,6 +98,9 @@ export interface DownloadResponse {
   audio_mode?: boolean;
   saved_count?: number;
   skipped_count?: number;
+  verified?: boolean;
+  removed_staged?: number;
+  next_step?: string;
   saved_files?: string[];
   files?: SavedFileMeta[];
   article_folder?: string | null;

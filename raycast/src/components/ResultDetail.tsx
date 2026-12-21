@@ -26,6 +26,8 @@ import { progressLabel, progressMarkdown } from "../lib/progress";
 import {
   type DownloadProgress,
   normalizeLinkgetError,
+  recoverTask,
+  resolveErrorRecovery,
   retryTask,
 } from "../lib/cli";
 import { shortenHomePath, summarizeMediaFiles } from "../lib/task-format";
@@ -233,6 +235,63 @@ export function ResultDetail(props: ResultDetailProps) {
     }
   };
 
+  const handleRecoverVerify = async (taskId: string, item?: number) => {
+    setIsRetrying(true);
+    const toast = await showToast({
+      style: Toast.Style.Animated,
+      title: `Verifying Photos import for ${taskId}…`,
+    });
+    try {
+      const res = await recoverTask(
+        taskId,
+        { verify: true, item },
+        { binaryPath: props.binaryPath },
+      );
+      const firstItem = res.items?.[0];
+      if (res.ok && firstItem) {
+        toast.style = Toast.Style.Success;
+        toast.title = "Photos Copy Verified";
+        setDownloadRes({
+          ...firstItem,
+          destination: firstItem.destination || "Photos",
+          task_id: res.task_id ?? taskId,
+          ok: true,
+        });
+        setErrorRes(undefined);
+        setKind("download");
+        return;
+      }
+      const firstFailed = res.items?.find(
+        (row) => row.status !== "completed" && row.error,
+      );
+      const errInfo = normalizeLinkgetError(
+        res.error || firstFailed?.error || firstItem?.error,
+        "Photos Verification Failed",
+      );
+      const nextStep = errInfo.nextStep || firstFailed?.next_step;
+      const category =
+        errInfo.category ||
+        (nextStep?.includes("--verify")
+          ? "photos_verification_pending"
+          : errorRes?.category);
+      toast.style = Toast.Style.Failure;
+      toast.title = errInfo.title;
+      toast.message = errInfo.message;
+      setErrorRes({
+        ...errInfo,
+        nextStep,
+        category,
+        taskId: res.task_id ?? taskId,
+      });
+    } catch (error) {
+      toast.style = Toast.Style.Failure;
+      toast.title = "Verification Failed";
+      toast.message = error instanceof Error ? error.message : String(error);
+    } finally {
+      setIsRetrying(false);
+    }
+  };
+
   if (progress) {
     return (
       <Detail
@@ -247,9 +306,13 @@ export function ResultDetail(props: ResultDetailProps) {
   }
 
   if (kind === "error" && errorRes) {
+    const recovery = resolveErrorRecovery(errorRes);
     const mdLines = [`# ${errorRes.title}`, "", errorRes.message];
     if (errorRes.nextStep) {
       mdLines.push("", "## Next Step", "", errorRes.nextStep);
+    }
+    if (recovery && !errorRes.nextStep?.includes(errorRes.taskId || "")) {
+      mdLines.push("", `\`${recovery.command}\``);
     }
     return (
       <Detail
@@ -274,11 +337,22 @@ export function ResultDetail(props: ResultDetailProps) {
         }
         actions={
           <ActionPanel>
-            {errorRes.retryable && errorRes.taskId && (
+            {recovery && errorRes.taskId && (
               <Action
-                title="Retry Download"
-                icon={Icon.ArrowClockwise}
-                onAction={() => void handleRetryTask(errorRes.taskId as string)}
+                title={recovery.title}
+                icon={
+                  recovery.action === "recover_verify"
+                    ? Icon.CheckCircle
+                    : Icon.ArrowClockwise
+                }
+                onAction={() =>
+                  void (recovery.action === "recover_verify"
+                    ? handleRecoverVerify(
+                        errorRes.taskId as string,
+                        recovery.item,
+                      )
+                    : handleRetryTask(errorRes.taskId as string))
+                }
               />
             )}
             <Action
@@ -291,9 +365,20 @@ export function ResultDetail(props: ResultDetailProps) {
                 })
               }
             />
+            {recovery && (
+              <Action.CopyToClipboard
+                title="Copy Recovery Command"
+                content={recovery.command}
+              />
+            )}
             <Action.CopyToClipboard
               title="Copy Error Details"
-              content={[errorRes.title, errorRes.message, errorRes.nextStep]
+              content={[
+                errorRes.title,
+                errorRes.message,
+                errorRes.nextStep,
+                recovery?.command,
+              ]
                 .filter(Boolean)
                 .join("\n\n")}
             />

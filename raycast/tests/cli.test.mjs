@@ -21,6 +21,7 @@ import {
   buildDownloadArgs,
   buildInspectArgs,
   buildReadArgs,
+  buildRecoverArgs,
   buildTasksArgs,
   effectiveSaveMode,
   extractUrlInput,
@@ -33,6 +34,7 @@ import {
   resolveDefaultDownloadTarget,
   resolveEffectiveArticleFolder,
   resolveEffectiveAudioFolder,
+  resolveErrorRecovery,
   resolveInputTarget,
   resolveLinkgetBinary,
   resolveReadOutputFolder,
@@ -143,6 +145,50 @@ test("argument builders produce exact CLI flag arrays", () => {
   assert.deepEqual(
     buildReadArgs("/tmp/clip.mp4", { frameOcr: true, browser: "none" }),
     ["read", "/tmp/clip.mp4", "--frame-ocr", "--browser", "none", "--non-interactive", "--json"],
+  );
+
+  assert.deepEqual(buildRecoverArgs("task-1", { verify: true }), [
+    "recover",
+    "task-1",
+    "--verify",
+    "--non-interactive",
+    "--json",
+  ]);
+  assert.deepEqual(buildRecoverArgs("task-1", { verify: true, item: 3 }), [
+    "recover",
+    "task-1",
+    "--item",
+    "3",
+    "--verify",
+    "--non-interactive",
+    "--json",
+  ]);
+
+  assert.deepEqual(
+    resolveErrorRecovery({
+      taskId: "task-1",
+      category: "photos_verification_pending",
+      nextStep: "Resolve the verification error, then run linkget recover task-1 --item 2 --verify.",
+      retryable: false,
+    }),
+    {
+      action: "recover_verify",
+      title: "Verify Photos Import",
+      command: "linkget recover task-1 --item 2 --verify",
+      item: 2,
+    },
+  );
+  assert.deepEqual(
+    resolveErrorRecovery({
+      taskId: "task-2",
+      category: "postprocessing",
+      retryable: false,
+    }),
+    {
+      action: "retry",
+      title: "Retry / Recover Task",
+      command: "linkget retry task-2",
+    },
   );
 
   assert.deepEqual(buildTasksArgs({ limit: 50, kind: "download" }), [
