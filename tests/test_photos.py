@@ -1,5 +1,6 @@
 """Preserve original bytes without invoking Photos or touching the user's library."""
 from pathlib import Path
+import sqlite3
 from subprocess import CompletedProcess
 import tempfile
 import unittest
@@ -190,6 +191,193 @@ class PhotosSafetyTests(unittest.TestCase):
         cli.save_folder([source], destination)
         self.assertEqual(cli.save_folder([source], destination), ([], 1))
         self.assertEqual(len(list(destination.iterdir())), 2)
+
+
+class PhotosDatabaseLookupTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        mocked = patch.object(accounts, "directory", return_value=self.root / "linkget/sessions")
+        mocked.start()
+        self.addCleanup(mocked.stop)
+
+    def _create_library_db(self, library, rows):
+        db = library / "database" / "Photos.sqlite"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(db)
+        conn.execute(
+            "CREATE TABLE ZASSET (Z_PK INTEGER PRIMARY KEY, ZUUID TEXT, ZTRASHEDSTATE INTEGER, ZADDEDDATE REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE ZADDITIONALASSETATTRIBUTES (Z_PK INTEGER PRIMARY KEY, ZASSET INTEGER, ZORIGINALFILENAME TEXT)"
+        )
+        for pk, (uuid, filename, trashed, added) in enumerate(rows, 1):
+            conn.execute("INSERT INTO ZASSET VALUES (?, ?, ?, ?)", (pk, uuid, trashed, added))
+            conn.execute("INSERT INTO ZADDITIONALASSETATTRIBUTES VALUES (?, ?, ?)", (pk, pk, filename))
+        conn.commit()
+        conn.close()
+        return db
+
+    def test_lookup_filters_trashed_handles_spaces_and_prefers_existing_original(self):
+        library = self.root / "My Photos Library.photoslibrary"
+        active_uuid = "90FA4F22-C80E-43F2-A2AF-FE5BA03A989E"
+        missing_newer_uuid = "AAAAAAAA-C80E-43F2-A2AF-FE5BA03A989E"
+        trashed_uuid = "BBBBBBBB-C80E-43F2-A2AF-FE5BA03A989E"
+        self._create_library_db(library, [
+            (active_uuid, "linkget-dup.mp4", 0, 100.0),
+            (missing_newer_uuid, "linkget-dup.mp4", 0, 200.0),
+            (trashed_uuid, "linkget-trashed.mp4", 1, 300.0),
+        ])
+        managed = library / "originals/9" / f"{active_uuid}.mp4"
+        managed.parent.mkdir(parents=True)
+        managed.write_bytes(b"video")
+        with patch.object(photos, "library_directory", return_value=library):
+            found = photos.lookup_library_filenames(["linkget-dup.mp4", "linkget-trashed.mp4", "linkget-absent.mp4"])
+        self.assertEqual(found, {"linkget-dup.mp4": f"{active_uuid}/L0/001"})
+
+    def test_lookup_returns_none_for_unknown_schema_or_symlink_db(self):
+        library = self.root / "Broken.photoslibrary"
+        db = library / "database" / "Photos.sqlite"
+        db.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE OTHER (id INTEGER)")
+        conn.commit()
+        conn.close()
+        with patch.object(photos, "library_directory", return_value=library):
+            self.assertIsNone(photos.lookup_library_filenames(["linkget-any.mp4"]))
+
+        real_db = self.root / "outside.sqlite"
+        real_db.write_bytes(b"")
+        symlink_lib = self.root / "Symlink.photoslibrary"
+        (symlink_lib / "database").mkdir(parents=True)
+        (symlink_lib / "database" / "Photos.sqlite").symlink_to(real_db)
+        with patch.object(photos, "library_directory", return_value=symlink_lib):
+            self.assertIsNone(photos.lookup_library_filenames(["linkget-any.mp4"]))
+
+    def test_existing_asset_skips_osascript_and_still_verifies_managed_copy(self):
+        source = self.root / "download" / "clip.mp4"
+        source.parent.mkdir()
+        source.write_bytes(b"video-bytes")
+        digest = photos.digest(source)
+        retained_name = f"linkget-{digest}.mp4"
+        uuid = "0DB23D0E-D4B3-4A14-83A2-AA9036073CE5"
+        library = self.root / "Photos Library.photoslibrary"
+        self._create_library_db(library, [(uuid, retained_name, 0, 100.0)])
+        managed = library / "originals/0" / f"{uuid}.mp4"
+        managed.parent.mkdir(parents=True)
+        managed.write_bytes(source.read_bytes())
+
+        with patch.object(cli.subprocess, "run") as run, \
+             patch.object(photos, "library_directory", return_value=library):
+            self.assertEqual(cli.import_photos([source], False), ([], 1))
+        run.assert_not_called()
+        self.assertEqual(list(photos.originals_directory().iterdir()), [])
+
+    def test_existing_asset_with_missing_managed_copy_keeps_staged_original(self):
+        source = self.root / "download" / "clip.mp4"
+        source.parent.mkdir()
+        source.write_bytes(b"video-bytes")
+        retained_name = f"linkget-{photos.digest(source)}.mp4"
+        uuid = "0DB23D0E-D4B3-4A14-83A2-AA9036073CE5"
+        library = self.root / "Photos Library.photoslibrary"
+        self._create_library_db(library, [(uuid, retained_name, 0, 100.0)])
+
+        with patch.object(cli.subprocess, "run") as run, \
+             patch.object(photos, "library_directory", return_value=library):
+            with self.assertRaisesRegex(RuntimeError, "Originals are safe"):
+                cli.import_photos([source], False)
+        run.assert_not_called()
+        self.assertEqual(next(photos.originals_directory().iterdir()).read_bytes(), source.read_bytes())
+
+    def test_mixed_existing_and_new_imports_only_new_with_skip_lookup(self):
+        existing_src = self.root / "a" / "old.jpg"
+        new_src = self.root / "b" / "new.jpg"
+        existing_src.parent.mkdir()
+        new_src.parent.mkdir()
+        existing_src.write_bytes(b"already-in-photos")
+        new_src.write_bytes(b"brand-new-photo")
+
+        existing_uuid = "11111111-1111-1111-1111-111111111111"
+        new_uuid = "22222222-2222-2222-2222-222222222222"
+        library = self.root / "Photos Library.photoslibrary"
+        self._create_library_db(library, [(existing_uuid, f"linkget-{photos.digest(existing_src)}.jpg", 0, 100.0)])
+        existing_managed = library / "originals/1" / f"{existing_uuid}.jpg"
+        existing_managed.parent.mkdir(parents=True)
+        existing_managed.write_bytes(existing_src.read_bytes())
+
+        seen_commands = []
+        def importer(command, **kwargs):
+            seen_commands.append((command, kwargs.get("timeout")))
+            new_managed = library / "originals/2" / f"{new_uuid}.jpg"
+            new_managed.parent.mkdir(parents=True, exist_ok=True)
+            new_managed.write_bytes(Path(command[-1]).read_bytes())
+            return CompletedProcess(command, 0, f"1:0:1\n{new_uuid}/L0/001", "")
+
+        with patch.object(cli.subprocess, "run", side_effect=importer), \
+             patch.object(photos, "library_directory", return_value=library):
+            saved, skipped = cli.import_photos([existing_src, new_src], True)
+        self.assertEqual((saved, skipped), ([new_src], 1))
+        self.assertEqual(len(seen_commands), 1)
+        cmd, timeout = seen_commands[0]
+        self.assertEqual(cmd[2:4], ["--date-now", "--skip-lookup"])
+        self.assertEqual(len(cmd), 5)
+        self.assertTrue(cmd[4].endswith(f"linkget-{photos.digest(new_src)}.jpg"))
+        self.assertGreaterEqual(timeout, 300)
+        self.assertEqual(list(photos.originals_directory().iterdir()), [])
+
+    def test_lookup_launches_photos_only_when_stopped(self):
+        library = self.root / "Photos Library.photoslibrary"
+        self._create_library_db(library, [("11111111-1111-1111-1111-111111111111", "linkget-a.jpg", 0, 1.0)])
+        calls = []
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[0] == "/usr/bin/pgrep":
+                if len([c for c in calls if c[0] == "/usr/bin/pgrep"]) == 1:
+                    return CompletedProcess(cmd, 1, "", "")
+                return CompletedProcess(cmd, 0, "42\n", "")
+            if cmd[0] == "/usr/bin/osascript":
+                return CompletedProcess(cmd, 0, "", "")
+            if cmd[0] == "/usr/sbin/lsof":
+                return CompletedProcess(cmd, 0, f"n{library}/database/Photos.sqlite\n", "")
+            raise AssertionError(cmd)
+
+        with patch.object(photos.sys, "platform", "darwin"), \
+             patch.object(photos.subprocess, "run", side_effect=fake_run), \
+             patch.object(photos.time, "sleep"):
+            found = photos.lookup_library_filenames(["linkget-a.jpg"], launch_if_stopped=True)
+        self.assertEqual(found, {"linkget-a.jpg": "11111111-1111-1111-1111-111111111111/L0/001"})
+        self.assertTrue(any(c[0] == "/usr/bin/osascript" and "launch" in c[-1] for c in calls))
+
+    def test_existing_live_photo_pair_skips_osascript_and_verifies_both_resources(self):
+        img = self.root / "dl" / "photo.jpg"
+        mov = self.root / "dl" / "photo.mov"
+        img.parent.mkdir()
+        img.write_bytes(b"live-image-bytes")
+        mov.write_bytes(b"live-motion-bytes")
+
+        uuid = "9DA6C2DE-66AB-4069-B6D9-3AC828B59D36"
+        library = self.root / "Photos Library.photoslibrary"
+        retained_img = photos.originals_directory() / "linkget-live-pair123.jpg"
+        retained_mov = photos.originals_directory() / "linkget-live-pair123.mov"
+        self._create_library_db(library, [(uuid, retained_img.name, 0, 100.0)])
+        (library / "originals/9").mkdir(parents=True)
+        (library / "originals/9" / f"{uuid}.jpeg").write_bytes(img.read_bytes())
+        (library / "originals/9" / f"{uuid}.mov").write_bytes(mov.read_bytes())
+
+        def fake_retain_pairs(pairs, directory):
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            p_img = photos.ownership.copy(photos.ownership.FileProof.observe(img), retained_img)
+            p_mov = photos.ownership.copy(photos.ownership.FileProof.observe(mov), retained_mov)
+            return photos.ownership.FileList([retained_img, retained_mov], [p_img, p_mov])
+
+        with patch.object(cli.subprocess, "run") as run, \
+             patch.object(photos, "library_directory", return_value=library), \
+             patch.object(cli.destinations, "retain_pairs", side_effect=fake_retain_pairs):
+            saved, skipped = cli.import_photos([img, mov], False, {("photo.jpg", "photo.mov"): [img, mov]})
+        self.assertEqual((saved, skipped), ([], 2))
+        run.assert_not_called()
+        self.assertEqual(list(photos.originals_directory().iterdir()), [])
 
 
 if __name__ == "__main__":

@@ -5,13 +5,27 @@ import shutil
 import subprocess
 if __package__:
     from .failures import PhotosVerificationPending
-    from .photos import asset_uuid, originals_directory, originals_lock, prune_receipt, referenced_originals
+    from .photos import (
+        asset_uuid,
+        lookup_library_filenames,
+        originals_directory,
+        originals_lock,
+        prune_receipt,
+        referenced_originals,
+    )
     from .hashing import digest_session
     from .live import retain_pairs
     from . import jobs, transfers, staging, ownership
 else:
     from failures import PhotosVerificationPending
-    from photos import asset_uuid, originals_directory, originals_lock, prune_receipt, referenced_originals
+    from photos import (
+        asset_uuid,
+        lookup_library_filenames,
+        originals_directory,
+        originals_lock,
+        prune_receipt,
+        referenced_originals,
+    )
     from hashing import digest_session
     from live import retain_pairs
     import jobs, transfers, staging, ownership
@@ -92,6 +106,68 @@ def _carry_created_proofs(proofs, existing_receipt):
             proofs[canon_path] = carried
 
 
+def _live_stem(name):
+    if not name.startswith("linkget-live-"):
+        return ""
+    return name.partition(".")[0]
+
+
+def _group_photos_paths(paths):
+    """Group retained paths identically to import.applescript (Live Photo pairs share one name)."""
+    groups = []
+    by_key = {}
+    for pos, path in enumerate(paths):
+        name = path.name
+        stem = _live_stem(name)
+        key = stem or name
+        group = by_key.get(key)
+        if group is None:
+            group = {"key": key, "name": "", "positions": []}
+            by_key[key] = group
+            groups.append(group)
+        group["positions"].append(pos)
+        if not stem or not name.lower().endswith(".mov"):
+            if group["name"]:
+                return None
+            group["name"] = name
+    for group in groups:
+        if not group["name"]:
+            return None
+        if _live_stem(group["name"]) and len(group["positions"]) != 2:
+            return None
+    return groups
+
+
+def _photos_import_timeout(file_count):
+    return min(600, max(300, 120 + 30 * max(1, file_count)))
+
+
+def _run_photos_importer(importer, date_now, paths, *, skip_lookup=False):
+    timeout = _photos_import_timeout(len(paths))
+    command = ["/usr/bin/osascript", str(importer), "--date-now" if date_now else "--keep-date"]
+    if skip_lookup:
+        command.append("--skip-lookup")
+    command.extend(map(str, paths))
+    try:
+        result = subprocess.run(command, text=True, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Photos import did not finish within {timeout} seconds. Original files have been kept.\n"
+                           + "Originals are safe in: " + str(originals_directory())) from None
+    if result.returncode:
+        raise RuntimeError("Photos could not import the media. Allow terminal access in System Settings > Privacy & Security > Automation, or use --folder for unsupported formats.\n"
+                           + "Originals are safe in: " + str(originals_directory()) + "\n" + result.stderr.strip())
+    response, _, identifier_text = result.stdout.strip().partition("\n")
+    if not re.fullmatch(r"\d+:\d+(?::\d+)*", response):
+        raise RuntimeError("Photos returned an invalid import result. Original files have been kept.")
+    saved, skipped, *indexes = map(int, response.split(":"))
+    if (saved + skipped != len(paths) or saved != len(indexes)
+            or len(set(indexes)) != len(indexes)
+            or any(index < 1 or index > len(paths) for index in indexes)):
+        raise RuntimeError("Photos returned an unexpected item count. Original files have been kept.")
+    returned_ids = identifier_text.split("\t") if identifier_text else []
+    return saved, skipped, indexes, returned_ids
+
+
 def import_photos(files, date_now, live_pairs, retain_originals, verify_library_copies):
     with digest_session():
         return _import_photos(files, date_now, live_pairs, retain_originals, verify_library_copies)
@@ -156,25 +232,40 @@ def _import_photos(files, date_now, live_pairs, retain_originals, verify_library
     importer = Path(__file__).with_name("import.applescript")
     for proof in (*sources, *pair_inputs, *proofs.values()):
         proof.verify(fresh=True)
-    try:
-        result = subprocess.run(["/usr/bin/osascript", str(importer),
-                                 "--date-now" if date_now else "--keep-date",
-                                 *map(str, unique)], text=True, capture_output=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("Photos import did not finish within 120 seconds. Original files have been kept.\n"
-                           + "Originals are safe in: " + str(originals_directory())) from None
-    if result.returncode:
-        raise RuntimeError("Photos could not import the media. Allow terminal access in System Settings > Privacy & Security > Automation, or use --folder for unsupported formats.\n"
-                           + "Originals are safe in: " + str(originals_directory()) + "\n" + result.stderr.strip())
-    response, _, identifier_text = result.stdout.strip().partition("\n")
-    if not re.fullmatch(r"\d+:\d+(?::\d+)*", response):
-        raise RuntimeError("Photos returned an invalid import result. Original files have been kept.")
-    saved, skipped, *indexes = map(int, response.split(":"))
-    if (saved + skipped != len(unique) or saved != len(indexes)
-            or len(set(indexes)) != len(indexes)
-            or any(index < 1 or index > len(unique) for index in indexes)):
-        raise RuntimeError("Photos returned an unexpected item count. Original files have been kept.")
-    returned_ids = identifier_text.split("\t") if identifier_text else []
+    groups = _group_photos_paths(unique)
+    existing_map = (
+        lookup_library_filenames([group["name"] for group in groups], launch_if_stopped=True)
+        if groups is not None else None
+    )
+    if existing_map is not None:
+        resolved_ids = [None] * len(unique)
+        import_positions = []
+        for group in groups:
+            existing_id = existing_map.get(group["name"])
+            if existing_id:
+                for pos in group["positions"]:
+                    resolved_ids[pos] = existing_id
+            else:
+                import_positions.extend(group["positions"])
+        paths_to_import = [unique[pos] for pos in import_positions]
+        if paths_to_import:
+            _, _, new_indexes, new_returned_ids = _run_photos_importer(
+                importer, date_now, paths_to_import, skip_lookup=True,
+            )
+            indexes = [import_positions[index - 1] + 1 for index in new_indexes]
+            if len(new_returned_ids) == len(paths_to_import):
+                for pos, identifier in zip(import_positions, new_returned_ids):
+                    resolved_ids[pos] = identifier
+                returned_ids = resolved_ids
+            else:
+                returned_ids = []
+        else:
+            indexes = []
+            returned_ids = resolved_ids
+        saved = len(indexes)
+        skipped = len(unique) - saved
+    else:
+        saved, skipped, indexes, returned_ids = _run_photos_importer(importer, date_now, unique)
     same_receipt_files = recoverable_existing and _same_receipt_files(
         existing_receipt.get("files", []), receipt.get("files", []))
     if same_receipt_files:

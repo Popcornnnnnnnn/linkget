@@ -1,6 +1,6 @@
 \* TLA+ specification of linkget's critical media, batch, and detached read-task lifecycles.
 \*
-\* Code mapping (verified at sync_commit 56fab93474ed26b677e801e1843733e01092cb14):
+\* Code mapping (verified at sync_commit 11a88a6fe3167daf71bf0208dd807885eb30d24c & 455a692048025b0876ea6c07b5a57cbb6f80b042):
 \*   - Photos shared original staging, receipt recording, redownload preservation, and cleanup:
 \*       src/linkget/ownership.py    (copy, FileProof.remove)
 \*       src/linkget/photos.py       (originals_lock, referenced_originals, retain_originals, prune_receipt)

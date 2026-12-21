@@ -252,7 +252,7 @@ class ResolutionReuseTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("osacompile"), "macOS AppleScript required")
 class PhotosScriptTests(unittest.TestCase):
-    def run_importer(self, names, imported, existing=None, date_now=False):
+    def run_importer(self, names, imported, existing=None, date_now=False, skip_lookup=False):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             script = Path(photos.__file__).with_name("import.applescript")
@@ -294,7 +294,11 @@ class PhotosScriptTests(unittest.TestCase):
     return run script fakePhotos with parameters (items 2 thru -1 of argv)
 end run
 ''')
-            return subprocess.run(["/usr/bin/osascript", str(driver), str(compiled), "--date-now" if date_now else "--keep-date", *paths], text=True, capture_output=True, timeout=10)
+            args = ["/usr/bin/osascript", str(driver), str(compiled), "--date-now" if date_now else "--keep-date"]
+            if skip_lookup:
+                args.append("--skip-lookup")
+            args.extend(paths)
+            return subprocess.run(args, text=True, capture_output=True, timeout=10)
 
     def test_shuffled_results_duplicates_and_motion_first_pair_need_one_lookup_each(self):
         result = self.run_importer(["new.jpg", "existing.jpg", "linkget-live-pair.mov", "linkget-live-pair.jpg"], [["linkget-live-pair.jpg", "LIVE/L0/001"], ["new.jpg", "NEW/L0/001"]], existing=["existing.jpg"], date_now=True)
@@ -305,6 +309,16 @@ end run
         result = self.run_importer(["linkget-live-pair.jpg", "linkget-live-pair.mov"], [], existing=["linkget-live-pair.jpg"])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "0:2\nEXISTING/L0/001\tEXISTING/L0/001\nqueries=1")
+
+    def test_skip_lookup_imports_directly_with_zero_existing_queries(self):
+        result = self.run_importer(
+            ["new.jpg", "linkget-live-pair.mov", "linkget-live-pair.jpg"],
+            [["linkget-live-pair.jpg", "LIVE/L0/001"], ["new.jpg", "NEW/L0/001"]],
+            existing=["new.jpg"],
+            skip_lookup=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "3:0:1:2:3\nNEW/L0/001\tLIVE/L0/001\tLIVE/L0/001\nqueries=0")
 
     def test_unknown_or_repeated_import_result_and_incomplete_pair_fail_safely(self):
         for names, imported in ((["first.jpg"], [["unknown.jpg", "X"]]), (["first.jpg", "second.jpg"], [["first.jpg", "X"], ["first.jpg", "X"]]), (["linkget-live-pair.mov"], []), (["linkget-live-pair.jpg"], [])):
