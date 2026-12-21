@@ -8,7 +8,7 @@
   <title>Linkget — Save Social Media, Live Photos &amp; Long Reads Locally on macOS</title>
   <meta name="description" content="Local-first MIT macOS CLI, Raycast extension, and stdio MCP server for saving photos, Live Photos, videos, audio, and X/web articles to Apple Photos or Markdown folders.">
   <link rel="canonical" href="https://linkget.popcornnn.xyz/">
-  <meta property="og:title" content="Linkget v0.4.0 — Save Posts, Live Photos &amp; Long Reads Locally">
+  <meta property="og:title" content="Linkget v0.4.1 — Save Posts, Live Photos &amp; Long Reads Locally">
   <meta property="og:description" content="Resolve post links locally with browser session reuse, ffprobe completeness checks, offline X Article rendering, CLI, Raycast extension, and stdio MCP server.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://linkget.popcornnn.xyz/">
@@ -16,7 +16,7 @@
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Linkget v0.4.0 — Local macOS Archiver for Photos &amp; Markdown">
+  <meta name="twitter:title" content="Linkget v0.4.1 — Local macOS Archiver for Photos &amp; Markdown">
   <meta name="twitter:description" content="Save photos, Live Photos, videos, audio, and X/WeChat/Zhihu/web articles into Apple Photos or local Markdown folders via CLI, Raycast, and MCP.">
   <meta name="twitter:image" content="https://linkget.popcornnn.xyz/assets/og-linkget.png">
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
@@ -33,7 +33,7 @@
       <a class="brand-link" href="#main-content">
         <img class="brand-icon" src="./assets/favicon.svg" alt="" width="28" height="28">
         <span>Linkget</span>
-        <span class="brand-badge">v0.4.0</span>
+        <span class="brand-badge">v0.4.1</span>
       </a>
 
       <nav class="primary-nav" aria-label="Primary">
@@ -84,7 +84,7 @@
           <div class="cta-row">
             <a class="btn-primary" href="#router" data-i18n="hero.ctaPrimary">Try Command Router</a>
             <a class="btn-secondary" href="https://github.com/Popcornnnnnnnn/linkget" data-i18n="hero.ctaRepo">GitHub Repo</a>
-            <a class="btn-secondary" href="https://github.com/Popcornnnnnnnn/linkget/releases/tag/v0.4.0" data-i18n="hero.ctaRelease">v0.4.0 Release</a>
+            <a class="btn-secondary" href="https://github.com/Popcornnnnnnnn/linkget/releases/tag/v0.4.1" data-i18n="hero.ctaRelease">v0.4.1 Release</a>
           </div>
 
           <div class="highlight-strip">
@@ -388,7 +388,7 @@ Staging: ~/Library/Application Support/linkget/ (removed after byte check)</div>
               <span class="feature-tag" data-i18n="guards.g1Tag">APPLE PHOTOS</span>
               <h3 data-i18n="guards.g1Title">Byte-Verified Stage Cleanup</h3>
               <p data-i18n="guards.g1Desc">
-                Media is staged under ~/Library/Application Support/linkget/ and verified inside the managed Apple Photos library byte-for-byte before staging files are deleted.
+                Media is staged under ~/Library/Application Support/linkget/ and verified inside the managed Apple Photos library byte-for-byte before owned staging files are deleted, while shared originals and recovery receipts stay protected.
               </p>
             </article>
 
@@ -425,7 +425,7 @@ Staging: ~/Library/Application Support/linkget/ (removed after byte check)</div>
         <div class="section-head">
           <h2 data-i18n="sites.heading">Supported Sites</h2>
           <p data-i18n="sites.sub">
-            Single-post resolvers, article archivers, and audio extractors verified in Linkget v0.4.0. Filter by what you want to save.
+            Single-post resolvers, article archivers, and audio extractors verified in Linkget v0.4.1. Filter by what you want to save.
           </p>
         </div>
 
@@ -439,7 +439,7 @@ Staging: ~/Library/Application Support/linkget/ (removed after byte check)</div>
 
         <div class="table-scroll" tabindex="0" role="region" aria-label="Supported sites table" id="sites-table-region">
           <table class="sites-table">
-            <caption data-i18n="sites.caption">Single-post, article, and music routes in Linkget v0.4.0</caption>
+            <caption data-i18n="sites.caption">Single-post, article, and music routes in Linkget v0.4.1</caption>
             <thead>
               <tr>
                 <th scope="col" data-i18n="sites.colSite">Site</th>
@@ -655,13 +655,13 @@ npm test &amp;&amp; npm run lint &amp;&amp; npm run build
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong data-i18n="footer.brand">Linkget v0.4.0 · MIT License</strong>
+        <strong data-i18n="footer.brand">Linkget v0.4.1 · MIT License</strong>
         <span data-i18n="footer.note"> — Runs locally on macOS. Zero cloud services or telemetry.</span>
       </div>
       <nav class="footer-links" aria-label="Footer">
         <a href="https://popcornnn.xyz/" data-i18n="footer.home">popcornnn.xyz</a>
         <a href="https://github.com/Popcornnnnnnnn/linkget" data-i18n="footer.repo">GitHub</a>
-        <a href="https://github.com/Popcornnnnnnnn/linkget/releases/tag/v0.4.0" data-i18n="footer.release">Releases</a>
+        <a href="https://github.com/Popcornnnnnnnn/linkget/releases" data-i18n="footer.release">Releases</a>
         <a href="https://github.com/Popcornnnnnnnn/linkget/blob/main/raycast/README.md" data-i18n="footer.raycast">Raycast</a>
         <a href="https://github.com/Popcornnnnnnnn/linkget/issues" data-i18n="footer.issues">Issues</a>
         <a href="https://linux.do/" rel="noopener noreferrer" data-i18n="footer.linuxdo">LINUX DO</a>
