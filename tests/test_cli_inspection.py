@@ -137,6 +137,40 @@ class InspectionTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):self.assertEqual(cli.main(['help','doctor']),0)
         self.assertIn('--check-session',out.getvalue())
 
+    def test_doctor_detects_distinct_install_drift_and_ignores_same_target_symlinks(self):
+        from linkget import diagnostics
+        bin_a = self.root / "bin_a" / "linkget"
+        bin_b = self.root / "bin_b" / "linkget"
+        link_a = self.root / "bin_c" / "linkget"
+        for target in (bin_a, bin_b):
+            target.parent.mkdir(parents=True)
+            target.write_text("#!/bin/sh\nexit 0\n")
+            target.chmod(0o755)
+        link_a.parent.mkdir(parents=True)
+        link_a.symlink_to(bin_a)
+
+        entries, drift = diagnostics.installed_binaries([bin_a, link_a])
+        self.assertEqual(len(entries), 2)
+        self.assertFalse(drift)
+
+        entries2, drift2 = diagnostics.installed_binaries([bin_a, bin_b])
+        self.assertEqual(len(entries2), 2)
+        self.assertTrue(drift2)
+
+    def test_canary_corpus_manifest_is_well_formed_and_covers_core_formats(self):
+        manifest_path = Path(__file__).resolve().parent / "fixtures" / "media_cases.json"
+        cases = json.loads(manifest_path.read_text())["cases"]
+        ids = [case["id"] for case in cases]
+        self.assertEqual(len(ids), len(set(ids)), "Duplicate case IDs in media_cases.json")
+        active = [case for case in cases if case.get("coverage") == "active"]
+        self.assertGreaterEqual(len(active), 35)
+        for case in active:
+            self.assertTrue(case.get("url"), f"Active case missing url: {case['id']}")
+            self.assertTrue(case.get("format_tag"), f"Active case missing format_tag: {case['id']}")
+        formats = {case["format_tag"] for case in active}
+        for required in ("single_photo", "gallery", "live_photo", "video", "short_video", "short_link", "share_text", "audio", "article"):
+            self.assertIn(required, formats)
+
     def retained_journal(self):
         from types import SimpleNamespace
         stage=tempfile.TemporaryDirectory(prefix='linkget-');self.addCleanup(stage.cleanup);root=Path(stage.name).resolve()
