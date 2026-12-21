@@ -206,6 +206,7 @@ struct MaccyMenuRow: View {
     @Environment(\.lgPalette) private var palette
     let title: String
     var symbol: String? = nil
+    var tint: Color? = nil
     var shortcut: String? = nil
     var isDestructive: Bool = false
     let action: () -> Void
@@ -216,9 +217,9 @@ struct MaccyMenuRow: View {
             HStack(spacing: 8) {
                 if let symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isHovered ? Color.white : (isDestructive ? palette.redText : palette.textSecondary))
-                        .frame(width: 15)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isHovered ? Color.white : (isDestructive ? palette.redText : (tint ?? palette.textSecondary)))
+                        .frame(width: 16)
                 }
                 Text(title)
                     .font(.system(size: 12.5, weight: .regular))
@@ -243,6 +244,169 @@ struct MaccyMenuRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Stats / Apple System Settings Visual Craft Primitives
+
+enum StatsBrandColors {
+    static func forSection(_ section: WorkspaceSection) -> Color {
+        switch section {
+        case .inbox: return Color(hex: 0x007AFF)
+        case .library: return Color(hex: 0xFF9500)
+        case .cloud: return Color(hex: 0x0EA5E9)
+        case .accounts: return Color(hex: 0x34C759)
+        case .mcp: return Color(hex: 0xAF52DE)
+        case .settings: return Color(hex: 0x64748B)
+        }
+    }
+
+    static func forPlatform(_ key: String) -> Color {
+        let lower = key.lowercased()
+        if lower.contains("weixin") || lower.contains("wechat") { return Color(hex: 0x07C160) }
+        if lower.contains("bilibili") || lower.contains("b站") { return Color(hex: 0xFB7299) }
+        if lower.contains("telegram") || lower == "tg" { return Color(hex: 0x2AABEE) }
+        if lower.contains("baidu") || lower.contains("百度") { return Color(hex: 0x2932E1) }
+        if lower.contains("quark") || lower.contains("夸克") { return Color(hex: 0x7C3AED) }
+        if lower.contains("123") { return Color(hex: 0x06B6D4) }
+        if lower.contains("pikpak") { return Color(hex: 0x4F46E5) }
+        if lower.contains("mega") { return Color(hex: 0xD9272E) }
+        if lower.contains("gdrive") || lower.contains("google") { return Color(hex: 0xF59E0B) }
+        if lower.contains("youtube") { return Color(hex: 0xFF3B30) }
+        if lower.contains("xiaohongshu") || lower.contains("小红书") { return Color(hex: 0xFF2442) }
+        if lower.contains("douyin") || lower.contains("tiktok") { return Color(hex: 0xFF2D55) }
+        if lower.contains("torrent") || lower.contains("magnet") { return Color(hex: 0x10B981) }
+        return Color(hex: 0x007AFF)
+    }
+}
+
+/// Crisp macOS System Settings / Stats colorful rounded-square icon tile.
+struct MacIconTile: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 24
+    var iconScale: CGFloat = 0.52
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [color.opacity(0.88), color],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
+            Image(systemName: symbol)
+                .font(.system(size: size * iconScale, weight: .semibold))
+                .foregroundStyle(Color.white)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: color.opacity(0.24), radius: 2, y: 1)
+    }
+}
+
+/// Authentic `Stats`-style circular gauge ring with bold center telemetry value.
+struct StatsGaugeRing: View {
+    @Environment(\.lgPalette) private var palette
+    let progress: Double
+    let color: Color
+    let centerText: String
+    var secondaryColor: Color? = nil
+    var size: CGFloat = 48
+    var lineWidth: CGFloat = 5.5
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(
+                    palette.isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08),
+                    lineWidth: lineWidth
+                )
+            Circle()
+                .trim(from: 0, to: CGFloat(max(0.04, min(1.0, progress))))
+                .stroke(
+                    AngularGradient(
+                        gradient: Gradient(colors: [secondaryColor ?? color.opacity(0.75), color]),
+                        center: .center,
+                        startAngle: .degrees(0),
+                        endAngle: .degrees(360)
+                    ),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .animation(.easeOut(duration: 0.35), value: progress)
+
+            Text(centerText)
+                .font(.system(size: size * 0.24, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(palette.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct StatsSegmentSlice: Identifiable {
+    let id: String
+    let label: String
+    let count: Int
+    let color: Color
+}
+
+/// Authentic `Stats`-style horizontal segmented breakdown bar + colored dot legend.
+struct StatsSegmentedMeterBar: View {
+    @Environment(\.lgPalette) private var palette
+    let slices: [StatsSegmentSlice]
+    var barHeight: CGFloat = 7
+
+    private var total: Int {
+        max(1, slices.reduce(0) { $0 + max(0, $1.count) })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            GeometryReader { geo in
+                let nonZero = slices.filter { $0.count > 0 }
+                let gap: CGFloat = 2
+                let available = max(0, geo.size.width - gap * CGFloat(max(0, nonZero.count - 1)))
+                HStack(spacing: gap) {
+                    if nonZero.isEmpty {
+                        Capsule()
+                            .fill(palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
+                    } else {
+                        ForEach(nonZero) { slice in
+                            let width = max(6, available * CGFloat(slice.count) / CGFloat(total))
+                            RoundedRectangle(cornerRadius: barHeight / 2, style: .continuous)
+                                .fill(slice.color)
+                                .frame(width: width)
+                        }
+                    }
+                }
+            }
+            .frame(height: barHeight)
+
+            HStack(spacing: 12) {
+                ForEach(slices) { slice in
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(slice.color)
+                            .frame(width: 6.5, height: 6.5)
+                        Text(slice.label)
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.textSecondary)
+                        Text("\(slice.count)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.textPrimary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
     }
 }
 

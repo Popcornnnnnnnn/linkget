@@ -39,6 +39,9 @@ struct AccountsView: View {
                     }
                 }
 
+                // Stats-style Visual Account Readiness Overview (Ring Gauge + Segmented Breakdown Bar)
+                accountReadinessSummaryCard
+
                 if let banner = model.authActivityBanner {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
@@ -101,21 +104,64 @@ struct AccountsView: View {
         }
     }
 
+    private var accountReadinessSummaryCard: some View {
+        let isZh = model.lang.isChinese
+        let connectedCount = model.accounts.filter { $0.state == .connected && $0.authKind != .noLoginNeeded }.count
+        let noLoginCount = model.accounts.filter { $0.authKind == .noLoginNeeded }.count
+        let setupCount = model.accounts.filter { $0.state == .needsSetup }.count
+        let disconnectedCount = model.accounts.filter { $0.state == .disconnected }.count
+        let readyTotal = connectedCount + noLoginCount
+        let total = max(1, model.accounts.count)
+        let ratio = Double(readyTotal) / Double(total)
+
+        return LinearSurfaceCard(elevated: false, padding: 14) {
+            HStack(spacing: 16) {
+                StatsGaugeRing(
+                    progress: ratio,
+                    color: Color(hex: 0x34C759),
+                    centerText: "\(readyTotal)/\(total)",
+                    secondaryColor: Color(hex: 0x30B0C7),
+                    size: 50,
+                    lineWidth: 5.5
+                )
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(isZh ? "平台连接总览" : "Platform Readiness")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.textPrimary)
+                        Spacer()
+                        Text(isZh ? "\(Int(ratio * 100))% 可直接下载" : "\(Int(ratio * 100))% ready")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.greenText)
+                    }
+
+                    StatsSegmentedMeterBar(
+                        slices: [
+                            StatsSegmentSlice(id: "conn", label: isZh ? "已登录" : "Signed In", count: connectedCount, color: Color(hex: 0x34C759)),
+                            StatsSegmentSlice(id: "anon", label: isZh ? "免登录" : "No Sign-In", count: noLoginCount, color: Color(hex: 0x0EA5E9)),
+                            StatsSegmentSlice(id: "setup", label: isZh ? "待配置" : "Setup", count: setupCount, color: Color(hex: 0xFF9F0A)),
+                            StatsSegmentSlice(id: "off", label: isZh ? "未连接" : "Not Connected", count: disconnectedCount, color: palette.isDark ? Color.white.opacity(0.24) : Color.black.opacity(0.18)),
+                        ]
+                    )
+                }
+            }
+        }
+    }
+
     private func accountCard(_ account: PlatformAccountStatus) -> some View {
-        let isActive = account.state == .connected && account.authKind != .noLoginNeeded
+        let brandColor = StatsBrandColors.forPlatform(account.key)
         return LinearSurfaceCard(elevated: false, highlighted: false, padding: 12) {
             VStack(alignment: .leading, spacing: 8) {
-                // Linear Integrations 2-row header:
-                // Row 1: Platform icon (left) + Status pill (right, never competes with brand name!)
+                // Row 1: Vibrant brand-colored MacIconTile + Status pill
                 HStack(alignment: .center, spacing: 8) {
-                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .fill(isActive ? palette.accentSoft : palette.elevated)
-                        .frame(width: 28, height: 28)
-                        .overlay(
-                            Image(systemName: account.symbolName)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(isActive ? palette.accentText : palette.textSecondary)
-                        )
+                    MacIconTile(
+                        symbol: account.symbolName,
+                        color: brandColor,
+                        size: 30,
+                        iconScale: 0.48
+                    )
 
                     Spacer(minLength: 6)
 

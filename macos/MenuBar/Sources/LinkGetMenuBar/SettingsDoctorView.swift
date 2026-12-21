@@ -35,7 +35,7 @@ struct SettingsDoctorView: View {
                 // General & Appearance Preferences
                 LinearSurfaceCard(elevated: false, padding: 14) {
                     VStack(spacing: 12) {
-                        settingRow(title: model.t(.settingsLanguage)) {
+                        settingRow(title: model.t(.settingsLanguage), icon: ("globe", Color(hex: 0x007AFF))) {
                             LinearSegmentedControl(
                                 options: [
                                     LinearSegmentedOption(value: AppLanguage.system, title: model.t(.langSystem)),
@@ -55,7 +55,7 @@ struct SettingsDoctorView: View {
 
                         LinearHairlineDivider()
 
-                        settingRow(title: model.t(.settingsTheme)) {
+                        settingRow(title: model.t(.settingsTheme), icon: ("circle.lefthalf.filled", Color(hex: 0xAF52DE))) {
                             LinearSegmentedControl(
                                 options: [
                                     LinearSegmentedOption(value: AppThemeMode.system, title: model.t(.themeSystem)),
@@ -76,7 +76,7 @@ struct SettingsDoctorView: View {
                         LinearHairlineDivider()
 
                         // Launch at Login (concise consumer prose, no repeated wording)
-                        settingRow(title: model.t(.settingsLaunchAtLogin), subtitle: model.t(.settingsLaunchAtLoginHint)) {
+                        settingRow(title: model.t(.settingsLaunchAtLogin), subtitle: model.t(.settingsLaunchAtLoginHint), icon: ("bolt.fill", Color(hex: 0x34C759))) {
                             Toggle("", isOn: Binding(
                                 get: { model.state.settings.launchAtLogin },
                                 set: { model.setLaunchAtLogin($0) }
@@ -89,7 +89,7 @@ struct SettingsDoctorView: View {
                         LinearHairlineDivider()
 
                         // Global Hotkey: unified LinearSegmentedControl separated 16pt from Switch
-                        settingRow(title: model.t(.settingsGlobalHotkey)) {
+                        settingRow(title: model.t(.settingsGlobalHotkey), icon: ("command", Color(hex: 0xFF9500))) {
                             HStack(spacing: 16) {
                                 LinearSegmentedControl(
                                     options: HotkeyConfig.presets.map { preset in
@@ -123,7 +123,8 @@ struct SettingsDoctorView: View {
                         // Network Proxy: inline horizontal 260pt input matching the 4 rows above it
                         settingRow(
                             title: model.t(.settingsProxy),
-                            subtitle: model.lang.isChinese ? "留空默认跟随系统代理" : "Leave empty to follow system proxy"
+                            subtitle: model.lang.isChinese ? "留空默认跟随系统代理" : "Leave empty to follow system proxy",
+                            icon: ("network", Color(hex: 0x0EA5E9))
                         ) {
                             LinearTextField(
                                 placeholder: "http://127.0.0.1:7890",
@@ -153,7 +154,7 @@ struct SettingsDoctorView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(palette.textPrimary)
 
-                        settingRow(title: model.t(.settingsClipboardWatch)) {
+                        settingRow(title: model.t(.settingsClipboardWatch), icon: ("doc.on.clipboard.fill", Color(hex: 0x007AFF))) {
                             Toggle("", isOn: Binding(
                                 get: { model.state.settings.clipboardWatchEnabled },
                                 set: { model.state.settings.clipboardWatchEnabled = $0; model.saveSettings() }
@@ -165,7 +166,7 @@ struct SettingsDoctorView: View {
 
                         LinearHairlineDivider()
 
-                        settingRow(title: model.t(.settingsNotifications)) {
+                        settingRow(title: model.t(.settingsNotifications), icon: ("bell.badge.fill", Color(hex: 0xFF3B30))) {
                             Toggle("", isOn: Binding(
                                 get: { model.state.settings.notificationsEnabled },
                                 set: { model.state.settings.notificationsEnabled = $0; model.saveSettings() }
@@ -177,7 +178,7 @@ struct SettingsDoctorView: View {
 
                         LinearHairlineDivider()
 
-                        settingRow(title: model.t(.settingsCompletionSound)) {
+                        settingRow(title: model.t(.settingsCompletionSound), icon: ("speaker.wave.2.fill", Color(hex: 0xFF2D55))) {
                             Toggle("", isOn: Binding(
                                 get: { model.state.settings.completionSoundEnabled },
                                 set: { model.state.settings.completionSoundEnabled = $0; model.saveSettings() }
@@ -192,11 +193,31 @@ struct SettingsDoctorView: View {
                 // Honest Environment Doctor (Clean 2-line cards + compact path + full tooltip)
                 LinearSurfaceCard(elevated: false, padding: 14) {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 8) {
-                            Text(model.t(.doctorTitle))
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(palette.textPrimary)
-                            doctorStateBadge
+                        HStack(spacing: 12) {
+                            let checks = model.doctorStatus?.checks ?? []
+                            let okCount = checks.filter(\.ok).count
+                            let score = checks.isEmpty ? (model.cliLoadState == .ready ? 1.0 : 0.0) : Double(okCount) / Double(checks.count)
+                            StatsGaugeRing(
+                                progress: score,
+                                color: score >= 0.99 ? Color(hex: 0x34C759) : Color(hex: 0xFF9F0A),
+                                centerText: checks.isEmpty ? (model.cliLoadState == .ready ? "OK" : "—") : "\(okCount)/\(checks.count)",
+                                secondaryColor: score >= 0.99 ? Color(hex: 0x30B0C7) : Color(hex: 0xFFCC00),
+                                size: 42,
+                                lineWidth: 4.5
+                            )
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 8) {
+                                    Text(model.t(.doctorTitle))
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(palette.textPrimary)
+                                    doctorStateBadge
+                                }
+                                Text(model.lang.isChinese
+                                     ? "实时监控媒体提取、转码与网盘引擎状态"
+                                     : "Live health of media extractors, FFmpeg & cloud engine")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(palette.textSecondary)
+                            }
                             Spacer()
                             Button(model.t(.doctorRunCheck)) {
                                 Task { await model.runDoctor() }
@@ -497,9 +518,13 @@ struct SettingsDoctorView: View {
     private func settingRow<Control: View>(
         title: String,
         subtitle: String? = nil,
+        icon: (symbol: String, color: Color)? = nil,
         @ViewBuilder control: () -> Control
     ) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 11) {
+            if let icon {
+                MacIconTile(symbol: icon.symbol, color: icon.color, size: 24, iconScale: 0.50)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 12.5, weight: .medium))
