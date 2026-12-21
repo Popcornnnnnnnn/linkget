@@ -21,7 +21,7 @@ const (
 	DefaultMinSplitBytes  = 512 * 1024 // 512 KiB
 	DefaultMinStealBytes  = 256 * 1024 // 256 KiB
 	DefaultMaxRetries     = 5
-	DefaultStallTimeout   = 15 * time.Second
+	DefaultStallTimeout   = 30 * time.Second
 	DefaultWatchdogTick   = 250 * time.Millisecond
 	DefaultStateFlushTick = 500 * time.Millisecond
 )
@@ -718,6 +718,9 @@ func downloadSegment(
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if watchdogTriggered.Load() && ctx.Err() == nil {
+			return true, fmt.Errorf("engine: download stalled (no data received for %s)", stallTimeout)
+		}
 		return watchdogTriggered.Load(), err
 	}
 	defer resp.Body.Close()

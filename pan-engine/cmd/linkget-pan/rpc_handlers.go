@@ -1067,6 +1067,12 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			return resp
 		}
 		results := make([]dlEntry, 0, len(indices))
+		effectiveConns := p.Connections
+		if effectiveConns <= 0 && !isSVIP {
+			// Non-SVIP Baidu free tier aggressively drops/stalls excess parallel connections;
+			// cap default concurrency to 2 so downloads proceed steadily without watchdog aborts.
+			effectiveConns = 2
+		}
 		for _, idx := range indices {
 			item := files[idx]
 			taskKey := newSessionToken("bd")
@@ -1089,7 +1095,10 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			}
 			fn := sanitizeLocalName(spec.Filename, fmt.Sprintf("baidu_%d", item.FSID))
 			dst := filepath.Join(destDir, fn)
+			origConns := p.Connections
+			p.Connections = effectiveConns
 			doneTask, derr := enqueueAndWait("baidu", spec.URL, dst, fn, spec.Headers, ck)
+			p.Connections = origConns
 			cleaned := false
 			if spec.UsedStaging && spec.Receipt != nil {
 				if cerr := prov.CleanupStaged(ctx, *spec.Receipt, taskKey); cerr == nil {

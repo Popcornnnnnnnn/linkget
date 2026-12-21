@@ -824,6 +824,26 @@ func (p *Provider) fetchShareSign(ctx context.Context, sess ShareSession) (strin
 }
 
 func (p *Provider) fetchBDSToken(ctx context.Context) string {
+	// 1. Primary: /api/loginStatus returns login_info.bdstoken reliably with BDUSS+STOKEN.
+	loginEndpoint := fmt.Sprintf(
+		"%s/api/loginStatus?clienttype=0&app_id=250528&web=1",
+		p.baseURL,
+	)
+	var loginResp struct {
+		Errno     int `json:"errno"`
+		LoginInfo struct {
+			BDSToken string `json:"bdstoken"`
+		} `json:"login_info"`
+	}
+	if _, err := p.doJSONOpts(ctx, http.MethodGet, loginEndpoint, nil, reqOptions{
+		Referer: p.baseURL + "/disk/home",
+	}, &loginResp); err == nil && loginResp.Errno == 0 {
+		if tok := strings.TrimSpace(loginResp.LoginInfo.BDSToken); tok != "" {
+			return tok
+		}
+	}
+
+	// 2. Fallback: /api/gettemplatevariable
 	endpoint := fmt.Sprintf(
 		"%s/api/gettemplatevariable?fields=%s&channel=chunlei&web=1&app_id=250528&clienttype=0",
 		p.baseURL,
@@ -844,6 +864,24 @@ func (p *Provider) fetchBDSToken(ctx context.Context) string {
 }
 
 func (p *Provider) ensureRemoteDir(ctx context.Context, dirPath, bdstoken string) {
+	// On live Baidu Netdisk, PCS mkdir (app_id=266719) works directly with BDUSS without pan.baidu.com STOKEN.
+	if p.baseURL == DefaultBaseURL {
+		pcsEndpoint := fmt.Sprintf(
+			"https://pcs.baidu.com/rest/2.0/pcs/file?method=mkdir&app_id=266719&path=%s",
+			url.QueryEscape(dirPath),
+		)
+		var pcsResp struct {
+			ErrorCode int `json:"error_code"`
+			FSID      int64 `json:"fs_id"`
+		}
+		if _, err := p.doJSONOpts(ctx, http.MethodPost, pcsEndpoint, nil, reqOptions{
+			UserAgent: p.userAgent,
+			Referer:   p.baseURL + "/disk/home",
+		}, &pcsResp); err == nil && pcsResp.ErrorCode == 0 {
+			return
+		}
+	}
+
 	q := url.Values{}
 	q.Set("a", "commit")
 	q.Set("channel", "chunlei")
@@ -866,11 +904,122 @@ func (p *Provider) ensureRemoteDir(ctx context.Context, dirPath, bdstoken string
 	}, &resp)
 }
 
-// ResolveDirectDownload resolves an SVIP direct share download link without occupying cloud storage.
+func (p *Provider) resolveOwnedPathDirect(ctx context.Context, remotePath string, item ShareItem) (DownloadSpec, bool) {
+	type fileMetaEntry struct {
+		FSID  flexInt64 `json:"fs_id"`
+		DLink string    `json:"dlink"`
+		MD5   string    `json:"md5"`
+		Size  flexInt64 `json:"size"`
+	}
+	cleanPath := path.Clean("/" + strings.TrimLeft(strings.TrimSpace(remotePath), "/"))
+	if cleanPath == "/" {
+		return DownloadSpec{}, false
+	}
+
+	var resolvedURL string
+	var md5Val string
+	var size int64
+
+	// 1. Try /api/filemetas?dlink=1&target=[cleanPath]
+	targetJSON, _ := json.Marshal([]string{cleanPath})
+	webEndpoint := fmt.Sprintf(
+		"%s/api/filemetas?dlink=1&blocks=0&target=%s&channel=chunlei&web=1&app_id=250528&clienttype=0",
+		p.baseURL,
+		url.QueryEscape(string(targetJSON)),
+	)
+	var webResp struct {
+		Errno int             `json:"errno"`
+		Info  []fileMetaEntry `json:"info"`
+		List  []fileMetaEntry `json:"list"`
+	}
+	if _, err := p.doJSONOpts(ctx, http.MethodGet, webEndpoint, nil, reqOptions{
+		UserAgent: p.userAgent,
+		Referer:   p.baseURL + "/disk/home",
+	}, &webResp); err == nil && webResp.Errno == 0 {
+		rows := webResp.Info
+		if len(rows) == 0 {
+			rows = webResp.List
+		}
+		if len(rows) > 0 && strings.TrimSpace(rows[0].DLink) != "" {
+			resolvedURL = strings.TrimSpace(rows[0].DLink)
+			md5Val = strings.ToLower(strings.TrimSpace(rows[0].MD5))
+			size = int64(rows[0].Size)
+		}
+	}
+
+	// 2. On live Baidu Netdisk, fall back to PCS locatedownload (app_id=266719) if filemetas had no dlink.
+	if resolvedURL == "" && p.baseURL == DefaultBaseURL {
+		locEndpoint := fmt.Sprintf(
+			"https://pcs.baidu.com/rest/2.0/pcs/file?method=locatedownload&app_id=266719&ver=4.0&path=%s",
+			url.QueryEscape(cleanPath),
+		)
+		var locResp struct {
+			URLs []struct {
+				URL string `json:"url"`
+			} `json:"urls"`
+		}
+		if _, err := p.doJSONOpts(ctx, http.MethodGet, locEndpoint, nil, reqOptions{
+			UserAgent: p.userAgent,
+			Referer:   p.baseURL + "/disk/home",
+		}, &locResp); err == nil {
+			for _, u := range locResp.URLs {
+				if strings.TrimSpace(u.URL) != "" {
+					resolvedURL = strings.TrimSpace(u.URL)
+					break
+				}
+			}
+		}
+	}
+
+	if resolvedURL == "" {
+		return DownloadSpec{}, false
+	}
+
+	if md5Val == "" {
+		md5Val = item.MD5
+	}
+	checksumType := ""
+	if IsValidHexChecksum(md5Val) {
+		checksumType = engine.AlgoMD5
+	} else {
+		md5Val = ""
+	}
+	if size <= 0 {
+		size = item.Size
+	}
+	headers := map[string]string{"User-Agent": p.userAgent}
+	if ch := p.cookieHeader(""); ch != "" {
+		headers["Cookie"] = ch
+	}
+	return DownloadSpec{
+		URL:          resolvedURL,
+		Headers:      headers,
+		Filename:     item.Name,
+		Size:         size,
+		ChecksumType: checksumType,
+		Checksum:     md5Val,
+		UsedStaging:  false,
+		Receipt:      nil,
+	}, true
+}
+
+// ResolveDirectDownload resolves a direct share download link without occupying cloud storage.
 func (p *Provider) ResolveDirectDownload(ctx context.Context, sess ShareSession, item ShareItem, isSVIP bool) (DownloadSpec, error) {
 	if item.IsDir {
 		return DownloadSpec{}, errors.New("baidu: cannot resolve download link for a directory")
 	}
+
+	// If the shared file already belongs to the signed-in account (self-share), resolve directly
+	// from the user's own path with UsedStaging=false (never stage-copy or risk deleting originals).
+	p.mu.RLock()
+	acctID := strings.TrimSpace(p.accountID)
+	p.mu.RUnlock()
+	if sess.UK > 0 && acctID != "" && strconv.FormatInt(sess.UK, 10) == acctID && strings.TrimSpace(item.Path) != "" {
+		if spec, ok := p.resolveOwnedPathDirect(ctx, item.Path, item); ok {
+			return spec, nil
+		}
+	}
+
 	if !isSVIP {
 		return DownloadSpec{}, ErrDirectDownloadUnavailable
 	}
@@ -1247,6 +1396,23 @@ func (p *Provider) CleanupStaged(ctx context.Context, receipt staging.StagingRec
 			return err
 		}
 		if resp.Errno != 0 {
+			// On live Baidu Netdisk, fall back to PCS delete (app_id=266719) when /api/filemanager rejects BDUSS-only auth.
+			if resp.Errno == -6 && p.baseURL == DefaultBaseURL {
+				pcsDel := fmt.Sprintf(
+					"https://pcs.baidu.com/rest/2.0/pcs/file?method=delete&app_id=266719&path=%s",
+					url.QueryEscape(remotePath),
+				)
+				var pcsResp struct {
+					ErrorCode int    `json:"error_code"`
+					ErrorMsg  string `json:"error_msg"`
+				}
+				if _, derr := p.doJSONOpts(ctx, http.MethodPost, pcsDel, nil, reqOptions{
+					UserAgent: p.userAgent,
+					Referer:   p.baseURL + "/disk/home",
+				}, &pcsResp); derr == nil && pcsResp.ErrorCode == 0 {
+					return nil
+				}
+			}
 			msg := pickErrMsg(resp.ErrMsg, resp.ErrMsgAlt, resp.ShowMsg)
 			return fmt.Errorf("baidu: remote delete failed (errno=%d): %s", resp.Errno, RedactSecrets(msg))
 		}

@@ -538,3 +538,40 @@ func TestPollQRLongPollTimeoutReturnsWaiting(t *testing.T) {
 		t.Fatalf("expected QRStatusWaiting on long-poll timeout, got %v", res.Status)
 	}
 }
+
+func TestResolveDirectDownloadSelfOwnedShareSkipsStaging(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/filemetas":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errno": 0,
+				"info": []map[string]any{
+					{
+						"fs_id": "575303898682645",
+						"dlink": "https://d.pcs.baidu.com/file/self_owned_clip",
+						"md5":   "0123456789abcdef0123456789abcdef",
+						"size":  113353270,
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := New(Config{BaseURL: srv.URL, BDUSS: "TEST_BDUSS", AccountID: "2432473435", HTTPClient: srv.Client()})
+	sess := ShareSession{ShortURL: "X11q3knRdqqJFgWAunHrIQ", ShareID: 22874928593, UK: 2432473435, Verified: true}
+	item := ShareItem{FSID: 575303898682645, Name: "004.猜名字.mp4", Path: "/吴彦忠全部合集/猜名字/004.猜名字.mp4", Size: 113353270}
+
+	spec, err := p.ResolveDirectDownload(context.Background(), sess, item, false)
+	if err != nil {
+		t.Fatalf("expected self-owned share direct download to succeed without SVIP/staging, got %v", err)
+	}
+	if spec.UsedStaging || spec.Receipt != nil {
+		t.Fatalf("self-owned share must never use staging or issue delete receipt: %+v", spec)
+	}
+	if spec.URL != "https://d.pcs.baidu.com/file/self_owned_clip" || spec.Size != 113353270 {
+		t.Fatalf("unexpected direct download spec: %+v", spec)
+	}
+}
