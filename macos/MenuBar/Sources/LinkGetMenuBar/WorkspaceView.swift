@@ -34,7 +34,7 @@ struct WorkspaceView: View {
                 .background(palette.canvas)
             }
 
-            if model.isHeadlessCapture && model.isCommandPaletteOpen {
+            if model.isCommandPaletteOpen {
                 CommandPaletteOverlay(model: model)
                     .transition(.opacity)
             }

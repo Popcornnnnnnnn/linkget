@@ -12,7 +12,6 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
     private let popover = NSPopover()
     private let model = AppModel()
     private var workspaceController: WorkspaceWindowController?
-    private var paletteController: CommandPalettePanelController?
     private var cancellables: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -20,28 +19,11 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
 
         let controller = WorkspaceWindowController(model: model)
         self.workspaceController = controller
-        let palette = CommandPalettePanelController(model: model)
-        self.paletteController = palette
 
         model.onOpenWorkspaceWindow = { [weak self] in
             self?.closePopover()
-            self?.paletteController?.close()
             self?.workspaceController?.showOrFocus()
         }
-
-        model.$isCommandPaletteOpen
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] open in
-                guard let self else { return }
-                if open {
-                    self.closePopover()
-                    self.paletteController?.show()
-                } else {
-                    self.paletteController?.close()
-                }
-            }
-            .store(in: &cancellables)
 
         popover.behavior = .transient
         popover.animates = true
@@ -72,13 +54,19 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
             .sink { [weak self] _ in
                 self?.updateStatusItemButton()
                 self?.syncPopoverAppearance()
-                self?.paletteController?.syncAppearance()
             }
             .store(in: &cancellables)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            workspaceController?.showOrFocus()
+        }
+        return true
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {

@@ -1,7 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Hosts Form 2 (`940 × 640` floating Workspace window) on demand and closes cleanly back to the Menu Bar.
+/// Hosts Form 2 (`980 × 680` Workspace window) as a first-class macOS application window.
+/// Dynamically switches `NSApp.activationPolicy` between `.regular` (while open, so macOS
+/// Stage Manager gives LinkGet its own isolated stage instead of stacking it over other apps)
+/// and `.accessory` (when closed, so LinkGet returns quietly to the menu bar with zero Dock icon).
 @MainActor
 final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
@@ -12,11 +15,24 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    var isVisible: Bool {
+        window?.isVisible == true
+    }
+
     func showOrFocus() {
         dismissMenuBarPopoverWindows()
 
+        // Promote to a regular app while the Workspace window is open so Stage Manager
+        // treats LinkGet as an independent application stage (never stacked over other apps).
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+
         if let existing = window {
             applyAppearance(to: existing)
+            if existing.isMiniaturized {
+                existing.deminiaturize(nil)
+            }
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -38,6 +54,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
+        win.collectionBehavior = [.managed, .fullScreenPrimary]
         win.minSize = NSSize(width: 920, height: 620)
         win.contentViewController = hosting
         win.setContentSize(NSSize(width: 980, height: 680))
@@ -76,100 +93,14 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // Keep app running quietly in menu bar; release controller reference on close.
+        model?.isCommandPaletteOpen = false
         window?.orderOut(nil)
-    }
-}
-
-/// Borderless keyable floating NSPanel for Spotlight / Raycast-style standalone ⌘K Command Palette.
-final class KeyableCommandPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-}
-
-/// Hosts the ⌘K Command Palette as an independent floating Spotlight-style panel (never stacked on top of Workspace!).
-@MainActor
-final class CommandPalettePanelController: NSObject, NSWindowDelegate {
-    private var panel: KeyableCommandPanel?
-    private weak var model: AppModel?
-
-    init(model: AppModel) {
-        self.model = model
-        super.init()
-    }
-
-    func show() {
-        guard let model else { return }
-        if panel == nil {
-            let hosting = NSHostingController(
-                rootView: CommandPaletteCardView(model: model, standaloneWindow: true)
-            )
-            if #available(macOS 13.0, *) {
-                hosting.sizingOptions = .preferredContentSize
+        // Return quietly to menu-bar-only accessory mode once the Workspace window closes.
+        DispatchQueue.main.async { [weak self] in
+            guard self?.window?.isVisible != true else { return }
+            if NSApp.activationPolicy() != .accessory {
+                NSApp.setActivationPolicy(.accessory)
             }
-            let p = KeyableCommandPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 560, height: 440),
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-            p.isOpaque = false
-            p.backgroundColor = .clear
-            p.hasShadow = true
-            p.level = .floating
-            p.isMovableByWindowBackground = true
-            p.hidesOnDeactivate = false
-            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            p.contentViewController = hosting
-            p.delegate = self
-            self.panel = p
-        }
-
-        guard let p = panel else { return }
-        applyAppearance(to: p)
-        positionUpperCenter(p)
-        p.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func close() {
-        panel?.orderOut(nil)
-    }
-
-    func syncAppearance() {
-        if let p = panel {
-            applyAppearance(to: p)
-        }
-    }
-
-    private func positionUpperCenter(_ p: NSPanel) {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        guard let visible = screen?.visibleFrame else {
-            p.center()
-            return
-        }
-        let size = p.frame.size
-        let x = visible.midX - size.width / 2
-        let y = visible.maxY - size.height - max(80, visible.height * 0.16)
-        p.setFrameOrigin(NSPoint(x: round(x), y: round(y)))
-    }
-
-    private func applyAppearance(to win: NSWindow) {
-        guard let theme = model?.state.settings.theme else { return }
-        switch theme {
-        case .system:
-            win.appearance = nil
-        case .dark:
-            win.appearance = NSAppearance(named: .darkAqua)
-        case .light:
-            win.appearance = NSAppearance(named: .aqua)
-        }
-    }
-
-    func windowDidResignKey(_ notification: Notification) {
-        panel?.orderOut(nil)
-        if model?.isCommandPaletteOpen == true {
-            model?.isCommandPaletteOpen = false
         }
     }
 }

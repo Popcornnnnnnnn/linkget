@@ -132,34 +132,6 @@ struct PopoverView: View {
             Button {
                 onDismissPopover?()
                 dismiss()
-                model.commandPaletteQuery = ""
-                model.isCommandPaletteOpen = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10.5))
-                    Text("⌘K")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .monospacedDigit()
-                }
-                .foregroundStyle(palette.textSecondary)
-                .padding(.horizontal, 7.5)
-                .padding(.vertical, 4)
-                .background(palette.secondaryControlFill)
-                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-                )
-                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("k", modifiers: .command)
-            .help(model.t(.commandPalette))
-
-            Button {
-                onDismissPopover?()
-                dismiss()
                 model.openWorkspace()
             } label: {
                 HStack(spacing: 5) {
