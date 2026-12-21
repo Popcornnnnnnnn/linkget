@@ -144,6 +144,10 @@ public struct MenuBarState: Equatable, Sendable {
         tasks[idx].updatedAt = now
     }
 
+    public mutating func clearFinishedTasks() {
+        tasks.removeAll { $0.status.isTerminal }
+    }
+
     public mutating func replaceHistory(_ entries: [HistoryEntry]) {
         history = entries
     }

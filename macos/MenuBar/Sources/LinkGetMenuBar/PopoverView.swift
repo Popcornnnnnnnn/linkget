@@ -1,8 +1,15 @@
+import AppKit
 import LinkGetMenuBarCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Form 1 — Linear-Grade Menu Bar Popover (400pt wide, content-adaptive height capped safely at 560pt)
+/// Form 1 — Native macOS Frosted-Glass Menu Bar Popover (Maccy × Stats UX)
+/// • 348pt nimble native width backed by real `NSVisualEffectView(.popover)` vibrancy
+/// • Auto-focused capture bar on open (Paste + Enter to save in < 1s)
+/// • 1-click Maccy clipboard suggestion row when a supported link is on the clipboard
+/// • Single airy Stats control row (`Photos | Folder`, `Auto ▾`, `Best ▾`, subtle `⋯` advanced toggle)
+/// • Clean Stats-style live download queue with thin progress bars & hover actions
+/// • Maccy full-width hover-highlighted native footer menu (`Open Workspace`, `Settings`, `Quit`)
 struct PopoverView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
@@ -10,53 +17,105 @@ struct PopoverView: View {
     @ObservedObject var model: AppModel
     var forcedPalette: LinkGetPalette? = nil
     var onDismissPopover: (() -> Void)? = nil
+
     @FocusState private var isURLFocused: Bool
-    @State private var isCancelHovered: Bool = false
+    @State private var showAdvancedOptions: Bool = false
+    @State private var hoveredTaskID: String? = nil
+    @State private var isClipboardHovered: Bool = false
 
     private var palette: LinkGetPalette {
         forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemIsDark: systemAppearance.isDark)
     }
 
     private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
-
-    private static let primaryModes: [QuickSaveMode] = [.auto, .video, .photo, .audio, .article]
-    private static let secondaryModes: [QuickSaveMode] = [.read, .sniff]
-
-    private var isSecondaryModeActive: Bool {
-        Self.secondaryModes.contains(model.options.mode)
-    }
+    private var isZh: Bool { model.lang.isChinese }
+    private var hasURL: Bool { !model.currentNormalizedURL.isEmpty }
 
     var body: some View {
-        ZStack {
-            VStack(spacing: 0) {
-                headerBar
-                LinearHairlineDivider()
+        VStack(spacing: 0) {
+            // 1. Maccy-style Top Quick Capture Bar (auto-focused immediately on open)
+            captureInputSection
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
 
-                ViewThatFits(in: .vertical) {
-                    popoverMainBody
-                    ScrollView(.vertical, showsIndicators: false) {
-                        popoverMainBody
+            // 2. Smart 1-click Maccy Clipboard Row (only shown when clipboard holds a new link)
+            if let pending = model.state.pendingClipboardLink, pending.url != model.urlInput {
+                clipboardSuggestionRow(pending)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+            }
+
+            // 3. Compact 1-Line Stats Control Strip (Destination + Mode + Quality + Advanced toggle)
+            controlStrip
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+
+            // 4. Optional Collapsible Advanced Options (hidden by default for zero visual noise)
+            if showAdvancedOptions {
+                popoverDivider
+                advancedOptionsPanel
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            }
+
+            // 5. Inline Diagnosis Card (only shown when a failure needs human action)
+            if let diag = model.activeDiagnosis {
+                popoverDivider
+                ErrorDiagnosisCardView(
+                    card: diag,
+                    lang: model.lang,
+                    compact: true,
+                    linkedTaskTitle: model.activeDiagnosisTaskTitle,
+                    onFix: {
+                        onDismissPopover?()
+                        dismiss()
+                        model.executeDiagnosisFix(diag)
+                    },
+                    onCopyCommand: { model.copyToClipboard(diag.suggestedCommand) },
+                    onDismiss: {
+                        model.activeDiagnosis = nil
+                        model.activeDiagnosisTaskTitle = nil
                     }
-                    .frame(maxHeight: 470)
-                }
+                )
+                .padding(10)
+            }
 
-                LinearHairlineDivider()
-                liveQueueFooter
+            popoverDivider
+
+            // 6. Stats-style Live Queue & Recent Transfers (zero nested boxes)
+            liveQueueSection
+                .padding(.vertical, 6)
+
+            popoverDivider
+
+            // 7. Maccy-style Native Hover Menu Footer
+            nativeMenuFooter
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
+        }
+        .frame(width: 348)
+        .fixedSize(horizontal: false, vertical: true)
+        .background {
+            if forcedPalette != nil || model.isHeadlessCapture {
+                palette.canvas
+            } else {
+                // Let NSPopover's own native macOS frosted glass material shine cleanly (zero double-blending)
+                Color.clear
             }
-            .frame(width: 400)
-            .frame(maxHeight: 610)
-            .fixedSize(horizontal: false, vertical: true)
-            .background(palette.canvas)
-            .overlay {
-                if model.isDropTargeted {
-                    dropHighlightOverlay
-                }
+        }
+        .overlay {
+            if model.isDropTargeted {
+                dropHighlightOverlay
             }
-            .onDrop(of: [UTType.fileURL, UTType.url, UTType.plainText], isTargeted: $model.isDropTargeted) { providers in
-                model.handleDrop(providers: providers)
-            }
-            .onAppear {
-                model.onPopoverAppear()
+        }
+        .onDrop(of: [UTType.fileURL, UTType.url, UTType.plainText], isTargeted: $model.isDropTargeted) { providers in
+            model.handleDrop(providers: providers)
+        }
+        .onAppear {
+            model.onPopoverAppear()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                isURLFocused = true
             }
         }
         .background(WindowAppearanceSync(theme: forcedPalette == nil ? model.state.settings.theme : (palette.isDark ? .dark : .light)))
@@ -64,629 +123,567 @@ struct PopoverView: View {
         .preferredColorScheme(forcedPalette != nil ? (palette.isDark ? .dark : .light) : (model.state.settings.theme == .system ? nil : (palette.isDark ? .dark : .light)))
     }
 
-    private var popoverMainBody: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            commandInputBox
-            smartDetectionRow
-            modeStrip
-            destinationAndQualityRow
-            advancedOptionsDisclosure
-            primaryActionRow
-
-            // Calm 1-line drop hint (hidden when inline diagnosis card is active so action buttons stay above fold)
-            if model.activeDiagnosis == nil {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.down.doc")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(palette.textTertiary)
-                    Text(model.t(.dropHintOneLine))
-                        .font(.system(size: 11))
-                        .foregroundStyle(palette.textTertiary)
-                        .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 2)
-                .padding(.top, 1)
-            }
-
-            if let diag = model.activeDiagnosis {
-                ErrorDiagnosisCardView(
-                    card: diag,
-                    lang: model.lang,
-                    compact: true,
-                    linkedTaskTitle: model.activeDiagnosisTaskTitle,
-                    onFix: { model.executeDiagnosisFix(diag) },
-                    onCopyCommand: { model.copyToClipboard(diag.suggestedCommand) },
-                    onDismiss: {
-                        model.activeDiagnosis = nil
-                        model.activeDiagnosisTaskTitle = nil
-                    }
-                )
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 12)
+    private var popoverDivider: some View {
+        Rectangle()
+            .fill(palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
+            .frame(height: hairline)
     }
 
-    // MARK: - Compact Header
+    // MARK: - 1. Maccy Auto-Focused Quick Capture Input
 
-    private var headerBar: some View {
-        HStack(spacing: 8) {
-            LinkGetLogoGlyph(size: 20)
-            Text(model.t(.appName))
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(palette.textPrimary)
-
-            if model.state.activeTaskCount > 0 {
-                LinearPillBadge(
-                    text: "\(model.state.activeTaskCount)",
-                    symbol: "arrow.down",
-                    tint: palette.accentText,
-                    background: palette.accentSoft
-                )
-            }
-
-            Spacer()
-
-            Button {
-                onDismissPopover?()
-                dismiss()
-                model.openWorkspace()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "macwindow")
-                        .font(.system(size: 10.5, weight: .medium))
-                    Text(model.t(.openWorkspace))
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                    Text("⌘⇧W")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(palette.textSecondary)
-                        .monospacedDigit()
-                }
-                .foregroundStyle(palette.textPrimary)
-                .padding(.horizontal, 8.5)
-                .padding(.vertical, 4)
-                .background(palette.secondaryControlFill)
-                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-                )
-                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("w", modifiers: [.command, .shift])
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(palette.surface)
-    }
-
-    // MARK: - Command-Bar Input + Localized Clipboard Banner + QR Scan
-
-    private var commandInputBox: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let pending = model.state.pendingClipboardLink, pending.url != model.urlInput {
-                let localizedSite = pending.localizedSiteName(lang: model.lang)
-                let bannerText = model.lang.isChinese
-                    ? "剪贴板中有\(localizedSite)链接"
-                    : "\(localizedSite) link on clipboard"
-
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(palette.accent)
-                        .frame(width: 6, height: 6)
-                    Text(bannerText)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(palette.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    Button {
-                        model.applyPendingClipboardLink()
-                    } label: {
-                        Text(model.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                             ? (model.lang.isChinese ? "填入" : "Paste")
-                             : model.t(.useClipboardAction))
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(palette.accentText)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(palette.isDark ? palette.accent.opacity(0.24) : palette.surface))
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(palette.accent.opacity(0.35), lineWidth: hairline)
-                            )
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(palette.accentSoft)
-                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.accent.opacity(0.28), lineWidth: hairline)
-                )
-            }
-
-            HStack(spacing: 6) {
+    private var captureInputSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: model.detectedInputLink?.symbolName ?? "link")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(model.detectedInputLink != nil ? palette.accentText : palette.textSecondary)
                     .frame(width: 16)
 
-                Group {
-                    if isURLFocused || model.urlInput.isEmpty {
-                        LinearTextField(
-                            placeholder: model.t(.inputPlaceholder),
-                            text: $model.urlInput,
-                            font: .system(size: 12.5),
-                            onSubmit: { model.startQuickSave() }
-                        )
-                        .focused($isURLFocused)
-                        .padding(.trailing, 4)
-                    } else {
-                        Text(LinkDetector.compactDisplayToken(for: model.urlInput))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(palette.textPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                isURLFocused = true
-                            }
+                LinearTextField(
+                    placeholder: isZh ? "粘贴链接、磁力链或分享文案，回车即存…" : "Paste URL, magnet, or share text…",
+                    text: $model.urlInput,
+                    font: .system(size: 12.5),
+                    onSubmit: {
+                        if hasURL { model.startQuickSave() }
                     }
-                }
-                .frame(minHeight: 18)
+                )
+                .focused($isURLFocused)
 
                 if !model.urlInput.isEmpty {
                     Button {
                         model.urlInput = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12.5))
+                            .font(.system(size: 12))
                             .foregroundStyle(palette.textTertiary)
                     }
                     .buttonStyle(.plain)
                 }
 
-                LinearIconButton(
-                    symbol: "qrcode.viewfinder",
-                    help: model.t(.scanClipboardQR)
-                ) {
+                // Inline QR scan icon
+                Button {
                     Task { await model.scanClipboardQR() }
+                } label: {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(palette.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help(model.t(.scanClipboardQR))
+
+                // Compact inline primary Save trigger (lights up in Apple Blue when a link is ready)
+                Button {
+                    model.startQuickSave()
+                } label: {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(hasURL ? palette.accent : palette.textTertiary.opacity(0.55))
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasURL)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help(model.primarySaveButtonTitle)
             }
-            .padding(.leading, 10)
+            .padding(.leading, 9)
             .padding(.trailing, 6)
             .padding(.vertical, 6)
-            .background(palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(palette.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
-                        (isURLFocused || model.isDropTargeted) ? palette.accentRing : palette.secondaryControlBorder,
-                        lineWidth: (isURLFocused || model.isDropTargeted) ? 1.5 : (palette.isDark ? hairline : 1.0)
+                        isURLFocused ? palette.accent.opacity(0.65) : Color.clear,
+                        lineWidth: 1.5
                     )
             )
-        }
-    }
 
-    // MARK: - Smart Detection Pill (No Redundant Kind Chip, Inspect Merged into Quality Menu)
-
-    @ViewBuilder
-    private var smartDetectionRow: some View {
-        if let detected = model.detectedInputLink {
-            HStack(spacing: 6) {
-                LinearPillBadge(
-                    text: detected.localizedSiteName(lang: model.lang),
-                    symbol: detected.symbolName,
-                    tint: palette.accentText,
-                    background: palette.accentSoft
-                )
-
-                if detected.kind == .panShare || detected.kind == .telegram || detected.kind == .torrentFile {
-                    LinearPillBadge(
-                        text: detected.localizedKindLabel(lang: model.lang),
-                        tint: palette.textSecondary,
-                        background: palette.elevated
-                    )
-                }
-
-                if let code = detected.passcode, !code.isEmpty {
-                    let sep = model.lang.isChinese ? "：" : ": "
-                    LinearPillBadge(
-                        text: "\(model.t(.passcodeBadge))\(sep)\(code)",
-                        symbol: "key",
-                        tint: palette.textSecondary,
-                        background: palette.elevated,
-                        borderColor: palette.border
-                    )
-                }
-
-                Spacer(minLength: 4)
-            }
-        }
-    }
-
-    // MARK: - Unified LinearSegmentedControl Mode Strip + Compact More Menu
-
-    private var modeStrip: some View {
-        HStack(spacing: 6) {
-            LinearSegmentedControl(
-                options: Self.primaryModes.map { mode in
-                    LinearSegmentedOption(value: mode, title: L10n.modeLabel(mode, lang: model.lang))
-                },
-                selection: $model.options.mode,
-                expand: true,
-                compact: true
-            )
-
-            Menu {
-                ForEach(Self.secondaryModes) { mode in
-                    Button {
-                        model.options.mode = mode
-                    } label: {
-                        Label(L10n.modeLabel(mode, lang: model.lang), systemImage: mode.symbolName)
+            // Subtle inline site/passcode pill ONLY when a link is detected
+            if let detected = model.detectedInputLink {
+                HStack(spacing: 6) {
+                    Image(systemName: detected.symbolName)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.accentText)
+                    Text(detected.localizedSiteName(lang: model.lang))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.accentText)
+                    if let code = detected.passcode, !code.isEmpty {
+                        Text("· \(model.t(.passcodeBadge)) \(code)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(palette.textSecondary)
                     }
+                    Spacer()
+                    Button {
+                        model.startQuickSave()
+                    } label: {
+                        Text(isZh ? "回车保存 ↩" : "Save ↩")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(palette.accentText)
+                    }
+                    .buttonStyle(.plain)
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(isSecondaryModeActive ? L10n.modeLabel(model.options.mode, lang: model.lang) : model.t(.moreModes))
-                        .font(.system(size: 11, weight: isSecondaryModeActive ? .semibold : .medium))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(isSecondaryModeActive ? palette.accentText : palette.textSecondary)
-                }
-                .foregroundStyle(isSecondaryModeActive ? palette.accentText : palette.textPrimary)
-                .padding(.horizontal, 8.5)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .fill(isSecondaryModeActive ? palette.accentSoft : palette.secondaryControlFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(
-                            isSecondaryModeActive ? palette.accent.opacity(0.4) : palette.secondaryControlBorder,
-                            lineWidth: palette.isDark ? hairline : 1.0
-                        )
-                )
-                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
+                .padding(.horizontal, 4)
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
         }
     }
 
-    // MARK: - Destination Segmented Control & Quality Menu (with Inspect Formats Merged)
+    // MARK: - 2. Maccy-Style 1-Click Clipboard Suggestion Row
 
-    private var destinationAndQualityRow: some View {
-        HStack(spacing: 8) {
-            LinearSegmentedControl(
-                options: [
-                    LinearSegmentedOption(value: SaveDestination.photos, title: model.t(.destPhotos), symbol: "photo"),
-                    LinearSegmentedOption(value: SaveDestination.folder, title: model.t(.destFolder), symbol: "folder"),
-                ],
-                selection: $model.options.destination,
-                compact: true
+    private func clipboardSuggestionRow(_ pending: DetectedLink) -> some View {
+        let localizedSite = pending.localizedSiteName(lang: model.lang)
+        return Button {
+            model.applyPendingClipboardLink()
+            isURLFocused = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: pending.symbolName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(isClipboardHovered ? .white : palette.accentText)
+                    .frame(width: 16)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(isZh ? "剪贴板 · \(localizedSite)" : "Clipboard · \(localizedSite)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isClipboardHovered ? .white : palette.textPrimary)
+                        .lineLimit(1)
+                    Text(LinkDetector.compactDisplayToken(for: pending.url))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(isClipboardHovered ? Color.white.opacity(0.82) : palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 6)
+
+                Text(isZh ? "填入" : "Paste")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(isClipboardHovered ? .white : palette.accentText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule()
+                            .fill(isClipboardHovered ? Color.white.opacity(0.22) : palette.accentSoft)
+                    )
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isClipboardHovered ? palette.accent : (palette.isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.04)))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isClipboardHovered = $0 }
+    }
+
+    // MARK: - 3. Single-Line Stats Control Strip
+
+    private var controlStrip: some View {
+        HStack(spacing: 6) {
+            // Destination pill: Photos | Folder
+            HStack(spacing: 2) {
+                destinationSegment(.photos, symbol: "photo", label: isZh ? "照片" : "Photos")
+                destinationSegment(.folder, symbol: "folder", label: isZh ? "文件夹" : "Folder")
+            }
+            .padding(2)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.055))
             )
 
             Spacer(minLength: 4)
 
+            // Type dropdown menu (Auto / Video / Photo / Audio / Article / AI Read / Web Media)
             Menu {
-                ForEach(VideoQuality.allCases) { q in
+                ForEach(QuickSaveMode.allCases) { mode in
                     Button {
-                        model.setPopoverQuality(q)
+                        model.options.mode = mode
                     } label: {
-                        if model.options.quality == q && model.selectedFormatID.isEmpty {
-                            Label(L10n.qualityLabel(q, lang: model.lang), systemImage: "checkmark")
-                        } else {
-                            Text(L10n.qualityLabel(q, lang: model.lang))
+                        HStack {
+                            Text(L10n.modeLabel(mode, lang: model.lang))
+                            if model.options.mode == mode {
+                                Image(systemName: "checkmark")
+                            }
                         }
                     }
                 }
-                if !model.currentNormalizedURL.isEmpty {
-                    Divider()
-                    Button {
-                        onDismissPopover?()
-                        dismiss()
-                        Task { await model.runInspect(openWorkspaceOnComplete: true) }
-                    } label: {
-                        Label(model.t(.chooseAllFormatsInWorkspace), systemImage: "slider.horizontal.3")
-                    }
-                }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(palette.textSecondary)
-                    Text(L10n.qualityLabel(model.options.quality, lang: model.lang))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.textPrimary)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(palette.textSecondary)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(palette.secondaryControlFill)
-                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-                )
-                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
+                compactMenuChip(title: L10n.modeLabel(model.options.mode, lang: model.lang))
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
-            .fixedSize()
-        }
-    }
 
-    // MARK: - Collapsible Advanced Options
-
-    private var advancedOptionsDisclosure: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    model.showAdvancedOptions.toggle()
+            // Quality dropdown menu (Best / 4K / 1080p / 720p + Inspect Formats)
+            Menu {
+                ForEach(VideoQuality.allCases) { q in
+                    Button {
+                        model.options.quality = q
+                        model.selectedFormatID = ""
+                    } label: {
+                        HStack {
+                            Text(L10n.qualityLabel(q, lang: model.lang))
+                            if model.options.quality == q && model.selectedFormatID.isEmpty {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+                if hasURL {
+                    Divider()
+                    Button(isZh ? "在主窗口选择详细画质…" : "Inspect Formats in Workspace…") {
+                        onDismissPopover?()
+                        dismiss()
+                        model.openWorkspace(section: .inbox)
+                        Task { await model.runInspect() }
+                    }
                 }
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: model.showAdvancedOptions ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(palette.textTertiary)
-                    Text(model.t(.advancedOptions))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(palette.textSecondary)
-                    Spacer()
-                    if model.options.destination == .folder {
-                        Text(model.options.folderPath.isEmpty ? "~/Downloads" : (model.options.folderPath as NSString).lastPathComponent)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(palette.textTertiary)
-                            .lineLimit(1)
-                    }
+                compactMenuChip(title: L10n.qualityLabel(model.options.quality, lang: model.lang))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+
+            // Subtle advanced options toggle
+            Button {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    showAdvancedOptions.toggle()
                 }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(showAdvancedOptions ? palette.accentText : palette.textSecondary)
+                    .frame(width: 24, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(showAdvancedOptions
+                                  ? palette.accentSoft
+                                  : (palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.055)))
+                    )
             }
             .buttonStyle(.plain)
+            .help(model.t(.advancedOptions))
+        }
+    }
 
-            if model.showAdvancedOptions {
-                LinearSurfaceCard(elevated: false, padding: 10) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            Text(model.t(.codecLabel))
-                                .font(.system(size: 11))
-                                .foregroundStyle(palette.textSecondary)
-                            Spacer()
-                            Picker("", selection: $model.options.codec) {
-                                ForEach(VideoCodec.allCases) { codec in
-                                    Text(L10n.codecLabel(codec, lang: model.lang)).tag(codec)
-                                }
-                            }
-                            .labelsHidden()
-                            .controlSize(.small)
-                            .frame(width: 150)
-                        }
+    private func destinationSegment(_ dest: SaveDestination, symbol: String, label: String) -> some View {
+        let active = model.options.destination == dest
+        return Button {
+            withAnimation(.easeOut(duration: 0.12)) {
+                model.options.destination = dest
+                model.state.settings.defaultDestination = dest
+                model.saveSettings()
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: active ? .semibold : .regular))
+                Text(label)
+                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(active ? palette.textPrimary : palette.textSecondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(active ? palette.segmentedThumb : Color.clear)
+            )
+            .shadow(color: (active && !palette.isDark) ? Color.black.opacity(0.08) : .clear, radius: 1.5, y: 0.5)
+        }
+        .buttonStyle(.plain)
+    }
 
-                        HStack(spacing: 8) {
-                            Text(model.t(.subfolderLabel))
-                                .font(.system(size: 11))
-                                .foregroundStyle(palette.textSecondary)
-                            Spacer()
-                            Picker("", selection: $model.options.subfolder) {
-                                ForEach(SubfolderMode.allCases) { mode in
-                                    Text(L10n.subfolderLabel(mode, lang: model.lang)).tag(mode)
-                                }
-                            }
-                            .labelsHidden()
-                            .controlSize(.small)
-                            .frame(width: 150)
-                        }
+    private func compactMenuChip(title: String) -> some View {
+        HStack(spacing: 3.5) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(palette.textPrimary)
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(palette.textTertiary)
+        }
+        .padding(.horizontal, 7.5)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.055))
+        )
+    }
 
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 6) {
-                            compactToggle(model.t(.allowHDR), isOn: $model.options.allowHDR)
-                            compactToggle(model.t(.saveCover), isOn: $model.options.saveCover)
-                            compactToggle(model.t(.saveSubs), isOn: $model.options.saveSubs)
-                            compactToggle(model.t(.xGifUnder1MB), isOn: $model.options.gif)
-                            compactToggle(model.t(.danmakuASS), isOn: $model.options.danmaku)
-                            compactToggle(model.t(.gdriveBackup), isOn: $model.options.gdriveBackup)
-                        }
+    // MARK: - 4. Compact Advanced Options Panel
+
+    private var advancedOptionsPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if model.options.destination == .folder {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textSecondary)
+                    Text(model.options.folderPath.isEmpty ? "~/Downloads" : (model.options.folderPath as NSString).abbreviatingWithTildeInPath)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button(isZh ? "选择…" : "Choose…") {
+                        model.chooseDestinationFolder()
                     }
+                    .buttonStyle(LinearGhostButtonStyle(compact: true))
                 }
             }
-        }
-    }
 
-    private func compactToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(palette.textSecondary)
-                .lineLimit(1)
-        }
-        .toggleStyle(.checkbox)
-        .tint(palette.accent)
-        .controlSize(.small)
-    }
-
-    // MARK: - Primary Indigo CTA
-
-    private var primaryActionRow: some View {
-        Button {
-            model.startQuickSave()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 13))
-                Text(model.primarySaveButtonTitle)
-                    .font(.system(size: 12.5, weight: .semibold))
-                Spacer()
-                Text("⌘↵")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.white.opacity(0.82))
+            HStack(spacing: 12) {
+                Toggle(isZh ? "封面" : "Cover", isOn: $model.options.saveCover)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11.5))
+                Toggle(isZh ? "字幕" : "Subs", isOn: $model.options.saveSubs)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11.5))
+                Toggle(isZh ? "弹幕" : "Danmaku", isOn: $model.options.danmaku)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11.5))
+                Toggle("GIF", isOn: $model.options.gif)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11.5))
             }
-            .frame(maxWidth: .infinity)
+            .foregroundStyle(palette.textPrimary)
+
+            HStack(spacing: 8) {
+                Text(isZh ? "编码" : "Codec")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.textSecondary)
+                LinearSegmentedControl(
+                    options: [VideoCodec.compat, .size, .quality].map {
+                        LinearSegmentedOption(value: $0, title: L10n.codecLabel($0, lang: model.lang))
+                    },
+                    selection: $model.options.codec,
+                    compact: true
+                )
+            }
         }
-        .buttonStyle(LinearPrimaryButtonStyle())
-        .keyboardShortcut(.return, modifiers: .command)
-        .disabled(!model.canStartQuickSave)
     }
 
-    // MARK: - Compact Live Queue Footer (Consistent Canvas + Elevated Surface Card in Light & Dark)
+    // MARK: - 5. Stats-Style Live Queue & Recent Activity
 
-    private var liveQueueFooter: some View {
-        VStack(alignment: .leading, spacing: 7) {
+    private var liveQueueSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(model.t(.liveQueue))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(palette.textSecondary)
+                Text(isZh ? "下载队列" : "Downloads")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.textTertiary)
+                    .textCase(.uppercase)
                 Spacer()
-                if let banner = model.statusBanner, !banner.isEmpty {
-                    Text(banner)
-                        .font(.system(size: 10.5))
+                if model.state.activeTaskCount > 0 {
+                    Text(isZh ? "\(model.state.activeTaskCount) 项进行中" : "\(model.state.activeTaskCount) active")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
                         .foregroundStyle(palette.accentText)
+                } else if !model.state.tasks.isEmpty {
+                    Button(isZh ? "清除已完成" : "Clear") {
+                        model.state.clearFinishedTasks()
+                    }
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(palette.textTertiary)
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 3)
+
+            if model.state.tasks.isEmpty {
+                HStack(spacing: 7) {
+                    Image(systemName: "tray")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textTertiary)
+                    Text(isZh ? "暂无下载 · 可直接拖入链接或 .torrent" : "No downloads · Drop links or .torrent here")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.textTertiary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+            } else {
+                VStack(spacing: 1) {
+                    ForEach(model.state.tasks.prefix(4)) { task in
+                        queueRow(task)
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+        }
+    }
+
+    private func queueRow(_ task: DownloadTaskItem) -> some View {
+        let hovered = hoveredTaskID == task.id
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(statusColor(for: task.status))
+                    .frame(width: 6.5, height: 6.5)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(task.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(palette.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(statusSubtitle(for: task))
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                        .foregroundStyle(task.status == .failed ? palette.redText : palette.textSecondary)
                         .lineLimit(1)
                 }
-                Button {
-                    onDismissPopover?()
-                    dismiss()
-                    model.openWorkspace(section: .settings)
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(palette.textSecondary)
-                }
-                .buttonStyle(.plain)
-            }
 
-            if let active = model.state.tasks.first {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(taskDotColor(active.status))
-                            .frame(width: 6, height: 6)
-                        Text(active.title)
+                Spacer(minLength: 6)
+
+                if task.status == .running || task.status == .queued {
+                    if task.progress > 0 {
+                        Text("\(Int(task.progress * 100))%")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.accentText)
+                    }
+                    Button {
+                        model.cancelTask(task)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(palette.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(model.t(.cancelAction))
+                } else if task.status == .completed, let path = task.outputPath {
+                    Button {
+                        model.revealInFinder(path: path)
+                    } label: {
+                        Image(systemName: "folder")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.textSecondary)
+                            .frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .help(model.t(.revealInFinder))
+                } else if task.status == .failed {
+                    Button {
+                        model.retryTask(task)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(palette.textPrimary)
-                            .lineLimit(1)
-                        Spacer()
-                        if active.status == .running {
-                            Text("\(Int((active.progress * 100).rounded()))%")
-                                .font(.system(size: 11, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(palette.accentText)
-                        }
+                            .foregroundStyle(palette.accentText)
+                            .frame(width: 22, height: 22)
                     }
+                    .buttonStyle(.plain)
+                    .help(model.t(.retryAction))
+                }
+            }
 
-                    if active.status == .running {
-                        LinearProgressBar(progress: active.progress)
-                            .padding(.leading, 12)
-                        HStack(spacing: 8) {
-                            Text(active.speedText.isEmpty ? "--" : active.speedText)
-                                .monospacedDigit()
-                            if !active.etaText.isEmpty {
-                                Text("ETA \(active.etaText)")
-                                    .monospacedDigit()
-                            }
-                            Spacer()
-                            Button(model.t(.cancelAction)) {
-                                model.cancelTask(active)
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(isCancelHovered ? palette.redText : palette.textSecondary)
-                            .onHover { isCancelHovered = $0 }
-                        }
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(palette.textSecondary)
-                        .padding(.leading, 12)
-                    } else {
-                        HStack(spacing: 8) {
-                            let siteText = LinkDetector.localizedSiteName(active.site, lang: model.lang)
-                            let statusLabel = L10n.taskStatusLabel(active.status, lang: model.lang)
-                            let failDetail = active.status == .failed
-                                ? ErrorDiagnoser.shortFailureReason(for: active.diagnosisCode, lang: model.lang)
-                                : nil
-                            Text(failDetail != nil ? "\(siteText) · \(statusLabel) · \(failDetail!)" : "\(siteText) · \(statusLabel)")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(active.status == .failed ? palette.redText : palette.textSecondary)
-                                .lineLimit(1)
-                            Spacer()
-                            if active.status == .completed, active.outputPath != nil {
-                                Button(model.t(.revealInFinder)) {
-                                    model.revealInFinder(path: active.outputPath)
-                                }
-                                .buttonStyle(LinearGhostButtonStyle(compact: true))
-                            } else if active.status == .failed {
-                                Button(model.t(.retryAction)) {
-                                    model.retryTask(active)
-                                }
-                                .buttonStyle(LinearGhostButtonStyle(compact: true))
-                            }
-                        }
-                        .padding(.leading, 12)
+            if task.status == .running {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
+                        Capsule()
+                            .fill(palette.accent)
+                            .frame(width: max(12, geo.size.width * CGFloat(max(0.12, task.progress))))
                     }
                 }
-                .padding(10)
-                .background(palette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-                )
-                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.05), radius: 3, y: 1)
-            } else {
-                Text(model.t(.noActiveTasks))
-                    .font(.system(size: 11))
-                    .foregroundStyle(palette.textTertiary)
-                    .padding(.vertical, 4)
+                .frame(height: 3)
+                .padding(.leading, 14)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(palette.canvas)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5.5)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(hovered ? (palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.045)) : Color.clear)
+        )
+        .onHover { hoveredTaskID = $0 ? task.id : (hoveredTaskID == task.id ? nil : hoveredTaskID) }
     }
 
-    private var dropHighlightOverlay: some View {
-        ZStack {
-            palette.canvas.opacity(0.92)
-            VStack(spacing: 8) {
-                Image(systemName: "arrow.down.doc.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(palette.accent)
-                Text(model.t(.dropHintTitle))
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
-                Text(model.t(.dropHintSubtitle))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(palette.textSecondary)
-            }
-            .padding(24)
-            .background(palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous)
-                    .strokeBorder(palette.accentRing, lineWidth: 1.5)
-            )
-        }
-    }
-
-    private func taskDotColor(_ status: TaskStatus) -> Color {
+    private func statusColor(for status: TaskStatus) -> Color {
         switch status {
-        case .running, .queued: return palette.accent
+        case .queued, .running: return palette.accent
         case .completed: return palette.green
         case .failed: return palette.red
         case .cancelled: return palette.textTertiary
         }
+    }
+
+    private func statusSubtitle(for task: DownloadTaskItem) -> String {
+        switch task.status {
+        case .queued:
+            return "\(task.site) · \(isZh ? "排队中" : "Queued")"
+        case .running:
+            let detail = [task.speedText, task.etaText].filter { !$0.isEmpty }.joined(separator: " · ")
+            return "\(task.site) · \(detail.isEmpty ? (isZh ? "下载中" : "Downloading") : detail)"
+        case .completed:
+            return "\(task.site) · \(isZh ? "已完成" : "Completed")"
+        case .failed:
+            return "\(task.site) · \(isZh ? "失败" : "Failed")"
+        case .cancelled:
+            return "\(task.site) · \(isZh ? "已取消" : "Cancelled")"
+        }
+    }
+
+    // MARK: - 6. Maccy-Style Native Hover Menu Footer
+
+    private var nativeMenuFooter: some View {
+        VStack(spacing: 1) {
+            MaccyMenuRow(
+                title: isZh ? "打开 LinkGet 主窗口…" : "Open Workspace…",
+                symbol: "macwindow",
+                shortcut: "⌘⇧W"
+            ) {
+                onDismissPopover?()
+                dismiss()
+                model.openWorkspace()
+            }
+            .keyboardShortcut("w", modifiers: [.command, .shift])
+
+            MaccyMenuRow(
+                title: isZh ? "偏好设置…" : "Settings…",
+                symbol: "gearshape",
+                shortcut: "⌘,"
+            ) {
+                onDismissPopover?()
+                dismiss()
+                model.openWorkspace(section: .settings)
+            }
+            .keyboardShortcut(",", modifiers: .command)
+
+            MaccyMenuRow(
+                title: isZh ? "退出 LinkGet" : "Quit LinkGet",
+                symbol: "power",
+                shortcut: "⌘Q"
+            ) {
+                NSApplication.shared.terminate(nil)
+            }
+            .keyboardShortcut("q", modifiers: .command)
+        }
+    }
+
+    private var dropHighlightOverlay: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(palette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            .background(palette.accentSoft.clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous)))
+            .overlay(
+                VStack(spacing: 6) {
+                    Image(systemName: "arrow.down.doc.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(palette.accentText)
+                    Text(isZh ? "松开以导入链接、种子或二维码" : "Drop URL, .torrent, or QR image")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
+                }
+            )
+            .padding(6)
     }
 }

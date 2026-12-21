@@ -66,74 +66,74 @@ struct LinkGetPalette: Equatable {
 
     static let obsidianDark = LinkGetPalette(
         isDark: true,
-        canvas: Color(hex: 0x08090A),
-        surface: Color(hex: 0x121316),
-        elevated: Color(hex: 0x17191E),
-        hover: Color(hex: 0x1F2229),
-        sidebar: Color(hex: 0x0C0D10),
-        sidebarActiveFill: Color.white.opacity(0.08),
-        segmentedThumb: Color(hex: 0x2A2D38),
-        segmentedThumbBorder: Color(hex: 0x5C6170),
-        selectedCardFill: Color(hex: 0x5E6AD2).opacity(0.16),
-        secondaryControlFill: Color(hex: 0x17191E),
-        secondaryControlBorder: Color.white.opacity(0.10),
+        canvas: Color(hex: 0x1E1F24),
+        surface: Color(hex: 0x26282E),
+        elevated: Color(hex: 0x2F323A),
+        hover: Color(hex: 0x383B44),
+        sidebar: Color(hex: 0x1A1B20),
+        sidebarActiveFill: Color.white.opacity(0.11),
+        segmentedThumb: Color(hex: 0x3B3E48),
+        segmentedThumbBorder: Color.white.opacity(0.16),
+        selectedCardFill: Color(hex: 0x4E7BF5).opacity(0.16),
+        secondaryControlFill: Color(hex: 0x2E3038),
+        secondaryControlBorder: Color.white.opacity(0.12),
         switchOffTrack: Color.white.opacity(0.18),
         switchOffBorder: Color.white.opacity(0.24),
-        border: Color.white.opacity(0.08),
+        border: Color.white.opacity(0.085),
         borderHover: Color.white.opacity(0.16),
-        accentRing: Color(hex: 0x5E6AD2),
-        textPrimary: Color(hex: 0xF7F8F8),
-        textSecondary: Color(hex: 0x9BA1AE),
-        textTertiary: Color(hex: 0x858B99),
-        accent: Color(hex: 0x5E6AD2),
-        accentHover: Color(hex: 0x6D78E0),
-        accentSoft: Color(hex: 0x5E6AD2).opacity(0.16),
-        accentText: Color(hex: 0x98A4FF),
-        green: Color(hex: 0x46A758),
-        greenSoft: Color(hex: 0x46A758).opacity(0.15),
-        greenText: Color(hex: 0x5EC972),
-        amber: Color(hex: 0xE5A00D),
-        amberSoft: Color(hex: 0xE5A00D).opacity(0.15),
-        amberText: Color(hex: 0xF4B93A),
-        red: Color(hex: 0xE5484D),
-        redSoft: Color(hex: 0xE5484D).opacity(0.15),
-        redText: Color(hex: 0xF47074)
+        accentRing: Color(hex: 0x5B86FA),
+        textPrimary: Color(hex: 0xF5F6F8),
+        textSecondary: Color(hex: 0xA6ACB8),
+        textTertiary: Color(hex: 0x8C92A0),
+        accent: Color(hex: 0x4E7BF5),
+        accentHover: Color(hex: 0x628CF8),
+        accentSoft: Color(hex: 0x4E7BF5).opacity(0.18),
+        accentText: Color(hex: 0x89ADFF),
+        green: Color(hex: 0x34C759),
+        greenSoft: Color(hex: 0x34C759).opacity(0.16),
+        greenText: Color(hex: 0x5CE07E),
+        amber: Color(hex: 0xFF9F0A),
+        amberSoft: Color(hex: 0xFF9F0A).opacity(0.16),
+        amberText: Color(hex: 0xFFB84D),
+        red: Color(hex: 0xFF453A),
+        redSoft: Color(hex: 0xFF453A).opacity(0.16),
+        redText: Color(hex: 0xFF7B73)
     )
 
     static let swissLight = LinkGetPalette(
         isDark: false,
-        canvas: Color(hex: 0xF6F7F9),
+        canvas: Color(hex: 0xF5F5F7),
         surface: Color(hex: 0xFFFFFF),
-        elevated: Color(hex: 0xECEFF3),
-        hover: Color(hex: 0xE2E6EC),
-        sidebar: Color(hex: 0xEFF1F5),
-        sidebarActiveFill: Color.black.opacity(0.06),
+        elevated: Color(hex: 0xEAECEF),
+        hover: Color(hex: 0xE1E4EA),
+        sidebar: Color(hex: 0xECEEF2),
+        sidebarActiveFill: Color.black.opacity(0.075),
         segmentedThumb: Color(hex: 0xFFFFFF),
-        segmentedThumbBorder: Color(hex: 0x9BA5B8),
-        selectedCardFill: Color(hex: 0x5E6AD2).opacity(0.05),
+        segmentedThumbBorder: Color.black.opacity(0.12),
+        selectedCardFill: Color(hex: 0x3366EE).opacity(0.07),
         secondaryControlFill: Color(hex: 0xFFFFFF),
-        secondaryControlBorder: Color(hex: 0xD5DAE2),
+        secondaryControlBorder: Color.black.opacity(0.12),
         switchOffTrack: Color(hex: 0xCBD2DC),
         switchOffBorder: Color(hex: 0x94A3B8),
-        border: Color.black.opacity(0.08),
-        borderHover: Color.black.opacity(0.15),
-        accentRing: Color(hex: 0x5E6AD2),
-        textPrimary: Color(hex: 0x0F1115),
-        textSecondary: Color(hex: 0x4B5563),
-        textTertiary: Color(hex: 0x5F6B7A),
-        accent: Color(hex: 0x5E6AD2),
-        accentHover: Color(hex: 0x4F5BC4),
-        accentSoft: Color(hex: 0x5E6AD2).opacity(0.10),
-        accentText: Color(hex: 0x414DAA),
-        green: Color(hex: 0x2F8A42),
-        greenSoft: Color(hex: 0x2F8A42).opacity(0.11),
-        greenText: Color(hex: 0x216B34),
-        amber: Color(hex: 0xC68200),
-        amberSoft: Color(hex: 0xE5A00D).opacity(0.14),
-        amberText: Color(hex: 0x855500),
-        red: Color(hex: 0xD13438),
-        redSoft: Color(hex: 0xE5484D).opacity(0.11),
-        redText: Color(hex: 0xB42327)
+        border: Color.black.opacity(0.075),
+        borderHover: Color.black.opacity(0.14),
+        accentRing: Color(hex: 0x3366EE),
+        textPrimary: Color(hex: 0x1D1D1F),
+        textSecondary: Color(hex: 0x515863),
+        textTertiary: Color(hex: 0x666E7A),
+        accent: Color(hex: 0x3366EE),
+        accentHover: Color(hex: 0x2656D8),
+        accentSoft: Color(hex: 0x3366EE).opacity(0.10),
+        accentText: Color(hex: 0x2452CC),
+        green: Color(hex: 0x28A745),
+        greenSoft: Color(hex: 0x28A745).opacity(0.12),
+        greenText: Color(hex: 0x1D7A34),
+        amber: Color(hex: 0xC67D00),
+        amberSoft: Color(hex: 0xE59A00).opacity(0.14),
+        amberText: Color(hex: 0x8A5600),
+        red: Color(hex: 0xD93025),
+        redSoft: Color(hex: 0xD93025).opacity(0.11),
+        redText: Color(hex: 0xB3261E)
     )
 
     static func resolve(_ mode: AppThemeMode, systemScheme: ColorScheme) -> LinkGetPalette {
@@ -177,6 +177,72 @@ final class SystemAppearanceMonitor: ObservableObject {
             return style.caseInsensitiveCompare("Dark") == .orderedSame
         }
         return false
+    }
+}
+
+/// True macOS frosted vibrancy backed by `NSVisualEffectView` (used for Ice-style sidebar & Maccy/Stats popover).
+struct VisualEffectBlur: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    var state: NSVisualEffectView.State = .active
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = state
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+        nsView.state = state
+    }
+}
+
+/// Maccy-style full-width hoverable native macOS menu row with trailing keyboard shortcut.
+struct MaccyMenuRow: View {
+    @Environment(\.lgPalette) private var palette
+    let title: String
+    var symbol: String? = nil
+    var shortcut: String? = nil
+    var isDestructive: Bool = false
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isHovered ? Color.white : (isDestructive ? palette.redText : palette.textSecondary))
+                        .frame(width: 15)
+                }
+                Text(title)
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(isHovered ? Color.white : (isDestructive ? palette.redText : palette.textPrimary))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let shortcut {
+                    Text(shortcut)
+                        .font(.system(size: 11, weight: .regular))
+                        .monospacedDigit()
+                        .foregroundStyle(isHovered ? Color.white.opacity(0.85) : palette.textTertiary)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isHovered ? palette.accent : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -385,16 +451,10 @@ struct WorkspacePageHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.textSecondary)
-                    .lineLimit(1)
-            }
+            Text(subtitle)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(palette.textSecondary)
+                .lineLimit(1)
             Spacer(minLength: 8)
             trailing()
         }
@@ -425,18 +485,18 @@ struct LinearSurfaceCard<Content: View>: View {
         content()
             .padding(padding)
             .background(elevated ? palette.elevated : palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
                         highlighted ? palette.accentRing : palette.border,
                         lineWidth: highlighted ? 1.5 : hairline
                     )
             )
             .shadow(
-                color: (!palette.isDark && !elevated) ? Color.black.opacity(0.04) : Color.clear,
-                radius: 3,
-                y: 1
+                color: (!palette.isDark && !elevated) ? Color.black.opacity(0.025) : Color.clear,
+                radius: 2,
+                y: 0.5
             )
     }
 }
