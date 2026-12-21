@@ -1310,6 +1310,66 @@ export function listTasks(
   });
 }
 
+export interface RecoverOptions {
+  verify?: boolean;
+  item?: number;
+}
+
+export function buildRecoverArgs(
+  taskId: string,
+  opts: RecoverOptions = {},
+): string[] {
+  const args = ["recover", taskId];
+  if (
+    typeof opts.item === "number" &&
+    Number.isInteger(opts.item) &&
+    opts.item > 0
+  ) {
+    args.push("--item", String(opts.item));
+  }
+  if (opts.verify) {
+    args.push("--verify");
+  }
+  args.push("--non-interactive", "--json");
+  return args;
+}
+
+export function resolveErrorRecovery(error: {
+  taskId?: string | null;
+  category?: string;
+  nextStep?: string;
+  retryable?: boolean;
+}): {
+  action: "retry" | "recover_verify";
+  title: string;
+  command: string;
+  item?: number;
+} | null {
+  if (!error.taskId) {
+    return null;
+  }
+  if (error.category === "photos_verification_pending") {
+    const itemMatch = error.nextStep?.match(
+      /\blinkget\s+recover\s+\S+\s+--item\s+(\d+)\s+--verify\b/,
+    );
+    const item = itemMatch ? Number(itemMatch[1]) : undefined;
+    const command = item
+      ? `linkget recover ${error.taskId} --item ${item} --verify`
+      : `linkget recover ${error.taskId} --verify`;
+    return {
+      action: "recover_verify",
+      title: "Verify Photos Import",
+      command,
+      item,
+    };
+  }
+  return {
+    action: "retry",
+    title: error.retryable ? "Retry Download" : "Retry / Recover Task",
+    command: `linkget retry ${error.taskId}`,
+  };
+}
+
 export function retryTask(
   taskId: string,
   runOpts: RunCommandOptions = {},
@@ -1321,6 +1381,17 @@ export function retryTask(
       timeoutMs: runOpts.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS,
     },
   );
+}
+
+export function recoverTask(
+  taskId: string,
+  opts: RecoverOptions = {},
+  runOpts: RunCommandOptions = {},
+): Promise<RetryResponse> {
+  return runLinkgetJsonDetached<RetryResponse>(buildRecoverArgs(taskId, opts), {
+    ...runOpts,
+    timeoutMs: runOpts.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS,
+  });
 }
 
 export function cancelReadTask(
