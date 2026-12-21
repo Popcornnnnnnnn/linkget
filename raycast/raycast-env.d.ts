@@ -8,7 +8,7 @@
 /* eslint-disable @typescript-eslint/ban-types */
 
 type ExtensionPreferences = {
-  /** Linkget Binary Path - Path to the installed linkget CLI binary (default: /opt/homebrew/bin/linkget). */
+  /** Linkget Binary Path - Path to the installed linkget CLI binary (auto-detects ~/.local/bin/linkget before /opt/homebrew/bin/linkget unless overridden). */
   "linkgetPath": string,
   /** Default Article Archive Folder - Default folder for offline article archives (defaults to ~/Downloads when unset). */
   "defaultArticleFolder"?: string,

@@ -68,15 +68,20 @@ export function augmentedEnv(
   return env;
 }
 
-export function resolveLinkgetBinary(preferredPath?: string): string {
+export function resolveLinkgetBinary(
+  preferredPath?: string,
+  candidates?: string[],
+): string {
   const custom = expandHome(preferredPath || "");
-  if (custom && custom !== DEFAULT_LINKGET_PATH) {
+  if (custom) {
     return custom;
   }
-  for (const candidate of [
+  const searchPaths = candidates ?? [
+    path.join(os.homedir(), ".local", "bin", "linkget"),
     "/opt/homebrew/bin/linkget",
     "/usr/local/bin/linkget",
-  ]) {
+  ];
+  for (const candidate of searchPaths) {
     try {
       if (fs.statSync(candidate).isFile()) {
         return candidate;

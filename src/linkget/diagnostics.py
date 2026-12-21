@@ -1,6 +1,8 @@
 """Read-only diagnostics; live checks require one explicit target."""
 from datetime import datetime, timezone
 import os
+from pathlib import Path
+import shutil
 import sys
 import ctypes
 import time
@@ -64,6 +66,37 @@ def browser_probe(name):
     return 'unsupported controller', 'Only Chrome and Neo have page controllers; choose config --reader-browser chrome or neo.'
 
 
+def installed_binaries(candidates=None):
+    """Inspect standard CLI locations without running external processes."""
+    if candidates is None:
+        raw = [
+            Path.home() / ".local/bin/linkget",
+            Path("/opt/homebrew/bin/linkget"),
+            Path("/usr/local/bin/linkget"),
+        ]
+        found_on_path = shutil.which("linkget")
+        if found_on_path:
+            raw.insert(0, Path(found_on_path))
+    else:
+        raw = [Path(item) for item in candidates]
+    entries = []
+    seen_paths = set()
+    for candidate in raw:
+        key = str(candidate)
+        if key in seen_paths:
+            continue
+        seen_paths.add(key)
+        try:
+            if not candidate.is_file() or not os.access(candidate, os.X_OK):
+                continue
+            resolved = str(candidate.resolve())
+        except OSError:
+            continue
+        entries.append({"path": key, "resolved": resolved})
+    distinct_targets = {entry["resolved"] for entry in entries}
+    return entries, len(distinct_targets) > 1
+
+
 def inspect_data(args=None):
     browser = getattr(args, 'browser', 'auto')
     choice = rendered_page.selection(getattr(args, 'rendered_backend', None), browser=browser)
@@ -124,11 +157,21 @@ def inspect_data(args=None):
                              'The website did not establish login validity; retry the explicit check later. Saved data was preserved.')
                 rows.append(('Session next', next_step))
                 session_check['next_step'] = next_step
+    installs, install_drift = installed_binaries()
+    if install_drift:
+        paths_summary = " vs ".join(entry["path"] for entry in installs)
+        rows.append((
+            "Install drift",
+            f"Multiple distinct linkget executables detected ({paths_summary}). "
+            "Keep Raycast and shell pointed at the same install to avoid running stale code.",
+        ))
     data = {
         'page_controller': choice,
         'sessions': sessions,
         'browser_check': browser_check,
         'session_check': session_check,
+        'installs': installs,
+        'install_drift': install_drift,
     }
     return data, rows, code
 

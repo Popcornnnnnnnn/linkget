@@ -71,6 +71,19 @@ class FailureEvidenceTests(unittest.TestCase):
         failure = classify('new server shape')
         self.assertIn('could not be determined', failure.next_step)
 
+    def test_real_failure_regressions_classify_accurately(self):
+        cases = (
+            ("Download failed.\n[twitter][error] 'Unavailable'", "unavailable", False),
+            ("Douyin request failed (HTTP 503). Open the post in your browser.", "network", True),
+            ("YouTube: Session rejected", "login_expired", False),
+            ("This Xiaohongshu note was not available to the public request. Try your browser login or a fresh share link.", "login_required", False),
+        )
+        for text, expected_cat, expected_retry in cases:
+            with self.subTest(expected=expected_cat):
+                failure = classify(text)
+                self.assertEqual(failure.category, expected_cat)
+                self.assertEqual(failure.retryable, expected_retry)
+
     def test_extraction_failure_is_not_proof_of_an_unsupported_url(self):
         for text in ('Unable to extract player JSON', 'Extractor failed', 'extractor error: shape changed'):
             with self.subTest(text=text):

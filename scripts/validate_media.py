@@ -60,7 +60,72 @@ def child(case, directory, cookie):
                     'scope': 'Formats exposed to this request; not proof of the platform or upload ceiling.',
                 })
     cli.prepare_video = prepare
-    return cli.main([case['url'], '--browser', 'none', '--folder', str(directory / 'media')])
+    target_input = case.get('input') or case['url']
+    extra_args = list(case.get('cli_args') or [])
+    if case.get('kind') == 'article' and '--article' not in extra_args:
+        extra_args.append('--article')
+    elif case.get('kind') == 'audio' and '--audio' not in extra_args:
+        extra_args.append('--audio')
+    return cli.main([target_input, *extra_args, '--browser', 'none', '--folder', str(directory / 'media'), '--non-interactive'])
+
+
+AUDIO_SUFFIXES = {'.mp3', '.m4a', '.aac', '.flac', '.wav', '.opus', '.ogg', '.webm', '.mka'}
+
+
+def inspect_article_outputs(media_dir, directory):
+    items = []
+    for html_path in sorted(media_dir.rglob('article.html')):
+        folder = html_path.parent
+        md_path = folder / 'article.md'
+        content_json = folder / 'content.json'
+        ok = (
+            html_path.is_file() and html_path.stat().st_size > 0
+            and md_path.is_file() and md_path.stat().st_size > 0
+            and content_json.is_file() and content_json.stat().st_size > 0
+        )
+        items.append({
+            'file': str(html_path.relative_to(directory)),
+            'bytes': (html_path.stat().st_size if html_path.exists() else 0) + (md_path.stat().st_size if md_path.exists() else 0),
+            'sha256': hashlib.sha256(md_path.read_bytes()).hexdigest() if md_path.is_file() else '',
+            'probe_ok': ok,
+            'kind': 'article',
+            'width': None,
+            'height': None,
+            'codec': 'html+md',
+            'fps': None,
+            'duration': None,
+            'bit_rate': None,
+            'audio': False,
+            'previews': [],
+            'watermark': 'not_applicable',
+        })
+    return items
+
+
+def inspect_audio_output(path, directory):
+    probe = subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', str(path)], capture_output=True, text=True, timeout=20)
+    try:
+        data = json.loads(probe.stdout) if probe.returncode == 0 and probe.stdout.strip() else {}
+    except ValueError:
+        data = {}
+    streams = data.get('streams', [])
+    audio_stream = next((s for s in streams if s.get('codec_type') == 'audio'), {})
+    return {
+        'file': str(path.relative_to(directory)),
+        'bytes': path.stat().st_size,
+        'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+        'probe_ok': probe.returncode == 0 and bool(audio_stream),
+        'kind': 'audio',
+        'width': None,
+        'height': None,
+        'codec': audio_stream.get('codec_name'),
+        'fps': None,
+        'duration': data.get('format', {}).get('duration'),
+        'bit_rate': data.get('format', {}).get('bit_rate'),
+        'audio': bool(audio_stream),
+        'previews': [],
+        'watermark': 'not_applicable',
+    }
 
 
 def inspect_media(path, directory):
@@ -99,7 +164,7 @@ def inspect_media(path, directory):
     return item
 
 
-def run_mode(case, root, mode, snapshot, timeout):
+def run_mode(case, root, mode, snapshot, timeout, prune_media=False):
     directory = root / case['id'] / mode
     directory.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, LINKGET_HOME=str(directory / 'isolated-settings'), PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
@@ -120,7 +185,17 @@ def run_mode(case, root, mode, snapshot, timeout):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
                 code, state = None, 'timeout'
-    files = [inspect_media(p, directory) for p in sorted((directory / 'media').glob('*')) if p.is_file() and p.suffix.lower() in cli.MEDIA]
+    media_dir = directory / 'media'
+    if case.get('kind') == 'article':
+        files = inspect_article_outputs(media_dir, directory)
+    elif case.get('kind') == 'audio':
+        files = [inspect_audio_output(p, directory) for p in sorted(media_dir.glob('*')) if p.is_file() and p.suffix.lower() in AUDIO_SUFFIXES]
+    else:
+        files = [inspect_media(p, directory) for p in sorted(media_dir.glob('*')) if p.is_file() and p.suffix.lower() in cli.MEDIA]
+    if prune_media and media_dir.exists():
+        shutil.rmtree(media_dir, ignore_errors=True)
+        for item in files:
+            item['retained'] = False
     expected = case.get('expected_count')
     result = {'mode': mode, 'status': state, 'returncode': code, 'seconds': round(time.monotonic()-started, 1), 'files': files,
               'count_check': (len(files) == expected) if expected is not None else None,
@@ -138,18 +213,18 @@ def run_mode(case, root, mode, snapshot, timeout):
     return result
 
 
-def run_channel(cases, root, compare_saved, timeout):
+def run_channel(cases, root, compare_saved, timeout, prune_media=False):
     rows = []
     for case in cases:
         row = dict(case, results=[])
         if case.get('coverage') != 'active':
             row['status'] = case['coverage']
         else:
-            row['results'].append(run_mode(case, root, 'public', None, timeout))
-            domain = accounts.SITES[case['site']]
-            snapshot = accounts.path_for(domain)
-            if compare_saved and snapshot.exists():
-                row['results'].append(run_mode(case, root, 'saved', snapshot, timeout))
+            row['results'].append(run_mode(case, root, 'public', None, timeout, prune_media=prune_media))
+            domain = accounts.SITES.get(case['site'])
+            snapshot = accounts.path_for(domain) if domain else None
+            if compare_saved and snapshot and snapshot.exists():
+                row['results'].append(run_mode(case, root, 'saved', snapshot, timeout, prune_media=prune_media))
             elif compare_saved:
                 row['saved_comparison'] = 'No saved session; browser was not read.'
             if len(row['results']) == 2:
@@ -244,9 +319,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', type=Path, default=Path('tests/fixtures/media_cases.json'))
     parser.add_argument('--extra', type=Path)
-    parser.add_argument('--sites', nargs='+', choices=list(accounts.SITES))
+    parser.add_argument('--sites', nargs='+')
+    parser.add_argument('--formats', nargs='+', help='Filter by format_tag (e.g. gallery video article audio short_link).')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--compare-saved', action='store_true')
+    parser.add_argument('--prune-media', action='store_true', help='Delete downloaded media binaries after probing/hashing (for scheduled canary runs).')
     parser.add_argument('--timeout', type=int, default=60)
     parser.add_argument('--workers', type=int, default=3)
     parser.add_argument('--report-only', action='store_true', help='Regenerate reports from annotated results.json without downloading.')
@@ -272,6 +349,8 @@ def main():
         cases += json.loads(args.extra.read_text())['cases']
     if args.sites:
         cases = [c for c in cases if c['site'] in args.sites]
+    if args.formats:
+        cases = [c for c in cases if c.get('format_tag') in args.formats]
     stamp = datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d_%H%M%S')
     root = (args.output or Path('.local/media-validation') / stamp).resolve()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -283,12 +362,36 @@ def main():
     groups = {site: [c for c in cases if c['site'] == site] for site in dict.fromkeys(c['site'] for c in cases)}
     rows = []
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
-        futures = {executor.submit(run_channel, group, root, args.compare_saved, args.timeout): site for site, group in groups.items()}
+        futures = {executor.submit(run_channel, group, root, args.compare_saved, args.timeout, args.prune_media): site for site, group in groups.items()}
         for future in as_completed(futures):
             rows += future.result()
             report(sorted(rows, key=lambda r: next(i for i,c in enumerate(cases) if c['id']==r['id'])), root)
+    ordered = sorted(rows, key=lambda r: next(i for i, c in enumerate(cases) if c['id'] == r['id']))
+    active = [r for r in ordered if r.get('coverage') == 'active']
+    public_passed = [
+        r['id'] for r in active
+        if any(res['mode'] == 'public' and res['status'] == 'downloaded' and res['files']
+               and all(f['probe_ok'] for f in res['files']) and res['count_check'] is not False
+               for res in r.get('results', []))
+    ]
+    saved_passed = [
+        r['id'] for r in active
+        if any(res['mode'] == 'saved' and res['status'] == 'downloaded' and res['files']
+               and all(f['probe_ok'] for f in res['files']) and res['count_check'] is not False
+               for res in r.get('results', []))
+    ]
+    failures = regressions(ordered, baseline) if baseline is not None else []
+    write_json(root / 'summary.json', {
+        'time': stamp,
+        'version': cli.VERSION,
+        'total_cases': len(ordered),
+        'active_cases': len(active),
+        'public_passed': len(public_passed),
+        'saved_passed': len(saved_passed),
+        'regression_count': len(failures),
+        'regressions': failures,
+    })
     print('REPORT', root / 'report.md', flush=True)
-    failures = regressions(rows, baseline) if baseline is not None else []
     if baseline is not None:
         write_json(root / 'regressions.json', failures)
         print('REGRESSIONS', len(failures), flush=True)
