@@ -254,7 +254,7 @@ struct PopoverView: View {
                 }
 
                 LinearTextField(
-                    placeholder: isZh ? "粘贴链接、磁力链或分享文案，回车即存…" : "Paste URL, magnet, or share text…",
+                    placeholder: isZh ? "粘贴链接、磁力链或分享文案，回车即存" : "Paste link, magnet, or share text",
                     text: $model.urlInput,
                     font: .system(size: 12.5),
                     onSubmit: {
@@ -273,18 +273,6 @@ struct PopoverView: View {
                     }
                     .buttonStyle(.plain)
                 }
-
-                Button {
-                    Task { await model.scanClipboardQR() }
-                } label: {
-                    Image(systemName: "qrcode.viewfinder")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Color(hex: 0xAF52DE))
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(model.t(.scanClipboardQR))
 
                 Button {
                     model.startQuickSave()
@@ -585,6 +573,22 @@ struct PopoverView: View {
                     selection: $model.options.codec,
                     compact: true
                 )
+            }
+
+            HStack {
+                Button {
+                    Task { await model.scanClipboardQR() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(hex: 0xAF52DE))
+                        Text(isZh ? "识别剪贴板二维码图片" : "Decode Clipboard QR Image")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                }
+                .buttonStyle(LinearGhostButtonStyle(compact: true))
+                Spacer()
             }
         }
     }
