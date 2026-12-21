@@ -654,7 +654,7 @@ class Wave2IntegrationTests(unittest.TestCase):
         self.assertIn("https://accounts.google.com/o/oauth2/auth", setup_pos["authorization_url"])
 
         # 2. `linkget cloud login --no-browser --json` returns auth URL without opening browser
-        with patch.object(commands_wave2.webbrowser, "open", side_effect=AssertionError("must not open browser")):
+        with patch.object(commands_wave2, "_open_oauth_browser", side_effect=AssertionError("must not open browser")):
             code, out, err = self.run_cli("cloud", "login", "--no-browser", "--json")
         self.assertEqual(code, 0, out + err)
         login_nobrowser = json.loads(out)
@@ -691,7 +691,7 @@ class Wave2IntegrationTests(unittest.TestCase):
         )
 
         with patch.object(commands_wave2, "_gdrive_secret_store", return_value=real_store), \
-                patch.object(commands_wave2.webbrowser, "open", side_effect=fake_open_browser), \
+                patch.object(commands_wave2, "_open_oauth_browser", side_effect=fake_open_browser), \
                 patch.object(gdrive_backup, "exchange_auth_code", return_value=initial_token) as mock_exchange:
             code, out, err = self.run_cli("cloud", "login", "--json")
 
@@ -709,7 +709,7 @@ class Wave2IntegrationTests(unittest.TestCase):
 
         # 3b. Interactive positional `linkget cloud setup /path/to/client.json` also runs browser OAuth + SecretStore
         with patch.object(commands_wave2, "_gdrive_secret_store", return_value=real_store), \
-                patch.object(commands_wave2.webbrowser, "open", side_effect=fake_open_browser), \
+                patch.object(commands_wave2, "_open_oauth_browser", side_effect=fake_open_browser), \
                 patch.object(gdrive_backup, "exchange_auth_code", return_value=initial_token) as mock_setup_exchange:
             code, out, err = self.run_cli("cloud", "setup", str(client_json))
         self.assertEqual(code, 0, out + err)

@@ -800,13 +800,16 @@ def _persist_gdrive_oauth_token(
 def _open_oauth_browser(url: str) -> bool:
     if sys.platform == "darwin" and not os.environ.get("BROWSER"):
         try:
-            subprocess.Popen(
+            proc = subprocess.run(
                 ["/usr/bin/open", url],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=10,
             )
-            return True
-        except OSError:
+            if proc.returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
             pass
     return bool(webbrowser.open(url))
 
