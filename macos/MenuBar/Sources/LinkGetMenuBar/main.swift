@@ -5,5 +5,7 @@ if let captureConfig = ScreenCaptureConfig.parse(arguments: CommandLine.argument
         ScreenCaptureRunner.run(config: captureConfig)
     }
 } else {
-    LinkGetMenuBarApp.main()
+    MainActor.assumeIsolated {
+        LinkGetMenuBarLauncher.run()
+    }
 }

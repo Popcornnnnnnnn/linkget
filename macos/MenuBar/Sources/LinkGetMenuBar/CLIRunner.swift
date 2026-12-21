@@ -185,57 +185,72 @@ final class CLIRunner: @unchecked Sendable {
     /// Verifies that `url` is genuinely the `linkget` CLI by running `<path> --version`
     /// and checking exit code 0 + output containing "linkget" (rejects `/usr/bin/true`, etc.).
     static func verifyLinkGetBinary(at url: URL) -> Bool {
+        verifyBinary(at: url, requireModernCommands: false)
+    }
+
+    private static func verifyBinary(at url: URL, requireModernCommands: Bool) -> Bool {
         let fm = FileManager.default
         let path = url.path
         guard fm.isExecutableFile(atPath: path) else { return false }
 
+        let cacheKey = requireModernCommands ? "\(path)#modern" : path
         let mtime = (try? fm.attributesOfItem(atPath: path)[.modificationDate]) as? Date
         verificationCacheLock.lock()
-        if let cached = verificationCache[path], cached.mtime == mtime {
+        if let cached = verificationCache[cacheKey], cached.mtime == mtime {
             verificationCacheLock.unlock()
             return cached.valid
         }
         verificationCacheLock.unlock()
 
-        let proc = Process()
-        proc.executableURL = url
-        proc.arguments = ["--version"]
-        var env = ProcessInfo.processInfo.environment
-        let defaultPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        if let existing = env["PATH"], !existing.isEmpty {
-            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(existing)"
-        } else {
-            env["PATH"] = defaultPath
-        }
-        env["LINKGET_NON_INTERACTIVE"] = "1"
-        proc.environment = env
+        func runProbe(_ args: [String]) -> (status: Int32, combined: String)? {
+            let proc = Process()
+            proc.executableURL = url
+            proc.arguments = args
+            var env = ProcessInfo.processInfo.environment
+            let defaultPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            if let existing = env["PATH"], !existing.isEmpty {
+                env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(existing)"
+            } else {
+                env["PATH"] = defaultPath
+            }
+            env["LINKGET_NON_INTERACTIVE"] = "1"
+            proc.environment = env
 
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
 
-        let done = DispatchSemaphore(value: 0)
-        proc.terminationHandler = { _ in done.signal() }
+            let done = DispatchSemaphore(value: 0)
+            proc.terminationHandler = { _ in done.signal() }
 
-        var valid = false
-        do {
-            try proc.run()
-            if done.wait(timeout: .now() + 2.5) == .timedOut {
-                if proc.isRunning { proc.terminate() }
-                valid = false
-            } else if proc.terminationStatus == 0 {
+            do {
+                try proc.run()
+                if done.wait(timeout: .now() + 2.5) == .timedOut {
+                    if proc.isRunning { proc.terminate() }
+                    return nil
+                }
                 let outText = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                 let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                let combined = "\(outText)\n\(errText)".lowercased()
-                valid = combined.contains("linkget")
+                return (proc.terminationStatus, "\(outText)\n\(errText)".lowercased())
+            } catch {
+                return nil
             }
-        } catch {
-            valid = false
+        }
+
+        var valid = false
+        if let ver = runProbe(["--version"]), ver.status == 0, ver.combined.contains("linkget") {
+            if requireModernCommands {
+                if let help = runProbe(["auth", "status", "--json"]), help.status == 0, help.combined.contains("platforms") {
+                    valid = true
+                }
+            } else {
+                valid = true
+            }
         }
 
         verificationCacheLock.lock()
-        verificationCache[path] = (mtime: mtime, valid: valid)
+        verificationCache[cacheKey] = (mtime: mtime, valid: valid)
         verificationCacheLock.unlock()
         return valid
     }
@@ -247,7 +262,7 @@ final class CLIRunner: @unchecked Sendable {
     }
 
     /// Locate a verified `linkget` binary without invoking any shell.
-    /// When `overridePath` is non-empty, ONLY that explicit path is validated (never falls back silently).
+    /// Prefers `~/.local/bin/linkget` and binaries supporting modern `auth status --json` over older Cellar builds.
     static func resolveBinary(overridePath: String = "") -> URL? {
         let trimmed = overridePath.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
@@ -257,9 +272,9 @@ final class CLIRunner: @unchecked Sendable {
         }
 
         var candidates: [String] = [
+            (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin/linkget"),
             "/opt/homebrew/bin/linkget",
             "/usr/local/bin/linkget",
-            (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin/linkget"),
         ]
         if let envPath = ProcessInfo.processInfo.environment["PATH"] {
             for dir in envPath.split(separator: ":") {
@@ -270,9 +285,17 @@ final class CLIRunner: @unchecked Sendable {
             }
         }
 
+        // Pass 1: prefer a binary that supports modern MenuBar commands (`auth status --json`).
         for path in candidates {
             let url = URL(fileURLWithPath: path)
-            if verifyLinkGetBinary(at: url) {
+            if verifyBinary(at: url, requireModernCommands: true) {
+                return url
+            }
+        }
+        // Pass 2: fallback to any verified `linkget` binary.
+        for path in candidates {
+            let url = URL(fileURLWithPath: path)
+            if verifyBinary(at: url, requireModernCommands: false) {
                 return url
             }
         }

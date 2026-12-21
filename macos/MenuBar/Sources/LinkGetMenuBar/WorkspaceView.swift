@@ -3,13 +3,13 @@ import SwiftUI
 
 /// Form 2 — On-Demand Floating Linear Workspace Window (`940 × 640`, ultra-thin `208px` sidebar)
 struct WorkspaceView: View {
-    @Environment(\.colorScheme) private var systemScheme
     @Environment(\.displayScale) private var displayScale
+    @ObservedObject private var systemAppearance = SystemAppearanceMonitor.shared
     @ObservedObject var model: AppModel
     var forcedPalette: LinkGetPalette? = nil
 
     private var palette: LinkGetPalette {
-        forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemScheme: systemScheme)
+        forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemIsDark: systemAppearance.isDark)
     }
 
     private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
@@ -23,9 +23,15 @@ struct WorkspaceView: View {
 
                 LinearHairlineDivider(vertical: true)
 
-                mainDetail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(palette.canvas)
+                VStack(spacing: 0) {
+                    // Clean macOS titlebar safe-area strip so scrolled content never collides with traffic lights
+                    Color.clear
+                        .frame(height: 24)
+                    mainDetail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                }
+                .background(palette.canvas)
             }
 
             if model.isCommandPaletteOpen {
@@ -38,9 +44,11 @@ struct WorkspaceView: View {
                     .transition(.opacity)
             }
         }
-        .frame(minWidth: 860, minHeight: 580)
+        .frame(minWidth: 920, idealWidth: 980, minHeight: 620, idealHeight: 680)
         .background(palette.canvas)
-        .sheet(item: $model.activeSheet) { sheet in
+        .sheet(item: $model.activeSheet, onDismiss: {
+            model.dismissActiveSheet()
+        }) { sheet in
             Group {
                 switch sheet {
                 case .qrLogin:
@@ -82,8 +90,9 @@ struct WorkspaceView: View {
             .opacity(0)
             .frame(width: 0, height: 0)
         }
+        .background(WindowAppearanceSync(theme: forcedPalette == nil ? model.state.settings.theme : (palette.isDark ? .dark : .light)))
         .environment(\.lgPalette, palette)
-        .preferredColorScheme(palette.isDark ? .dark : .light)
+        .preferredColorScheme(forcedPalette != nil ? (palette.isDark ? .dark : .light) : (model.state.settings.theme == .system ? nil : (palette.isDark ? .dark : .light)))
     }
 
     // MARK: - Ultra-Thin 208px Linear Sidebar

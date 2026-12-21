@@ -4,15 +4,17 @@ import UniformTypeIdentifiers
 
 /// Form 1 — Linear-Grade Menu Bar Popover (400pt wide, content-adaptive height capped safely at 560pt)
 struct PopoverView: View {
-    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
+    @ObservedObject private var systemAppearance = SystemAppearanceMonitor.shared
     @ObservedObject var model: AppModel
     var forcedPalette: LinkGetPalette? = nil
+    var onDismissPopover: (() -> Void)? = nil
     @FocusState private var isURLFocused: Bool
     @State private var isCancelHovered: Bool = false
 
     private var palette: LinkGetPalette {
-        forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemScheme: systemScheme)
+        forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemIsDark: systemAppearance.isDark)
     }
 
     private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
@@ -57,8 +59,9 @@ struct PopoverView: View {
                 model.onPopoverAppear()
             }
         }
+        .background(WindowAppearanceSync(theme: forcedPalette == nil ? model.state.settings.theme : (palette.isDark ? .dark : .light)))
         .environment(\.lgPalette, palette)
-        .preferredColorScheme(palette.isDark ? .dark : .light)
+        .preferredColorScheme(forcedPalette != nil ? (palette.isDark ? .dark : .light) : (model.state.settings.theme == .system ? nil : (palette.isDark ? .dark : .light)))
     }
 
     private var popoverMainBody: some View {
@@ -127,6 +130,8 @@ struct PopoverView: View {
             Spacer()
 
             Button {
+                onDismissPopover?()
+                dismiss()
                 model.openWorkspace()
                 model.isCommandPaletteOpen = true
             } label: {
@@ -153,6 +158,8 @@ struct PopoverView: View {
             .help(model.t(.commandPalette))
 
             Button {
+                onDismissPopover?()
+                dismiss()
                 model.openWorkspace()
             } label: {
                 HStack(spacing: 5) {
@@ -354,27 +361,34 @@ struct PopoverView: View {
                     }
                 }
             } label: {
-                Text(isSecondaryModeActive ? L10n.modeLabel(model.options.mode, lang: model.lang) : model.t(.moreModes))
-                    .font(.system(size: 11, weight: isSecondaryModeActive ? .semibold : .medium))
-                    .foregroundStyle(isSecondaryModeActive ? palette.accentText : palette.textPrimary)
+                HStack(spacing: 4) {
+                    Text(isSecondaryModeActive ? L10n.modeLabel(model.options.mode, lang: model.lang) : model.t(.moreModes))
+                        .font(.system(size: 11, weight: isSecondaryModeActive ? .semibold : .medium))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(isSecondaryModeActive ? palette.accentText : palette.textSecondary)
+                }
+                .foregroundStyle(isSecondaryModeActive ? palette.accentText : palette.textPrimary)
+                .padding(.horizontal, 8.5)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .fill(isSecondaryModeActive ? palette.accentSoft : palette.secondaryControlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .strokeBorder(
+                            isSecondaryModeActive ? palette.accent.opacity(0.4) : palette.secondaryControlBorder,
+                            lineWidth: palette.isDark ? hairline : 1.0
+                        )
+                )
+                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.visible)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
             .fixedSize()
-            .padding(.horizontal, 8.5)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .fill(isSecondaryModeActive ? palette.accentSoft : palette.secondaryControlFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .strokeBorder(
-                        isSecondaryModeActive ? palette.accent.opacity(0.4) : palette.secondaryControlBorder,
-                        lineWidth: palette.isDark ? hairline : 1.0
-                    )
-            )
-            .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
         }
     }
 
@@ -408,34 +422,40 @@ struct PopoverView: View {
                 if !model.currentNormalizedURL.isEmpty {
                     Divider()
                     Button {
+                        onDismissPopover?()
+                        dismiss()
                         Task { await model.runInspect(openWorkspaceOnComplete: true) }
                     } label: {
                         Label(model.t(.chooseAllFormatsInWorkspace), systemImage: "slider.horizontal.3")
                     }
                 }
             } label: {
-                Label {
-                    Text(L10n.qualityLabel(model.options.quality, lang: model.lang))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.textPrimary)
-                } icon: {
+                HStack(spacing: 5) {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 10.5))
                         .foregroundStyle(palette.textSecondary)
+                    Text(L10n.qualityLabel(model.options.quality, lang: model.lang))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.textPrimary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(palette.textSecondary)
                 }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(palette.secondaryControlFill)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
+                )
+                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.visible)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
             .fixedSize()
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(palette.secondaryControlFill)
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-            )
-            .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
         }
     }
 
@@ -565,6 +585,8 @@ struct PopoverView: View {
                         .lineLimit(1)
                 }
                 Button {
+                    onDismissPopover?()
+                    dismiss()
                     model.openWorkspace(section: .settings)
                 } label: {
                     Image(systemName: "gearshape")

@@ -161,6 +161,8 @@ final class AppModel: ObservableObject {
     private var clipboardTimer: Timer?
     private var qrCountdownTimer: Timer?
     private var qrTask: Task<Void, Never>?
+    private var activeQRTaskID: String?
+    private var qrLineContinuation: AsyncStream<String>.Continuation?
     private var qrRequestID: UInt64 = 0
     private var doctorRequestID: UInt64 = 0
     private var cloudRequestID: UInt64 = 0
@@ -188,7 +190,16 @@ final class AppModel: ObservableObject {
             Notifier.requestPermissionIfBundled()
             configureClipboardWatcher()
             configureGlobalHotkey()
+            Task { @MainActor in
+                await self.bootstrapLiveState()
+            }
         }
+    }
+
+    private func bootstrapLiveState() async {
+        async let doc: Void = runDoctor()
+        async let acc: Void = refreshAccountsStatus()
+        _ = await (doc, acc)
     }
 
     /// Single source of truth for MCP preview snippet AND Copy Configuration clipboard output.
@@ -1301,12 +1312,11 @@ final class AppModel: ObservableObject {
             }
         }
 
-        qrTask?.cancel()
-        qrTask = nil
-        qrCountdownTimer?.invalidate()
-        qrCountdownTimer = nil
+        cancelActiveQRProcess()
         qrRequestID &+= 1
         let requestID = qrRequestID
+        let qrTaskID = "qr-login-\(requestID)"
+        activeQRTaskID = qrTaskID
 
         let account = accounts.first(where: { $0.key == platformKey })
         let title = account?.displayName(lang: lang) ?? platformKey
@@ -1356,6 +1366,7 @@ final class AppModel: ObservableObject {
             }
 
             let (lineStream, lineContinuation) = AsyncStream<String>.makeStream()
+            self.qrLineContinuation = lineContinuation
             let runner = self.runner
             let proxyOverride = self.state.settings.proxyOverride
             let procTask = Task<CLIExecutionResult, Error> {
@@ -1363,6 +1374,7 @@ final class AppModel: ObservableObject {
                 return try await runner.runStreaming(
                     executable: executable,
                     arguments: streamArgs,
+                    taskID: qrTaskID,
                     proxyOverride: proxyOverride
                 ) { line in
                     lineContinuation.yield(line)
@@ -1370,8 +1382,13 @@ final class AppModel: ObservableObject {
             }
 
             defer {
+                runner.cancel(taskID: qrTaskID)
                 procTask.cancel()
                 lineContinuation.finish()
+                if self.activeQRTaskID == qrTaskID {
+                    self.activeQRTaskID = nil
+                }
+                self.qrLineContinuation = nil
             }
 
             for await line in lineStream {
@@ -1395,7 +1412,14 @@ final class AppModel: ObservableObject {
                     let fallback = self.lang.isChinese
                         ? "登录流程已中断，请点击重试重新获取二维码。"
                         : "QR sign-in ended before confirmation. Click Retry for a fresh code."
-                    let cleanErr = rawErr.isEmpty ? fallback : LinkDetector.redactSensitive(rawErr)
+                    let cleanErr: String
+                    if rawErr.contains("usage: linkget") || rawErr.contains("unrecognized arguments") {
+                        cleanErr = self.lang.isChinese
+                            ? "检测到旧版 LinkGet 命令行引擎，请前往「设置」检查路径或更新后重试。"
+                            : "Detected an older LinkGet CLI binary. Update LinkGet or check its path in Settings."
+                    } else {
+                        cleanErr = rawErr.isEmpty ? fallback : LinkDetector.redactSensitive(rawErr)
+                    }
                     self.failQRSession(platformKey: platformKey, platformTitle: title, message: cleanErr)
                 }
             } catch is CancellationError {
@@ -1516,12 +1540,22 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func dismissActiveSheet() {
+    private func cancelActiveQRProcess() {
+        if let taskID = activeQRTaskID {
+            runner.cancel(taskID: taskID)
+            activeQRTaskID = nil
+        }
+        qrLineContinuation?.finish()
+        qrLineContinuation = nil
         qrTask?.cancel()
         qrTask = nil
-        qrRequestID &+= 1
         qrCountdownTimer?.invalidate()
         qrCountdownTimer = nil
+    }
+
+    func dismissActiveSheet() {
+        cancelActiveQRProcess()
+        qrRequestID &+= 1
         activeSheet = nil
     }
 

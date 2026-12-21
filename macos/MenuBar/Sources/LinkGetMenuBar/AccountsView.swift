@@ -30,9 +30,12 @@ struct AccountsView: View {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 11))
                                 Text(model.t(.accountRefreshAll))
+                                    .lineLimit(1)
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                         .buttonStyle(LinearGhostButtonStyle(compact: true))
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
 
@@ -198,28 +201,33 @@ struct AccountsView: View {
                         Text(model.t(.disconnectAction))
                     }
                 } label: {
-                    Label {
+                    HStack(spacing: 6) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.textSecondary)
                         Text(model.t(.manageAction))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(palette.textPrimary)
-                    } icon: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 10.5))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(palette.textSecondary)
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5.5)
+                    .frame(maxWidth: .infinity)
+                    .background(palette.secondaryControlFill)
+                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                            .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
+                    )
+                    .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.visible)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .frame(maxWidth: .infinity)
-                .background(palette.secondaryControlFill)
-                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                        .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-                )
-                .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
 
             case .disconnected:
                 Button {

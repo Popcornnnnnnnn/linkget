@@ -143,6 +143,72 @@ struct LinkGetPalette: Equatable {
         case .system: return systemScheme == .dark ? .obsidianDark : .swissLight
         }
     }
+
+    static func resolve(_ mode: AppThemeMode, systemIsDark: Bool) -> LinkGetPalette {
+        switch mode {
+        case .dark: return .obsidianDark
+        case .light: return .swissLight
+        case .system: return systemIsDark ? .obsidianDark : .swissLight
+        }
+    }
+}
+
+/// Observes the REAL macOS system Light/Dark preference without being polluted by SwiftUI `.preferredColorScheme`.
+@MainActor
+final class SystemAppearanceMonitor: ObservableObject {
+    static let shared = SystemAppearanceMonitor()
+    @Published private(set) var isDark: Bool
+
+    private init() {
+        self.isDark = Self.readSystemIsDark()
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.isDark = Self.readSystemIsDark()
+            }
+        }
+    }
+
+    static func readSystemIsDark() -> Bool {
+        if let style = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") {
+            return style.caseInsensitiveCompare("Dark") == .orderedSame
+        }
+        return false
+    }
+}
+
+/// Keeps the host NSWindow's `NSAppearance` in lockstep with `AppThemeMode` so AppKit menus/chrome match Light/Dark.
+struct WindowAppearanceSync: NSViewRepresentable {
+    let theme: AppThemeMode
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            apply(to: view.window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            apply(to: nsView.window)
+        }
+    }
+
+    private func apply(to window: NSWindow?) {
+        guard let window else { return }
+        switch theme {
+        case .system:
+            window.appearance = nil
+        case .dark:
+            window.appearance = NSAppearance(named: .darkAqua)
+        case .light:
+            window.appearance = NSAppearance(named: .aqua)
+        }
+    }
 }
 
 private struct PaletteEnvironmentKey: EnvironmentKey {
@@ -423,7 +489,7 @@ struct LinearSegmentedOption<Value: Hashable>: Identifiable {
     }
 }
 
-/// High-contrast TextField replacing dimmed macOS SwiftUI `prompt:` (guaranteed >= 5.0:1 AA in Dark & Light)
+/// High-contrast native TextField using SwiftUI `prompt:` (guaranteed >= 5.0:1 AA in Dark & Light, zero IME/AX overlap)
 struct LinearTextField: View {
     @Environment(\.lgPalette) private var palette
     let placeholder: String
@@ -432,22 +498,16 @@ struct LinearTextField: View {
     var onSubmit: (() -> Void)? = nil
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            if text.isEmpty {
-                Text(placeholder)
-                    .font(font)
-                    .foregroundStyle(palette.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .allowsHitTesting(false)
-            }
-            TextField("", text: $text)
-                .textFieldStyle(.plain)
-                .font(font)
-                .foregroundStyle(palette.textPrimary)
-                .onSubmit {
-                    onSubmit?()
-                }
+        TextField(
+            "",
+            text: $text,
+            prompt: Text(placeholder).foregroundColor(palette.textTertiary)
+        )
+        .textFieldStyle(.plain)
+        .font(font)
+        .foregroundStyle(palette.textPrimary)
+        .onSubmit {
+            onSubmit?()
         }
     }
 }
@@ -459,19 +519,14 @@ struct LinearSecureField: View {
     var font: Font = .system(size: 12.5, design: .monospaced)
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            if text.isEmpty {
-                Text(placeholder)
-                    .font(font)
-                    .foregroundStyle(palette.textSecondary)
-                    .lineLimit(1)
-                    .allowsHitTesting(false)
-            }
-            SecureField("", text: $text)
-                .textFieldStyle(.plain)
-                .font(font)
-                .foregroundStyle(palette.textPrimary)
-        }
+        SecureField(
+            "",
+            text: $text,
+            prompt: Text(placeholder).foregroundColor(palette.textTertiary)
+        )
+        .textFieldStyle(.plain)
+        .font(font)
+        .foregroundStyle(palette.textPrimary)
     }
 }
 
@@ -574,6 +629,7 @@ struct LinearPrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(1)
             .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
             .foregroundStyle(isEnabled ? Color.white : Color.white.opacity(0.75))
             .padding(.horizontal, compact ? 10 : 14)
@@ -599,6 +655,7 @@ struct LinearGhostButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .lineLimit(1)
             .font(.system(size: compact ? 11 : 12, weight: .medium))
             .foregroundStyle(isEnabled ? palette.textPrimary : palette.textTertiary)
             .padding(.horizontal, compact ? 8.5 : 11)

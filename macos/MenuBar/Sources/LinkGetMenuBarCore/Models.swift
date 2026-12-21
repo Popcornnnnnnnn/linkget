@@ -1193,7 +1193,7 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
         defaultFolderPath: String = "",
         defaultSubfolder: SubfolderMode = .none,
         language: AppLanguage = .system,
-        theme: AppThemeMode = .dark,
+        theme: AppThemeMode = .system,
         launchAtLogin: Bool = false,
         hasCompletedOnboarding: Bool = false
     ) {
@@ -1235,7 +1235,7 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
         self.defaultFolderPath = try c.decodeIfPresent(String.self, forKey: .defaultFolderPath) ?? ""
         self.defaultSubfolder = try c.decodeIfPresent(SubfolderMode.self, forKey: .defaultSubfolder) ?? .none
         self.language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
-        self.theme = try c.decodeIfPresent(AppThemeMode.self, forKey: .theme) ?? .dark
+        self.theme = try c.decodeIfPresent(AppThemeMode.self, forKey: .theme) ?? .system
         self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         self.hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
     }

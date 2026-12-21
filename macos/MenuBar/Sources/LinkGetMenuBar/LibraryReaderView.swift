@@ -98,28 +98,32 @@ struct LibraryReaderView: View {
                                 }
                             }
                         } label: {
-                            Label {
-                                Text(sortLabel(model.librarySortOrder))
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(palette.textPrimary)
-                            } icon: {
+                            HStack(spacing: 5) {
                                 Image(systemName: "arrow.up.arrow.down")
                                     .font(.system(size: 10))
                                     .foregroundStyle(palette.textSecondary)
+                                Text(sortLabel(model.librarySortOrder))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(palette.textPrimary)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(palette.textSecondary)
                             }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(palette.secondaryControlFill)
+                            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                                    .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
+                            )
+                            .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.visible)
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
                         .fixedSize()
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(palette.secondaryControlFill)
-                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-                        )
-                        .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
                     }
                 }
             }
