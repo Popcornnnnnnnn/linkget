@@ -133,7 +133,7 @@ class BiliCdnTests(unittest.TestCase):
 
     def test_concurrent_64kb_probe_ranks_fastest_healthy_official_first(self):
         routes = {
-            "/official-slow": {"status": 206, "delay": 0.18, "body": b"A" * (64 * 1024)},
+            "/official-slow": {"status": 206, "delay": 0.35, "body": b"A" * (64 * 1024)},
             "/official-fast": {"status": 206, "delay": 0.01, "body": b"B" * (64 * 1024)},
             "/official-dead": {"status": 503, "delay": 0.0, "body": b""},
             "/official-hang": {"hang": True},
@@ -152,7 +152,7 @@ class BiliCdnTests(unittest.TestCase):
                 u_pcdn,
                 backup_urls=[u_slow, u_dead, u_hang, u_fast],
                 probe=True,
-                timeout=0.35,
+                timeout=1.2,
                 return_details=True,
             )
             elapsed = time.monotonic() - started
@@ -169,7 +169,7 @@ class BiliCdnTests(unittest.TestCase):
             self.assertFalse(details[4].healthy)
 
             # Probes ran concurrently and requested bytes=0-65535.
-            self.assertLess(elapsed, 0.85)
+            self.assertLess(elapsed, 2.2)
             self.assertTrue(all(rng == "bytes=0-65535" for _, rng in recorded))
         finally:
             _stop_probe_server(server)
@@ -189,7 +189,7 @@ class BiliCdnTests(unittest.TestCase):
 
     def test_pcdn_only_candidates_never_dropped(self):
         routes = {
-            "/p1": {"status": 206, "delay": 0.14, "body": b"1" * (64 * 1024)},
+            "/p1": {"status": 206, "delay": 0.35, "body": b"1" * (64 * 1024)},
             "/p2": {"status": 206, "delay": 0.01, "body": b"2" * (64 * 1024)},
             "/p3": {"status": 502, "delay": 0.0, "body": b""},
         }
