@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess
@@ -39,6 +40,13 @@ def api(path, *options):
     return json.loads(text) if text else None
 
 
+def write(path, text):
+    """Never leave half a file behind for the next run."""
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(text)
+    temporary.replace(path)
+
+
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -51,10 +59,11 @@ def check_tag():
     return head
 
 
-def find_draft():
+def find_draft(head):
+    """The only release for this tag must be the draft that GitHub built from this commit."""
     found = [item for page in api("releases?per_page=100", "--paginate", "--slurp") for item in page if item["tag_name"] == TAG]
-    if len(found) != 1 or not found[0]["draft"]:
-        raise SystemExit(f"Expected one draft release for {TAG}, found {[(item['id'], item['draft']) for item in found]}.")
+    if len(found) != 1 or not found[0]["draft"] or found[0]["prerelease"] or head not in (found[0]["body"] or ""):
+        raise SystemExit(f"Expected one draft release for {TAG} built from {head}, found {[(item['id'], item['draft']) for item in found]}.")
     return found[0]["id"]
 
 
@@ -73,7 +82,7 @@ def ci_checksums(out, assets):
         raise SystemExit(f"The draft must hold {sorted(CI_FILES)}; it holds {sorted(assets)}.")
     listing = out / "ci-SHA256SUMS.txt"
     if not listing.is_file():
-        listing.write_bytes(run("gh", "api", assets[SUMS]["url"], "-H", "Accept: application/octet-stream", capture_output=True).stdout)
+        write(listing, output("gh", "api", assets[SUMS]["url"], "-H", "Accept: application/octet-stream"))
     expected = {name: digest for digest, name in (line.split() for line in listing.read_text().splitlines())}
     for name in CI_FILES:
         if assets[name]["digest"] != f"sha256:{expected.get(name)}":
@@ -81,10 +90,11 @@ def ci_checksums(out, assets):
     return {name: expected[name] for name in CI_FILES}
 
 
-def build(out, head):
-    """Build, sign and notarize once per commit, then check the result the way users' Macs do."""
-    done = out / "built-commit"
-    if not done.is_file():
+def build(out):
+    """Build, sign and notarize once, then check the result the way users' Macs do. Returns the checksums."""
+    done = out / "built.json"
+    if not done.is_file() or any(not (out / name).is_file() or sha256(out / name) != digest
+                                 for name, digest in json.loads(done.read_text()).items()):
         identities = output("security", "find-identity", "-v", "-p", "codesigning")
         match = re.search(rf'([0-9A-F]{{40}}) "Developer ID Application: .*\({RELEASE_TEAM_ID}\)"', identities)
         if not match:
@@ -95,15 +105,17 @@ def build(out, head):
         run("swift", "test", "--package-path", "macos/MenuBar")
         run(sys.executable, "macos/MenuBar/build.py", out, "--arch", "arm64", "--with-pan", "--dmg", "--zip", "--identity",
             match[1], "--notary-profile", os.environ.get("LINKGET_NOTARY_PROFILE", "port-tools-notary"))
-        done.write_text(head)
-    if done.read_text() != head:
-        raise SystemExit(f"{out} was built from another commit; move it away first.")
+        write(done, json.dumps({name: sha256(out / name) for name in APP_FILES}))
     with tempfile.TemporaryDirectory() as tmp:
         run("/usr/bin/ditto", "-x", "-k", out / RELEASE_APP_ZIP, tmp)
         app = Path(tmp) / "LinkGet.app"
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", RELEASE_APP_SIGNER, app)
         run("/usr/bin/xcrun", "stapler", "validate", app)
+        version = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())["CFBundleShortVersionString"]
+        if version != VERSION:
+            raise SystemExit(f"The built app is version {version}, not {VERSION}.")
     run("/usr/bin/xcrun", "stapler", "validate", out / APP_FILES[1])
+    return json.loads(done.read_text())
 
 
 def upload(release, path):
@@ -120,18 +132,18 @@ def main(notes):
     if output("git", "status", "--porcelain"):
         raise SystemExit("Commit all changes before publishing.")
     head = check_tag()
-    release = find_draft()
-    out = ROOT / "dist" / f"release-{VERSION}"
+    release = find_draft(head)
+    out = ROOT / "dist" / f"release-{VERSION}-{release}-{head[:12]}"
     out.mkdir(parents=True, exist_ok=True)
     checksums = ci_checksums(out, read_draft(release))
-    build(out, head)
-    checksums.update({name: sha256(out / name) for name in APP_FILES})
-    (out / SUMS).write_text("".join(f"{digest}  {name}\n" for name, digest in sorted(checksums.items())))
+    checksums.update(build(out))
+    write(out / SUMS, "".join(f"{digest}  {name}\n" for name, digest in sorted(checksums.items())))
     for name in (*APP_FILES, SUMS):
         upload(release, out / name)
 
     checksums[SUMS] = sha256(out / SUMS)
-    check_tag()
+    if check_tag() != head or find_draft(head) != release:
+        raise SystemExit("The tag or the draft changed while this ran; nothing was published.")
     published = {name: item["digest"].removeprefix("sha256:") for name, item in read_draft(release).items()}
     if published != checksums:
         raise SystemExit(f"The draft does not match the local files, so it was not published: {published}")

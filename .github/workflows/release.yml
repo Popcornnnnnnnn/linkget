@@ -14,11 +14,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+
 jobs:
   build-python:
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
+      - id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -103,11 +110,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
+          COMMIT: ${{ needs.build-python.outputs.commit }}
         shell: bash
         run: |
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+          existing="$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG_NAME) | .id')"
+          if [[ -n "$existing" ]]; then
             echo "::error::$TAG_NAME already has a release. Delete the draft first to build it again."
             exit 1
           fi
           gh release create "$TAG_NAME" release-all/* --draft --verify-tag \
-            --title "LinkGet $TAG_NAME" --notes "Waiting for the signed macOS app."
+            --title "LinkGet $TAG_NAME" --notes "Built from $COMMIT. Waiting for the signed macOS app."
