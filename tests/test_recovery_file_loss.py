@@ -3,6 +3,7 @@ import contextlib
 import errno
 import hashlib
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -866,8 +867,8 @@ class RecoveryFileLossTests(unittest.TestCase):
                         patcher.stop()
 
     def test_interrupted_verify_never_leaves_newer_content_unprotected(self):
-        for engine in (xiaohongshu, douyin):
-            with self.subTest(engine=engine.__name__):
+        for engine, replaced_first in itertools.product((xiaohongshu, douyin), (True, False)):
+            with self.subTest(engine=engine.__name__, replaced_first=replaced_first):
                 self._reset_app()
                 state = {"payload": CONTENT_A, "key": "one"}
                 patcher = self._patch_native(engine, state)
@@ -875,13 +876,14 @@ class RecoveryFileLossTests(unittest.TestCase):
                     self._run_cli(self._link_for(engine), "--photos", "--browser", "none")
                     task_id = jobs.all_journals()[0].identifier
                     state["payload"] = CONTENT_B
-                    folder = self.root / f"interrupted-{engine.__name__}"
+                    folder = self.root / f"interrupted-{engine.__name__}-{replaced_first}"
                     with patch.object(cli, "save_folder", side_effect=OSError(errno.ENOSPC, "simulated disk full")):
                         self._run_cli("retry", task_id, "--redownload", "--folder", str(folder), "--browser", "none")
                     file_b = Path(self._read_item(task_id)["ready"]["files"][0]["path"])
                     code, out, err = self._run_cli("recover", task_id, "--folder", str(folder))
                     self.assertEqual(code, 0, out + err)
-                    (folder / file_b.name).write_bytes(b"replaced by user")
+                    if replaced_first:
+                        (folder / file_b.name).write_bytes(b"replaced by user")
                     self.managed.write_bytes(CONTENT_A)
                     update = jobs.Journal.update
 
@@ -896,6 +898,7 @@ class RecoveryFileLossTests(unittest.TestCase):
                         except KeyboardInterrupt:
                             pass
                     self.assertIsNone(self._read_item(task_id)["receipt"])
+                    (folder / file_b.name).write_bytes(b"replaced by user")
                     self._run_cli("recover", task_id, "--verify")
                     self._clean_refuses_stage(file_b.parent.parent, expected_reason="protected_stage")
                     self.assertEqual(file_b.read_bytes(), CONTENT_B)
@@ -1064,8 +1067,61 @@ class RecoveryFileLossTests(unittest.TestCase):
                 self.assertNotEqual(self._read_item(task_id)["status"], "completed")
                 self.assertEqual(content.read_bytes(), CONTENT_B)
 
-    def test_verify_does_not_protect_the_unclipped_download(self):
+    def test_resumed_verify_notices_a_photos_copy_changed_while_it_runs(self):
+        task_id, managed = self._photos_task([CONTENT_A, CONTENT_B])
+        stage = Path(self._read_item(task_id)["stage"])
+        self._verify_until_second_original_fails(task_id)
+        update = jobs.Journal.update
+
+        def replace_after_receipt(journal, index, **changes):
+            update(journal, index, **changes)
+            if "receipt" in changes and journal.data["items"][index - 1]["receipt"] is None:
+                managed[0].write_bytes(b"replaced")
+
+        with patch.object(jobs.Journal, "update", replace_after_receipt):
+            code, out, err = self._run_cli("recover", task_id, "--verify")
+        self.assertEqual(code, 1, out + err)
+        self._clean_refuses_stage(stage)
+        self.assertEqual({path.read_bytes() for path in (stage / "media").iterdir()}, {CONTENT_A, CONTENT_B})
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read every folder")
+    def test_verify_protects_a_stage_it_cannot_read_completely(self):
         task_id, _ = self._photos_task([CONTENT_A])
+        stage = Path(self._read_item(task_id)["stage"])
+        hidden = stage / "hidden"
+        hidden.mkdir()
+        (hidden / "extra.png").write_bytes(CONTENT_B)
+        hidden.chmod(0)
+        try:
+            code, out, err = self._run_cli("recover", task_id, "--verify")
+        finally:
+            hidden.chmod(0o700)
+        self.assertEqual(code, 0, out + err)
+        self._clean_refuses_stage(stage, expected_reason="protected_stage")
+        self.assertEqual((hidden / "extra.png").read_bytes(), CONTENT_B)
+
+    def test_verify_completes_when_only_extra_media_is_left_in_the_imported_stage(self):
+        # An X Article saves its page to Photos and keeps the post's own media.
+        task_id, _ = self._photos_task([CONTENT_A])
+        journal = jobs.Journal.load(task_id)
+        row = journal.data["items"][0]
+        extra = Path(row["stage"]) / "media" / "post.png"
+        extra.write_bytes(CONTENT_B)
+        row.update(ready=None, media_progress=None)
+        journal.write()
+        code, out, err = self._run_cli("recover", task_id, "--verify")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self._read_item(task_id)["status"], "completed")
+        self._clean_refuses_stage(extra.parent.parent, expected_reason="protected_stage")
+        self.assertEqual(extra.read_bytes(), CONTENT_B)
+
+    def test_verify_does_not_protect_the_unclipped_download(self):
+        for legacy, folder_first in itertools.product((False, True), repeat=2):
+            with self.subTest(legacy=legacy, folder_first=folder_first):
+                self._check_unclipped_download(legacy, folder_first)
+
+    def _check_unclipped_download(self, legacy, folder_first):
+        task_id, _ = self._photos_task([CONTENT_A], legacy=legacy)
         stage = Path(self._read_item(task_id)["stage"])
         source = self.root / "full.mp4"
         source.write_bytes(b"full length")
@@ -1073,6 +1129,9 @@ class RecoveryFileLossTests(unittest.TestCase):
             proof = ownership.copy(ownership.FileProof.observe(source), stage / "media" / "full.mp4")
             ownership.register_created([proof])
             jobs.record(stage_snapshots={})  # A real clip source exists before the first record.
+        if folder_first:
+            code, out, err = self._run_cli("recover", task_id, "--folder", str(self.root / f"clip-{legacy}"))
+            self.assertEqual(code, 0, out + err)
         code, out, err = self._run_cli("recover", task_id, "--verify")
         self.assertEqual(code, 0, out + err)
         self.assertEqual(self._read_item(task_id)["status"], "completed")
@@ -1117,6 +1176,9 @@ class RecoveryFileLossTests(unittest.TestCase):
             self.assertEqual(len(imported["receipt"]["files"]), 2, out + err)
         for path, payload in zip(copies, (CONTENT_A, motion)):
             path.write_bytes(payload + b"paired")
+        with patch.object(recovery, "inspect_files", side_effect=inspect), patch.object(preflight, "destination"):
+            code, out, err = self._run_cli("recover", task_id, "--folder", str(self.root / "live"))
+        self.assertEqual(code, 0, out + err)
         code, out, err = self._run_cli("recover", task_id, "--verify")
         self.assertEqual(code, 0, out + err)
         row = self._read_item(task_id)

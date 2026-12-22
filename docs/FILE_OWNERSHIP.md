@@ -34,12 +34,13 @@ read as new permission to trust or delete its current pathname.
    Before deleting anything, `staging.protect_unsaved` compares SHA-256 values and
    persists every stage that fails in `protected_stages`, which later cleanup,
    retries and `linkget clean` respect. An interruption can therefore only leave
-   extra files. Logs, metadata, subtitles and partial transfers do not count as
+   extra files. Once a save is verified, LinkGet does not track later changes to it. Logs, metadata, subtitles and partial transfers do not count as
    content, nor do unchanged files LinkGet made only to produce the saved ones,
    such as the full video of a clip. A normal save checks earlier stages of the
    item, and protects a stage whose recorded files were edited. `recover --verify`
-   reads every stage, including the imported one, and counts only files that exist
-   now: the copies Photos just verified and the item's other recorded saves.
+   reads every stage, including the imported one, and counts only Photos copies that
+   exist now. It checks them again before each deletion. A newer download stays
+   protected even after a folder save, and so does a stage that cannot be read.
    Files that external tools add during a normal save are kept, and only an
    explicit `linkget clean` removes them.
 7. Recovery never deletes stage files directly; `staging.cleanup` does, after

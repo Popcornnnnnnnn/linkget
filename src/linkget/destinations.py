@@ -225,7 +225,13 @@ def _import_photos(files, date_now, live_pairs, retain_originals, verify_library
                     else None
                 ),
                 "source_hashes": [source.sha256 for source in sources],
+                "live_pairs": [],
             }
+            by_name = {source.path.name: source.sha256 for source in sources}
+            paired_inputs = iter(pair_inputs)
+            for names, pair in (live_pairs or {}).items():
+                generation["live_pairs"].append([
+                    [by_name[name] for name in names if name in by_name], [next(paired_inputs).sha256 for _ in pair]])
         unique = list(dict.fromkeys(retained))
         first_indexes = {}
         for index, path in enumerate(retained):

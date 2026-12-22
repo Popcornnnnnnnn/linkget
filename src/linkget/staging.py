@@ -37,7 +37,12 @@ def _inventory(root):
     else:
         from transfers import file_identity
     files, directories, identities = {}, [], {}
-    for path in root.rglob("*"):
+    def unreadable(error):
+        raise error
+    # Path.rglob silently skips folders it cannot read.
+    entries = [Path(parent) / name for parent, folders, names in os.walk(root, onerror=unreadable)
+               for name in folders + names]
+    for path in entries:
         name = str(path.relative_to(root))
         if path.is_symlink():
             raise ValueError("The temporary folder contains a symbolic link")
@@ -138,15 +143,15 @@ def saved_paths(item):
     return [Path(entry["path"]) for entry in records]
 
 
-def saved_content(row):
-    """Hashes of what the recorded saved files hold right now."""
-    found = set()
+def earlier_photos_copies(row):
+    """Proofs of Photos copies verified by an earlier, unfinished run, as they are now."""
+    found = []
     for path in saved_paths(row):
-        try:
-            if path.is_file() and not path.is_symlink():
-                found.add(jobs.digest(path, fresh=True))
-        except (OSError, ValueError, RuntimeError):
-            continue
+        if any(part.lower().endswith(".photoslibrary") for part in path.parts):
+            try:
+                found.append(ownership.FileProof.observe(path))
+            except (OSError, ValueError, RuntimeError):
+                continue
     return found
 
 

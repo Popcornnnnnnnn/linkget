@@ -106,13 +106,16 @@ def _audio_only(ready):
 def _protect_unverified(journal, row, files):
     """Protect downloads that a verified Photos receipt does not account for.
 
-    Only files that exist now count as saved: the copies Photos just verified and
-    this item's other recorded saves. Returns whether the item still has a
-    download to save.
+    Only Photos copies that exist now count as saved. Returns whether the item
+    still has a download to save, and the copies from an earlier run it relied on.
     """
     generation = row["receipt"].get("generation") or {}
-    saved = {files.proof(path).sha256 for path in files} | staging.saved_content(row)
+    saved = {files.proof(path).sha256 for path in files}
+    earlier = [proof for proof in staging.earlier_photos_copies(row) if proof.sha256 not in saved]
+    saved |= {proof.sha256 for proof in earlier}
     ready, stage = row.get("ready"), Path(row.get("stage") or "")
+    origin, sources = generation.get("stage"), generation.get("source_hashes")
+    pairs, hashes = list(generation.get("live_pairs", [])), {}
     if ready:
         try:
             if not stage.name.startswith("linkget-") or stage.is_symlink() or not stage.is_dir():
@@ -122,23 +125,28 @@ def _protect_unverified(journal, row, files):
         except (OSError, ValueError, RuntimeError) as error:
             raise ValueError(f"{error} Use linkget retry {journal.identifier} --redownload.") from error
         hashes = {path.name: ready_files.proof(path).sha256 for path in ready_files}
-        for names, pair in zip(ready.get("live_pairs", []), prepared):
-            # Photos holds the paired version instead of these two source files.
-            if all(pair.proof(path).sha256 in saved for path in pair):
-                saved |= {hashes[name] for name in names}
-    origin = generation.get("stage")
+        pairs += [[[hashes[name] for name in names], [pair.proof(path).sha256 for path in pair]]
+                  for names, pair in zip(ready.get("live_pairs", []), prepared)]
+    for originals, paired in pairs:
+        # Photos holds the paired version instead of these two source files.
+        if set(paired) <= saved:
+            saved |= set(originals)
+    if not generation and (ready or row["status"] == "completed"):
+        # An older receipt names neither. A completed item has no unsaved sources.
+        origin, sources = str(stage.resolve()), hashes.values()
     intermediate = {}
     if origin:
         # Such as the full video of a clip: made by LinkGet, but never meant to be saved.
         made = (row.get("stage_snapshots", {}).get(origin) or {}).get("files", {})
-        intermediate[origin] = set(made.values()) - set(generation["source_hashes"])
+        intermediate[origin] = set(made.values()) - set(sources)
     unsaved = staging.protect_unsaved(saved, observed=True, intermediate=intermediate)
+    same_stage = not generation.get("stage") or stage.is_dir() and (
+        [origin, generation["stage_identity"]] == [str(stage.resolve()), staging.identity(stage)])
     if ready:
-        same_stage = not origin or [origin, generation["stage_identity"]] == [str(stage.resolve()), staging.identity(stage)]
-        return not same_stage or not set(hashes.values()) <= saved
+        return not same_stage or not set(hashes.values()) <= saved, earlier
     progress = (row.get("media_progress") or {}).get("items", [])
-    return row["status"] != "completed" and (stage in unsaved or any(
-        item.get("state") == "complete" and item.get("sha256") not in saved for item in progress))
+    return row["status"] != "completed" and (stage in unsaved and not same_stage or any(
+        item.get("state") == "complete" and item.get("sha256") not in saved for item in progress)), earlier
 
 
 def restore(journal, args, status, save_folder, import_photos, claimed=False, indices=None,
@@ -172,9 +180,9 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                         managed = verify_library_copies(files, receipt["identifiers"])
                         if not isinstance(managed, ownership.FileList):
                             raise RuntimeError('Managed copy verification supplied no file evidence; originals were kept.')
-                        unfinished = _protect_unverified(journal, row, files)
+                        unfinished, earlier = _protect_unverified(journal, row, files)
                         transfers.start_outputs()
-                        transfers.record_outputs(managed.proofs.values())
+                        transfers.record_outputs([*managed.proofs.values(), *earlier])
                         with originals_lock():
                             current_receipt = receipt
                             def prune_removed_original(path):
@@ -200,7 +208,7 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                             if current_receipt and not any(Path(item["path"]).exists() for item in current_receipt["staged"]):
                                 jobs.record(receipt=None)
                             option = f" --item {index}" if len(journal.data["items"]) > 1 else ""
-                            if _audio_only(row.get("ready")) and not row.get("destination_folder"):
+                            if _audio_only(row.get("ready")):
                                 option += " --folder PATH"
                             next_step = (f"linkget recover {journal.identifier}{option}" if row.get("ready")
                                          else f"linkget retry {journal.identifier}")

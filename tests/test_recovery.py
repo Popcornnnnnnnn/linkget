@@ -539,8 +539,7 @@ class RecoveryTests(unittest.TestCase):
         root = photos.originals_directory()
         root.mkdir(parents=True)
         retained = root/'legacy.jpg'
-        content = Path(task.data['items'][0]['ready']['files'][0]['path']).read_bytes()
-        retained.write_bytes(content)
+        retained.write_bytes(b'generated legacy original')
         legacy = {'path': str(retained.resolve()), 'sha256': jobs.digest(retained)}
         row = task.data['items'][0]
         row['ready'] = None
@@ -555,7 +554,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn('Photos originals match · 0 staged copies removed · 1 kept', out)
         self.assertIn('Verified Photos originals retained without cleanup ownership evidence', out)
         self.assertNotIn('Photos originals still need verification', out)
-        self.assertEqual(retained.read_bytes(), content)
+        self.assertEqual(retained.read_bytes(), b'generated legacy original')
         self.assertEqual(jobs.Journal.load(task.identifier).needs_verification(), [1])
 
     def test_remove_verified_counts_only_owned_files_actually_removed(self):
