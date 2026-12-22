@@ -749,7 +749,8 @@ def _acquire_article_for_download(url, target, args, setup_results):
 def download_x_article_photo(args, article, evidence, started):
     status("Destination", "Photos")
     status("Article", article.get("title") or "X Article")
-    jobs.record(destination_folder="Photos", destination_files=[])
+    transfers.start_outputs()
+    jobs.record(destination_folder="Photos")
     evidence.update(title=article.get("title"), author=article.get("author"), article_photo="failed")
     phase = "download"
     try:
@@ -781,7 +782,8 @@ def download_x_article_photo(args, article, evidence, started):
                         folder = resolve_article_folder(args.folder)
                     else:
                         folder = Path.home() / "Downloads"
-                    jobs.record(destination_folder=str(folder), destination_files=[])
+                    transfers.start_outputs()
+                    jobs.record(destination_folder=str(folder))
                     save_folder(files, folder)
                 except (OSError, ValueError, RuntimeError) as copy_error:
                     retained = retain_originals(files)
@@ -877,6 +879,7 @@ def download_article_target(args, target, setup_results, evidence, started, *, p
         raise
 
     written_sorted = [p for p in written if p.is_file()]
+    transfers.start_outputs()
     jobs.record(
         destination_folder=str(bundle_dir),
         destination_files=[{"path": str(p)} for p in written_sorted],
@@ -2883,7 +2886,9 @@ def download(args, setup_results, records=None, media_consumer=None):
             if accounts.copy_saved(domain, candidate):
                 cookie_path = candidate
         stage = Path(tempfile.mkdtemp(prefix="linkget-"))
-        jobs.record(stage=str(stage.resolve()), stage_identity=staging.identity(stage))
+        stage_id = staging.identity(stage)
+        created_media_dirs = []
+        jobs.record(stage=str(stage.resolve()), stage_identity=stage_id)
         tried_saved = cookie_path is not None
         tried_browser = used_browser or domain in setup_results
         browser_item = provided_item
@@ -2898,6 +2903,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                 download_info = DownloadResult()
                 media_dir = stage / ("media" if attempt == 0 else f"signed-in-media-{attempt}")
                 media_dir.mkdir()
+                created_media_dirs.append((ownership.canonical(media_dir), staging.identity(media_dir)))
                 if not getattr(_batch, "state", None) and not runtime.quiet_status():
                     print()
                 log_path = stage / 'download.log'
@@ -3046,10 +3052,17 @@ def download(args, setup_results, records=None, media_consumer=None):
                     if x_article_detected:
                         if photo_mode:
                             raise ValueError("This link contains an X Article. Use --as article to archive it.")
-                        if stage is not None and stage.name.startswith("linkget-") and not stage.is_symlink():
-                            shutil.rmtree(stage, ignore_errors=True)
-                            jobs.record(stage=None, stage_identity=None)
-                            stage = None
+                        if stage is not None:
+                            if staging.discard_empty(
+                                stage,
+                                stage_id,
+                                log_writer.proof if log_writer is not None else None,
+                                created_media_dirs,
+                            ):
+                                jobs.record(stage=None, stage_identity=None)
+                                stage = None
+                            else:
+                                transfers.protect([stage])
                         read_article_consumer = getattr(args, "read_article_consumer", None)
                         if read_article_consumer is not None:
                             if probed_x_article is None:
@@ -3466,7 +3479,7 @@ def download(args, setup_results, records=None, media_consumer=None):
         transfers.verify(files)
         phase = 'save' if folder else 'import'
         with saving_activity("Saving" if folder else "Importing"):
-            jobs.record(destination_files=[])
+            transfers.start_outputs()
             if folder:
                 saved, skipped = save_folder(files, folder)
                 if (save_cover_on and cover_source is not None) or (save_subs_on and selected_sub_tracks) or (danmaku_mode == "ass" and danmaku_items):

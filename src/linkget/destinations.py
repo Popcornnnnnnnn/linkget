@@ -209,10 +209,30 @@ def _import_photos(files, date_now, live_pairs, retain_originals, verify_library
             replacements = dict(zip((name for pair in live_pairs for name in pair), paired))
             retained = [replacements.get(source.name, path) for source, path in zip(files, retained)]
         current_item = jobs.current()
+        generation = None
         if current_item is not None:
-            existing_receipt = current_item[0].data["items"][current_item[1] - 1].get("receipt")
+            current_row = current_item[0].data["items"][current_item[1] - 1]
+            existing_receipt = current_row.get("receipt")
             recoverable_existing = isinstance(existing_receipt, dict) and bool(existing_receipt.get("identifiers"))
             _carry_created_proofs(proofs, existing_receipt)
+            stage_raw = current_row.get("stage")
+            stage_id = current_row.get("stage_identity")
+            generation = {
+                "stage": str(Path(stage_raw).resolve()) if isinstance(stage_raw, str) and stage_raw else None,
+                "stage_identity": (
+                    list(stage_id)
+                    if isinstance(stage_id, list) and len(stage_id) == 2 and all(type(v) is int for v in stage_id)
+                    else None
+                ),
+                "live_pairs": [],
+                "other_files": staging.other_files(stage_raw, [
+                    proof.path for proof in (*sources, *pair_inputs)]) if stage_raw else {},
+            }
+            by_name = {source.path.name: source.sha256 for source in sources}
+            paired_inputs = iter(pair_inputs)
+            for names, pair in (live_pairs or {}).items():
+                generation["live_pairs"].append([
+                    [by_name[name] for name in names if name in by_name], [next(paired_inputs).sha256 for _ in pair]])
         unique = list(dict.fromkeys(retained))
         first_indexes = {}
         for index, path in enumerate(retained):
@@ -221,7 +241,9 @@ def _import_photos(files, date_now, live_pairs, retain_originals, verify_library
         unique_proofs = [proofs[ownership.canonical(path)] for path in unique]
         staged_proofs = [proof for proof in proofs.values() if proof.created]
         receipt = ({"files": [proof.record() for proof in unique_proofs],
-                    "staged": [proof.record() for proof in staged_proofs], "identifiers": []}
+                    "staged": [proof.record() for proof in staged_proofs],
+                    "identifiers": [],
+                    "generation": generation}
                    if jobs.active() else {"identifiers": []})
         if jobs.active():
             if recoverable_existing:

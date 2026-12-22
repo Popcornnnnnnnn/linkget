@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import tempfile
+import unicodedata
 
 if __package__:
     from . import jobs, ownership
@@ -18,6 +19,24 @@ def contains(root, path):
     return path is not None and Path(path).resolve().is_relative_to(Path(root).resolve())
 
 
+# Not content by themselves: logs, metadata, subtitles, danmaku and partial transfers.
+SIDECARS = {".log", ".json", ".xml", ".ass", ".srt", ".vtt", ".part"}
+
+
+# Written by Finder and by Live Photo pairing.
+TOOL_FILES = {".DS_Store", ".livephoto-helper", ".metadata.jpg"}
+
+
+def _is_content(name):
+    path = Path(name)
+    return path.name not in TOOL_FILES and path.suffix.lower() not in SIDECARS
+
+
+def comparable(path):
+    """A resolved path for overlap checks. macOS volumes usually ignore case, but resolve() keeps it."""
+    return Path(unicodedata.normalize("NFD", str(Path(path).resolve())).casefold())
+
+
 def _root(path):
     root = Path(path)
     if (not root.is_absolute() or not root.name.startswith("linkget-")
@@ -27,13 +46,35 @@ def _root(path):
     return root.resolve()
 
 
+def _entries(root):
+    def unreadable(error):
+        raise error
+    # Path.rglob silently skips folders it cannot read.
+    return [Path(parent) / name for parent, folders, names in os.walk(root, onerror=unreadable)
+            for name in folders + names]
+
+
+def other_files(stage, sources):
+    """Identities of the stage's files that are not being saved, such as a clip's full video."""
+    if __package__:
+        from .transfers import file_identity
+    else:
+        from transfers import file_identity
+    root, sources = Path(stage).resolve(), set(sources)
+    try:
+        return {str(path.relative_to(root)): list(file_identity(path)) for path in _entries(root)
+                if path.is_file() and not path.is_symlink() and ownership.canonical(path) not in sources}
+    except (OSError, ValueError, RuntimeError):
+        return {}  # Without this record, verification keeps the stage.
+
+
 def _inventory(root):
     if __package__:
         from .transfers import file_identity
     else:
         from transfers import file_identity
     files, directories, identities = {}, [], {}
-    for path in root.rglob("*"):
+    for path in _entries(root):
         name = str(path.relative_to(root))
         if path.is_symlink():
             raise ValueError("The temporary folder contains a symbolic link")
@@ -122,18 +163,183 @@ def remember_earlier(status):
             status("Files kept", f"Earlier temporary files: {error}", "33")
 
 
+def saved_paths(item):
+    """Every file this item has recorded as saved, including earlier saves."""
+    records = []
+    for name in ("earlier_destination_files", "destination_files"):
+        value = item.get(name)
+        if value is not None and (not isinstance(value, list) or any(
+                not isinstance(entry, dict) or not isinstance(entry.get("path"), str) for entry in value)):
+            raise ValueError("The saved-file record is invalid; files were kept.")
+        records += value or []
+    return [Path(entry["path"]) for entry in records]
+
+
+def earlier_photos_copies(row):
+    """Proofs of Photos copies verified by an earlier, unfinished run, as they are now."""
+    found = []
+    for path in saved_paths(row):
+        if any(part.lower().endswith(".photoslibrary") for part in path.parts):
+            try:
+                found.append(ownership.FileProof.observe(path))
+            except (OSError, ValueError, RuntimeError):
+                continue
+    return found
+
+
+def protect_unsaved(saved, *, observed=False, intermediate=None):
+    """Protect every stage holding content that is not in `saved` (SHA-256 values).
+
+    Call this before deleting anything: an interruption can then only leave
+    extra files behind. The default checks earlier stages against their creation
+    records. `observed` also checks the current stage and reads what is on disk.
+    `intermediate` maps a stage to its files that were never meant to be saved,
+    as {name: identity}; they count only while unchanged. Returns the stages that
+    hold unsaved content.
+    """
+    journal, index = jobs.current()
+    row = journal.data["items"][index - 1]
+    unsaved = []
+    for path in paths(row):
+        root = Path(path)
+        if root.is_symlink() or not root.is_dir():
+            continue
+        if observed:
+            try:
+                files, _, identities = _inventory(root)
+            except (OSError, ValueError, RuntimeError):
+                unsaved.append(root)
+                continue
+            others = (intermediate or {}).get(str(root.resolve()), {})
+            files = {name: checksum for name, checksum in files.items()
+                     if name not in others or list(identities[name]) != list(others[name])}
+        else:
+            if path == row.get("stage"):
+                continue
+            # Without a creation record, cleanup keeps the stage anyway.
+            files = (row.get("stage_snapshots", {}).get(str(root.resolve())) or {}).get("files", {})
+        if any(checksum not in saved and _is_content(name) for name, checksum in files.items()):
+            unsaved.append(root)
+    if unsaved:
+        if __package__:
+            from .transfers import protect
+        else:
+            from transfers import protect
+        protect(unsaved)
+    return unsaved
+
+
+def _current_content(row):
+    """Hashes of the content this item has just saved, or derived its saved files from."""
+    progress = (row.get("media_progress") or {}).get("items", [])
+    records = (row.get("destination_files") or []) + ((row.get("ready") or {}).get("files") or []) + [
+        entry for entry in progress if entry.get("state") == "complete" and entry.get("stage") == row.get("stage")]
+    return {entry.get("sha256") for entry in records}
+
+
+def _protected_targets(journal, index, folder=None):
+    protected = [comparable(jobs.directory().parent)]
+    if folder is not None:
+        protected.append(comparable(folder))
+    for other in jobs.all_journals():
+        if other.data.get("options", {}).get("folder"):
+            protected.append(comparable(other.data["options"]["folder"]))
+        for number, item in enumerate(other.data["items"], 1):
+            if item.get("destination_folder"):
+                protected.append(comparable(item["destination_folder"]))
+            protected.extend(comparable(path) for path in saved_paths(item))
+            if other.identifier == journal.identifier and number == index:
+                continue
+            protected.extend(comparable(path) for path in paths(item))
+    return protected
+
+
+def discard_empty(path, expected_identity, log_proof=None, created_dirs=()):
+    """Remove a stage only if it still holds solely our log and pinned empty media dirs."""
+    try:
+        root = _root(path)
+        if expected_identity is None or identity(root) != expected_identity:
+            return False
+        current = jobs.current()
+        if current is not None:
+            journal, index = current
+            row = journal.data["items"][index - 1]
+            protected_stages = row.get("protected_stages", [])
+            if (not isinstance(protected_stages, list)
+                    or any(not isinstance(value, str) for value in protected_stages)
+                    or str(root) in protected_stages):
+                return False
+            protected = _protected_targets(journal, index)
+            key = comparable(root)
+            if any(target == key or key in target.parents for target in protected):
+                return False
+        allowed_dirs = {}
+        for item in created_dirs:
+            if not isinstance(item, (tuple, list)) or len(item) != 2:
+                return False
+            raw_dir, dir_id = item
+            if not isinstance(dir_id, list) or len(dir_id) != 2 or any(type(v) is not int for v in dir_id):
+                return False
+            directory = Path(raw_dir)
+            if directory.exists() or directory.is_symlink():
+                if directory.is_symlink() or not directory.is_dir():
+                    return False
+                allowed_dirs[ownership.canonical(directory)] = dir_id
+        log_path = log_proof.path if (isinstance(log_proof, ownership.FileProof) and log_proof.created) else None
+        for entry in root.iterdir():
+            if entry.is_symlink():
+                return False
+            canon = ownership.canonical(entry)
+            if log_path is not None and canon == log_path:
+                log_proof.verify(fresh=True)
+            elif entry.is_dir() and canon in allowed_dirs and identity(entry) == allowed_dirs[canon]:
+                if any(entry.iterdir()):
+                    return False
+            else:
+                return False
+        if identity(root) != expected_identity:
+            return False
+        # Remove pinned empty media dirs first so a late file or swap aborts
+        # before download.log is ever touched.
+        for directory, dir_id in allowed_dirs.items():
+            if directory.is_symlink() or identity(directory) != dir_id:
+                return False
+            directory.rmdir()
+        for entry in root.iterdir():
+            if entry.is_symlink():
+                return False
+            if log_path is None or ownership.canonical(entry) != log_path:
+                return False
+        if identity(root) != expected_identity:
+            return False
+        if log_path is not None and log_proof.path.exists():
+            log_proof.remove()
+        if identity(root) != expected_identity:
+            return False
+        root.rmdir()
+        return True
+    except (OSError, ValueError, RuntimeError, TypeError):
+        return False
+
+
 def cleanup(status, folder=None, *, photos_verified=False):
     """Called only after complete media have passed destination verification."""
     current = jobs.current()
     if current is None:
         return
     if __package__:
-        from .transfers import verify_outputs
+        from .transfers import protect, verify_outputs
     else:
-        from transfers import verify_outputs
+        from transfers import protect, verify_outputs
     verify_outputs()
     journal, index = current
     row = journal.data["items"][index - 1]
+    try:
+        saved = _current_content(row)
+        protect_unsaved(saved)
+    except (ValueError, TypeError, AttributeError):
+        status("Files kept", "The temporary cleanup record is invalid", "33")
+        return
     receipt = row.get("receipt")
     # Folder recovery must not discard evidence for an unverified Photos import.
     if receipt and any(Path(item["path"]).exists() for item in receipt.get("staged", [])):
@@ -142,20 +348,9 @@ def cleanup(status, folder=None, *, photos_verified=False):
         status("Files kept", detail, "33")
         return
     stage_paths = paths(row)
-    protected = [jobs.directory().parent.resolve()]
-    if folder is not None:
-        protected.append(Path(folder).resolve())
     # Keep any other task's sources and any destination nested inside a stage.
     try:
-        for other in jobs.all_journals():
-            if other.data.get("options", {}).get("folder"):
-                protected.append(Path(other.data["options"]["folder"]).resolve())
-            for number, item in enumerate(other.data["items"], 1):
-                if item.get("destination_folder"):
-                    protected.append(Path(item["destination_folder"]).resolve())
-                if other.identifier == journal.identifier and number == index:
-                    continue
-                protected.extend(Path(path).resolve() for path in paths(item))
+        protected = _protected_targets(journal, index, folder)
     except (OSError, ValueError, RuntimeError, TypeError):
         status("Files kept", "Could not check other task receipts before cleanup", "33")
         return
@@ -174,8 +369,9 @@ def cleanup(status, folder=None, *, photos_verified=False):
             if not isinstance(protected_stages, list) or any(not isinstance(value, str) for value in protected_stages):
                 raise ValueError('The protected stage list is invalid; files are kept')
             if str(root) in protected_stages:
-                raise ValueError('A temporary copy was replaced concurrently; this stage is kept for review')
-            if any(target == root or root in target.parents for target in protected):
+                raise ValueError('It holds content that was changed or is not saved elsewhere, so it is kept for review')
+            key = comparable(root)
+            if any(target == key or key in target.parents for target in protected):
                 raise ValueError("The temporary folder contains a save destination or another task's files")
             record = snapshots.get(str(root))
             if (not isinstance(record, dict) or record.get('created') is not True or identity(root) != record.get("identity")
@@ -183,13 +379,6 @@ def cleanup(status, folder=None, *, photos_verified=False):
                 raise ValueError("The temporary folder has no matching ownership record")
             files, directories, identities = _inventory(root)
             allowed_directories = set(record["directories"])
-            # Recovery can create new paired exports. Their checked media are
-            # removed before this call, leaving known empty output directories.
-            for pair in (row.get("ready") or {}).get("prepared", []):
-                for item in pair:
-                    target = Path(item["path"]).resolve()
-                    if root in target.parents:
-                        allowed_directories.update(str(parent) for parent in target.relative_to(root).parents if str(parent) != ".")
             recorded_ids = record.get('file_identities')
             if not isinstance(recorded_ids, dict):
                 raise ValueError('The temporary folder has no file identity record; files are kept')
@@ -200,6 +389,9 @@ def cleanup(status, folder=None, *, photos_verified=False):
                     or any(record["files"].get(name) != checksum for name, checksum in files.items())
                     or any(name not in allowed_directories or directory_ids.get(name) != identity(root/name)
                            for name in directories)):
+                if any(name in record["files"] and record["files"][name] != checksum and checksum not in saved
+                       and _is_content(name) for name, checksum in files.items()):
+                    protect([root])
                 raise ValueError("The temporary folder contains changed or newly added files")
             if identity(root) != record["identity"]:
                 raise ValueError("The temporary folder was replaced")

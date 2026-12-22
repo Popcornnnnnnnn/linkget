@@ -34,24 +34,38 @@ def _preserved_file(path):
     return any(part.endswith('.app') or 'profile' in part.lower() or part.lower()=='user-data' for part in path.parts)
 
 
-def _protected(journal,index,root):
-    protected=[jobs.directory().parent.resolve()]
+def _protected_index():
+    global_protected=[staging.comparable(jobs.directory().parent)]
     prefs=accounts.preferences()
     profile=prefs.get('profile')
     if isinstance(profile,str) and Path(profile).expanduser().is_absolute():
-        protected.append(Path(profile).expanduser().resolve())
+        global_protected.append(staging.comparable(Path(profile).expanduser()))
     for source in prefs.get('sources',{}).values():
         if isinstance(source,str):
             value=source.partition(':')[2]
-            if value and Path(value).expanduser().is_absolute():protected.append(Path(value).expanduser().resolve())
+            if value and Path(value).expanduser().is_absolute():global_protected.append(staging.comparable(Path(value).expanduser()))
+    item_stages={}
     for other in jobs.all_journals():
         destination=other.data.get('options',{}).get('folder')
-        if destination:protected.append(Path(destination).resolve())
+        if destination:global_protected.append(staging.comparable(destination))
         for number,row in enumerate(other.data['items'],1):
-            if row.get('destination_folder'):protected.append(Path(row['destination_folder']).resolve())
-            if other.identifier==journal.identifier and number==index:continue
-            protected.extend(Path(path).resolve() for path in staging.paths(row))
-    return any(root==path or root in path.parents or path in root.parents for path in protected)
+            if row.get('destination_folder'):global_protected.append(staging.comparable(row['destination_folder']))
+            global_protected.extend(staging.comparable(path) for path in staging.saved_paths(row))
+            item_stages[(other.identifier,number)]=[staging.comparable(path) for path in staging.paths(row)]
+    return global_protected,item_stages
+
+
+def _protected(journal,index,root,*,index_data=None):
+    global_protected,item_stages=_protected_index() if index_data is None else index_data
+    root=staging.comparable(root)
+    if any(root==path or root in path.parents or path in root.parents for path in global_protected):
+        return True
+    key=(journal.identifier,index)
+    for item_key,stage_paths in item_stages.items():
+        if item_key==key:continue
+        if any(root==path or root in path.parents or path in root.parents for path in stage_paths):
+            return True
+    return False
 
 
 def preview(journal,index,active=False):
