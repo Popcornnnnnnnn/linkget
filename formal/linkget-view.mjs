@@ -30,7 +30,8 @@ const classify = (v) => {
   const newerGenLoss =
     v.mode === "photos" &&
     Boolean(v.genBCreated) &&
-    !(Boolean(v.genBSaved) || (Boolean(v.readyBAlive) && v.readyGen === "genB" && !v.itemCompleted && Boolean(v.stagePresent)));
+    (!(Boolean(v.savedBIntact) || Boolean(v.readyBAlive)) ||
+      (!v.genBSaved && !(v.readyGen === "genB" && !v.itemCompleted && Boolean(v.stagePresent))));
   return {
     stageLoss: v.stagePresent !== ["import", "recovery", "captured"].includes(v.stagePhase),
     newerGenLoss,
@@ -129,7 +130,13 @@ export const group = (v) => {
   }
   if (v.mode === "idle") return "idle";
   if (v.mode === "photos") {
-    return v.recA === "cleared" && v.stagePhase === "cleaned" && v.readyGen === "none" ? "done" : "photos";
+    return (
+      v.recA === "cleared" &&
+      v.readyGen === "none" &&
+      (v.stagePhase === "cleaned" || (v.stagePhase === "recovery" && Boolean(v.stageProtected) && Boolean(v.itemCompleted)))
+    )
+      ? "done"
+      : "photos";
   }
   if (v.mode === "batch") {
     return v.batchCoord === "stopped" ? "done" : "batch";
@@ -159,6 +166,10 @@ export const step = (action, from, to) => {
       return "redownload saves newer genB to stage (folder save fails)";
     case "TaskARecoverGenB":
       return "recover newer genB to folder";
+    case "UserReplaceSavedB":
+      return "user replaces saved copy of genB";
+    case "CleanApply":
+      return "linkget clean --apply removes unprotected stage";
     case "TaskAVerificationPending":
       return "managed-copy check fails; keep receipt and originals";
     case "TaskARemoveOrig2":
