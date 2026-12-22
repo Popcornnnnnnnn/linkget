@@ -756,8 +756,9 @@ class Wave2IntegrationTests(unittest.TestCase):
         )
         accounts.set_preferences(blocked=["weibo.com"])
 
-        # Must NEVER call urlopen or launch any browser!
-        with patch.object(commands_wave2.urllib.request, "urlopen", side_effect=AssertionError("no network allowed")), \
+        # Status decrypts the synthetic pan session, using the same in-memory key.
+        with patch.object(secure_store, "MacOSKeychainProvider", return_value=mem_key), \
+                patch.object(commands_wave2.urllib.request, "urlopen", side_effect=AssertionError("no network allowed")), \
                 patch.object(isolated_browser, "launch_login_window", side_effect=AssertionError("no browser allowed")):
             code, out, err = self.run_cli("auth", "status", "--json")
 
@@ -853,8 +854,9 @@ class Wave2IntegrationTests(unittest.TestCase):
             k: v for k, v in commands_wave2.os.environ.items()
             if k not in {"LINKGET_YUANBAO_HY_TOKEN", "LINKGET_GDRIVE_ACCESS_TOKEN", "LINKGET_TG_API_ID", "LINKGET_TG_BUILTIN_CREDENTIALS"}
         }
-        # Run auth status & auth logout completely unmocked (verifies zero Keychain / network calls)
-        with patch.dict(commands_wave2.os.environ, clean_env, clear=True):
+        # Every store opened by auth status/logout must use the fixture key.
+        with patch.object(secure_store, "MacOSKeychainProvider", return_value=mem_key), \
+                patch.dict(commands_wave2.os.environ, clean_env, clear=True):
             # Confirm initial ready state
             code, out, err = self.run_cli("auth", "status", "--json")
             self.assertEqual(code, 0, out + err)
