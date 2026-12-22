@@ -22,6 +22,12 @@ def contains(root, path):
 SIDECARS = {".log", ".json", ".xml", ".ass", ".srt", ".vtt", ".part"}
 
 
+def _is_content(name):
+    # Hidden files are tool leftovers, such as the Live Photo helper, or .DS_Store.
+    path = Path(name)
+    return not path.name.startswith(".") and path.suffix.lower() not in SIDECARS
+
+
 def _root(path):
     root = Path(path)
     if (not root.is_absolute() or not root.name.startswith("linkget-")
@@ -31,18 +37,35 @@ def _root(path):
     return root.resolve()
 
 
+def _entries(root):
+    def unreadable(error):
+        raise error
+    # Path.rglob silently skips folders it cannot read.
+    return [Path(parent) / name for parent, folders, names in os.walk(root, onerror=unreadable)
+            for name in folders + names]
+
+
+def other_files(stage, sources):
+    """Identities of the stage's files that are not being saved, such as a clip's full video."""
+    if __package__:
+        from .transfers import file_identity
+    else:
+        from transfers import file_identity
+    root, sources = Path(stage).resolve(), set(sources)
+    try:
+        return {str(path.relative_to(root)): list(file_identity(path)) for path in _entries(root)
+                if path.is_file() and not path.is_symlink() and ownership.canonical(path) not in sources}
+    except (OSError, ValueError, RuntimeError):
+        return {}  # Without this record, verification keeps the stage.
+
+
 def _inventory(root):
     if __package__:
         from .transfers import file_identity
     else:
         from transfers import file_identity
     files, directories, identities = {}, [], {}
-    def unreadable(error):
-        raise error
-    # Path.rglob silently skips folders it cannot read.
-    entries = [Path(parent) / name for parent, folders, names in os.walk(root, onerror=unreadable)
-               for name in folders + names]
-    for path in entries:
+    for path in _entries(root):
         name = str(path.relative_to(root))
         if path.is_symlink():
             raise ValueError("The temporary folder contains a symbolic link")
@@ -161,8 +184,9 @@ def protect_unsaved(saved, *, observed=False, intermediate=None):
     Call this before deleting anything: an interruption can then only leave
     extra files behind. The default checks earlier stages against their creation
     records. `observed` also checks the current stage and reads what is on disk.
-    `intermediate` maps a stage to hashes of files LinkGet made there only to
-    produce the saved ones. Returns the stages that hold unsaved content.
+    `intermediate` maps a stage to its files that were never meant to be saved,
+    as {name: identity}; they count only while unchanged. Returns the stages that
+    hold unsaved content.
     """
     journal, index = jobs.current()
     row = journal.data["items"][index - 1]
@@ -173,18 +197,19 @@ def protect_unsaved(saved, *, observed=False, intermediate=None):
             continue
         if observed:
             try:
-                files = _inventory(root)[0]
+                files, _, identities = _inventory(root)
             except (OSError, ValueError, RuntimeError):
                 unsaved.append(root)
                 continue
+            others = (intermediate or {}).get(str(root.resolve()), {})
+            files = {name: checksum for name, checksum in files.items()
+                     if name not in others or list(identities[name]) != list(others[name])}
         else:
             if path == row.get("stage"):
                 continue
             # Without a creation record, cleanup keeps the stage anyway.
             files = (row.get("stage_snapshots", {}).get(str(root.resolve())) or {}).get("files", {})
-        known = saved | (intermediate or {}).get(str(root.resolve()), set())
-        if any(checksum not in known and Path(name).suffix.lower() not in SIDECARS
-               for name, checksum in files.items()):
+        if any(checksum not in saved and _is_content(name) for name, checksum in files.items()):
             unsaved.append(root)
     if unsaved:
         if __package__:
@@ -354,7 +379,7 @@ def cleanup(status, folder=None, *, photos_verified=False):
                     or any(name not in allowed_directories or directory_ids.get(name) != identity(root/name)
                            for name in directories)):
                 if any(name in record["files"] and record["files"][name] != checksum and checksum not in saved
-                       and Path(name).suffix.lower() not in SIDECARS for name, checksum in files.items()):
+                       and _is_content(name) for name, checksum in files.items()):
                     protect([root])
                 raise ValueError("The temporary folder contains changed or newly added files")
             if identity(root) != record["identity"]:

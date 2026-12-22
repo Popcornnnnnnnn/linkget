@@ -224,8 +224,9 @@ def _import_photos(files, date_now, live_pairs, retain_originals, verify_library
                     if isinstance(stage_id, list) and len(stage_id) == 2 and all(type(v) is int for v in stage_id)
                     else None
                 ),
-                "source_hashes": [source.sha256 for source in sources],
                 "live_pairs": [],
+                "other_files": staging.other_files(stage_raw, [
+                    proof.path for proof in (*sources, *pair_inputs)]) if stage_raw else {},
             }
             by_name = {source.path.name: source.sha256 for source in sources}
             paired_inputs = iter(pair_inputs)

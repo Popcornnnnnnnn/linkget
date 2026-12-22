@@ -867,16 +867,20 @@ class RecoveryFileLossTests(unittest.TestCase):
                         patcher.stop()
 
     def test_interrupted_verify_never_leaves_newer_content_unprotected(self):
-        for engine, replaced_first in itertools.product((xiaohongshu, douyin), (True, False)):
-            with self.subTest(engine=engine.__name__, replaced_first=replaced_first):
+        for engine, replaced_first, legacy in itertools.product((xiaohongshu, douyin), (True, False), (True, False)):
+            with self.subTest(engine=engine.__name__, replaced_first=replaced_first, legacy=legacy):
                 self._reset_app()
                 state = {"payload": CONTENT_A, "key": "one"}
                 patcher = self._patch_native(engine, state)
                 try:
                     self._run_cli(self._link_for(engine), "--photos", "--browser", "none")
                     task_id = jobs.all_journals()[0].identifier
+                    if legacy:
+                        journal = jobs.Journal.load(task_id)
+                        journal.data["items"][0]["receipt"].pop("generation")
+                        journal.write()
                     state["payload"] = CONTENT_B
-                    folder = self.root / f"interrupted-{engine.__name__}-{replaced_first}"
+                    folder = self.root / f"interrupted-{engine.__name__}-{replaced_first}-{legacy}"
                     with patch.object(cli, "save_folder", side_effect=OSError(errno.ENOSPC, "simulated disk full")):
                         self._run_cli("retry", task_id, "--redownload", "--folder", str(folder), "--browser", "none")
                     file_b = Path(self._read_item(task_id)["ready"]["files"][0]["path"])
@@ -950,8 +954,13 @@ class RecoveryFileLossTests(unittest.TestCase):
                     patcher.stop()
 
 
-    def _photos_task(self, payloads, *, legacy=False):
+    def _photos_task(self, payloads, *, legacy=False, before_import=None):
         """Import images whose managed copies appear only after the import."""
+        def retain(files):
+            if before_import is not None:
+                before_import(files[0].parent)
+            return photos.retain_originals(files)
+
         def serve(req, **kwargs):
             if req.full_url != URL:
                 return Response(payloads[int(req.full_url[-1])])
@@ -966,7 +975,7 @@ class RecoveryFileLossTests(unittest.TestCase):
         for path in managed:
             path.unlink(missing_ok=True)
         imported = (len(payloads), 0, list(range(1, len(payloads) + 1)), [asset + "/L0/001" for asset in assets])
-        with patch.object(xiaohongshu, "build_opener") as opener, \
+        with patch.object(xiaohongshu, "build_opener") as opener, patch.object(cli, "retain_originals", retain), \
                 patch.object(destinations, "_run_photos_importer", return_value=imported):
             opener.return_value.open.side_effect = serve
             self._run_cli(URL, "--photos", "--browser", "none")
@@ -1116,28 +1125,35 @@ class RecoveryFileLossTests(unittest.TestCase):
         self.assertEqual(extra.read_bytes(), CONTENT_B)
 
     def test_verify_does_not_protect_the_unclipped_download(self):
-        for legacy, folder_first in itertools.product((False, True), repeat=2):
+        for owned, legacy, folder_first in ((True, False, False), (True, False, True), (True, True, False),
+                                            (True, True, True), (False, False, False), (False, False, True)):
+            with self.subTest(owned=owned, legacy=legacy, folder_first=folder_first):
+                def add_full_video(media_dir):
+                    source = self.root / "full.mp4"
+                    source.write_bytes(b"full length")
+                    proof = ownership.copy(ownership.FileProof.observe(source), media_dir / "full.mp4")
+                    if owned:  # Otherwise an external tool downloaded it.
+                        ownership.register_created([proof])
+
+                task_id, _ = self._photos_task([CONTENT_A], legacy=legacy, before_import=add_full_video)
+                stage = Path(self._read_item(task_id)["stage"])
+                if folder_first:
+                    code, out, err = self._run_cli(
+                        "recover", task_id, "--folder", str(self.root / f"clip-{owned}-{legacy}"))
+                    self.assertEqual(code, 0, out + err)
+                code, out, err = self._run_cli("recover", task_id, "--verify")
+                self.assertEqual(code, 0, out + err)
+                self.assertEqual(self._read_item(task_id)["status"], "completed")
+                self._run_cli("clean", "--apply", "--older-than", "0s", "--json")
+                self.assertFalse(stage.exists())
+
+    def test_verified_live_photo_stage_can_be_cleaned(self):
+        for legacy, folder_first in ((False, False), (False, True), (True, False)):
             with self.subTest(legacy=legacy, folder_first=folder_first):
-                self._check_unclipped_download(legacy, folder_first)
+                self._reset_app()
+                self._check_live_photo(legacy, folder_first)
 
-    def _check_unclipped_download(self, legacy, folder_first):
-        task_id, _ = self._photos_task([CONTENT_A], legacy=legacy)
-        stage = Path(self._read_item(task_id)["stage"])
-        source = self.root / "full.mp4"
-        source.write_bytes(b"full length")
-        with jobs.item(jobs.Journal.load(task_id), 1):
-            proof = ownership.copy(ownership.FileProof.observe(source), stage / "media" / "full.mp4")
-            ownership.register_created([proof])
-            jobs.record(stage_snapshots={})  # A real clip source exists before the first record.
-        if folder_first:
-            code, out, err = self._run_cli("recover", task_id, "--folder", str(self.root / f"clip-{legacy}"))
-            self.assertEqual(code, 0, out + err)
-        code, out, err = self._run_cli("recover", task_id, "--verify")
-        self.assertEqual(code, 0, out + err)
-        self.assertEqual(self._read_item(task_id)["status"], "completed")
-        self.assertFalse(stage.exists())
-
-    def test_verify_of_live_photos_accepts_the_pair_for_its_source_files(self):
+    def _check_live_photo(self, legacy, folder_first):
         motion = b"\x00\x00\x00\x18ftypmp42" + b"generated motion fixture" * 8
         page = self.root / "live-page.json"
         page.write_text(json.dumps({"aweme_id": "123", "images": [{
@@ -1146,6 +1162,8 @@ class RecoveryFileLossTests(unittest.TestCase):
 
         def pair(files, live_pairs, directory):
             directory.mkdir()
+            (directory / ".livephoto-helper").write_bytes(b"compiled helper")
+            (directory / ".metadata.jpg").write_bytes(b"metadata template")
             paths = [directory / "linkget-live-test.png", directory / "linkget-live-test.mov"]
             for path, payload in zip(paths, (CONTENT_A, motion)):
                 path.write_bytes(payload + b"paired")
@@ -1174,16 +1192,21 @@ class RecoveryFileLossTests(unittest.TestCase):
             task_id = jobs.all_journals()[0].identifier
             imported = self._read_item(task_id)
             self.assertEqual(len(imported["receipt"]["files"]), 2, out + err)
+        if legacy:
+            journal = jobs.Journal.load(task_id)
+            journal.data["items"][0]["receipt"].pop("generation")
+            journal.write()
         for path, payload in zip(copies, (CONTENT_A, motion)):
             path.write_bytes(payload + b"paired")
-        with patch.object(recovery, "inspect_files", side_effect=inspect), patch.object(preflight, "destination"):
-            code, out, err = self._run_cli("recover", task_id, "--folder", str(self.root / "live"))
-        self.assertEqual(code, 0, out + err)
+        if folder_first:
+            with patch.object(recovery, "inspect_files", side_effect=inspect), patch.object(preflight, "destination"):
+                code, out, err = self._run_cli("recover", task_id, "--folder", str(self.root / "live"))
+            self.assertEqual(code, 0, out + err)
         code, out, err = self._run_cli("recover", task_id, "--verify")
         self.assertEqual(code, 0, out + err)
-        row = self._read_item(task_id)
-        self.assertNotIn(imported["stage"], row.get("protected_stages", []))
-        self.assertEqual(row["status"], "completed")
+        self.assertEqual(self._read_item(task_id)["status"], "completed")
+        self._run_cli("clean", "--apply", "--older-than", "0s", "--json")
+        self.assertFalse(Path(imported["stage"]).exists())
 
 
 if __name__ == "__main__":

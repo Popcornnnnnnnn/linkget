@@ -114,7 +114,7 @@ def _protect_unverified(journal, row, files):
     earlier = [proof for proof in staging.earlier_photos_copies(row) if proof.sha256 not in saved]
     saved |= {proof.sha256 for proof in earlier}
     ready, stage = row.get("ready"), Path(row.get("stage") or "")
-    origin, sources = generation.get("stage"), generation.get("source_hashes")
+    origin, others = generation.get("stage"), generation.get("other_files", {})
     pairs, hashes = list(generation.get("live_pairs", [])), {}
     if ready:
         try:
@@ -132,14 +132,13 @@ def _protect_unverified(journal, row, files):
         if set(paired) <= saved:
             saved |= set(originals)
     if not generation and (ready or row["status"] == "completed"):
-        # An older receipt names neither. A completed item has no unsaved sources.
-        origin, sources = str(stage.resolve()), hashes.values()
-    intermediate = {}
-    if origin:
-        # Such as the full video of a clip: made by LinkGet, but never meant to be saved.
-        made = (row.get("stage_snapshots", {}).get(origin) or {}).get("files", {})
-        intermediate[origin] = set(made.values()) - set(sources)
-    unsaved = staging.protect_unsaved(saved, observed=True, intermediate=intermediate)
+        # An older receipt lists nothing: use the files LinkGet made there but did not save.
+        origin = str(stage.resolve())
+        made = row.get("stage_snapshots", {}).get(origin) or {}
+        sources = set(hashes.values()) or {entry.get("sha256") for entry in row.get("destination_files") or []}
+        others = {name: identity for name, identity in made.get("file_identities", {}).items()
+                  if made["files"].get(name) not in sources}
+    unsaved = staging.protect_unsaved(saved, observed=True, intermediate={origin: others})
     same_stage = not generation.get("stage") or stage.is_dir() and (
         [origin, generation["stage_identity"]] == [str(stage.resolve()), staging.identity(stage)])
     if ready:

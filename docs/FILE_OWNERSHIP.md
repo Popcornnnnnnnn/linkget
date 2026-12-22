@@ -34,13 +34,16 @@ read as new permission to trust or delete its current pathname.
    Before deleting anything, `staging.protect_unsaved` compares SHA-256 values and
    persists every stage that fails in `protected_stages`, which later cleanup,
    retries and `linkget clean` respect. An interruption can therefore only leave
-   extra files. Once a save is verified, LinkGet does not track later changes to it. Logs, metadata, subtitles and partial transfers do not count as
-   content, nor do unchanged files LinkGet made only to produce the saved ones,
-   such as the full video of a clip. A normal save checks earlier stages of the
-   item, and protects a stage whose recorded files were edited. `recover --verify`
-   reads every stage, including the imported one, and counts only Photos copies that
-   exist now. It checks them again before each deletion. A newer download stays
-   protected even after a folder save, and so does a stage that cannot be read.
+   extra files. Once a save is verified, LinkGet does not track later changes to it.
+   Logs, metadata, subtitles, hidden files and partial transfers do not count as
+   content. A Photos receipt also lists the files that were in the stage but not
+   being saved, such as the full video of a clip; they do not count while unchanged.
+   A normal save checks earlier stages of the item, and protects a stage whose
+   recorded files were edited. `recover --verify` reads every stage, including the
+   imported one, and counts only Photos copies that exist now. It checks them again
+   before each deletion. A newer download stays protected even after a folder save,
+   and so does a stage that cannot be read. Receipts from v0.4.1 and earlier list
+   less, so verifying one can keep extra files that are then safe to delete by hand.
    Files that external tools add during a normal save are kept, and only an
    explicit `linkget clean` removes them.
 7. Recovery never deletes stage files directly; `staging.cleanup` does, after
