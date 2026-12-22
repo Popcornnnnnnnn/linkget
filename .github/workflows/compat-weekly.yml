@@ -4,17 +4,6 @@ on:
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
-    inputs:
-      channel:
-        description: 'Engine channel to test (all, bundled, stable, nightly)'
-        required: false
-        default: 'all'
-        type: choice
-        options:
-          - all
-          - bundled
-          - stable
-          - nightly
 
 permissions:
   contents: read
@@ -40,13 +29,12 @@ jobs:
           - os: macos-15
             python: '3.14'
             channel: nightly
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.channel == 'all' || inputs.channel == matrix.channel }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - name: Install engines for channel (${{ matrix.channel }})
@@ -86,7 +74,7 @@ jobs:
   go-engine:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Detect pan-engine module
         id: detect
         shell: bash
@@ -96,7 +84,7 @@ jobs:
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         if: steps.detect.outputs.present == 'true'
         with:
           go-version-file: pan-engine/go.mod
@@ -111,7 +99,7 @@ jobs:
   swift-menubar:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Detect macos/MenuBar Swift package
         id: detect
         shell: bash
