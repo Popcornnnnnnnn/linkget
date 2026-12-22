@@ -31,3 +31,14 @@ swift build
 ```sh
 python3 macos/MenuBar/build.py /tmp/linkget-dist --dmg
 ```
+
+This signs the app ad hoc for local use.
+
+## Release
+
+The Developer ID certificate and notary credentials stay on the maintainer's Mac. GitHub Actions never holds them.
+
+1. Push the tag `vX.Y.Z`. `release.yml` creates a draft release with the Python package and `linkget-pan`.
+2. Check out the tag and run `scripts/publish_app.sh NOTES.md`. It builds, signs and notarizes the app and DMG, adds them and the checksums to the draft, and publishes it.
+
+`LINKGET_NOTARY_PROFILE` names the `notarytool` keychain profile (default: `port-tools-notary`).

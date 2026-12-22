@@ -9,7 +9,7 @@ brew install Popcornnnnnnnn/tap/linkget
 linkget
 ```
 
-The tap currently distributes the `0.5.0` stable release. It installs Python, gallery-dl, yt-dlp, ffmpeg, ExifTool, cryptography and Deno as dependencies, plus `linkget-pan`, the helper for cloud drives, torrents and Telegram. Deno runs YouTube's JavaScript challenges. Homebrew may ask you to confirm trust in this third-party formula. After installation, `linkget` is available on PATH; follow Homebrew's shellenv instructions if `brew` itself is not on PATH.
+The tap currently distributes the `0.5.1` stable release. It installs Python, gallery-dl, yt-dlp, ffmpeg, ExifTool, cryptography and Deno as dependencies, plus `linkget-pan`, the helper for cloud drives, torrents and Telegram. Deno runs YouTube's JavaScript challenges. Homebrew may ask you to confirm trust in this third-party formula. After installation, `linkget` is available on PATH; follow Homebrew's shellenv instructions if `brew` itself is not on PATH.
 
 To add the macOS app (Apple Silicon, macOS 13 or later):
 
@@ -18,7 +18,7 @@ linkget install-menubar
 open ~/Applications/LinkGet.app
 ```
 
-This downloads the app of the same version from the GitHub release and checks its SHA-256 and signature. It never replaces an existing app: after an upgrade, move the old `LinkGet.app` to the Trash and run the command again. The app is signed ad hoc and is not notarized. If you download the DMG or ZIP in a browser instead, macOS blocks the first launch until you allow it in System Settings > Privacy & Security.
+This downloads the app of the same version from the GitHub release and checks its SHA-256 and signature. It never replaces an existing app: after an upgrade, move the old `LinkGet.app` to the Trash and run the command again. The app is signed with a Developer ID certificate and notarized by Apple, so you can also download the DMG from the [GitHub release](https://github.com/Popcornnnnnnnn/linkget/releases/latest). The app uses the `linkget` command, so install that first.
 
 To update linkget and its download engines:
 
@@ -64,8 +64,8 @@ Successful imports can retain additional originals when creation evidence or exc
 The GitHub release includes a wheel. Use an isolated installer:
 
 ```sh
-uv tool install ./linkget-0.5.0-py3-none-any.whl
-# or: pipx install ./linkget-0.5.0-py3-none-any.whl
+uv tool install ./linkget-0.5.1-py3-none-any.whl
+# or: pipx install ./linkget-0.5.1-py3-none-any.whl
 ```
 
 This installs linkget but not its external download engines. On macOS:

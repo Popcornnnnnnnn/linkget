@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Build an ad-hoc signed LinkGet.app (LSUIElement dual-form menu bar + workspace app) and optional .dmg."""
+"""Build LinkGet.app (LSUIElement dual-form menu bar + workspace app) and optional DMG/ZIP. Signs ad hoc, or for
+distribution with --identity and --notary-profile."""
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import platform
@@ -153,6 +155,41 @@ def _run(cmd: list[str], *, cwd: Path | None = None) -> None:
     subprocess.run(cmd, cwd=cwd, stdout=sys.stderr, check=True)
 
 
+USAGE_DESCRIPTIONS = {
+    "NSAppleEventsUsageDescription": (
+        "LinkGet saves your downloads to Photos and, when you choose browser reading, reads pages in your browser.",
+        "LinkGet 需要把下载内容保存到“照片”；选择浏览器读取时，也会读取浏览器中的页面。"),
+    "NSPhotoLibraryUsageDescription": (
+        "LinkGet checks that your downloads were saved to Photos and avoids duplicates.",
+        "LinkGet 需要确认下载内容已存入“照片”，并避免重复导入。"),
+}
+
+
+def _codesign(path: Path, identity: str | None, *, entitlements: Path | None = None) -> None:
+    command = ["/usr/bin/codesign", "--force", "--sign", identity or "-"]
+    if identity:
+        command += ["--options", "runtime", "--timestamp"]
+        if entitlements:
+            command += ["--entitlements", str(entitlements)]
+    _run([*command, str(path)])
+
+
+def _notarize(path: Path, profile: str) -> None:
+    result = subprocess.run(
+        ["/usr/bin/xcrun", "notarytool", "submit", str(path), "--keychain-profile", profile, "--wait", "--output-format", "json"],
+        capture_output=True, text=True, check=False)
+    report = json.loads(result.stdout or "{}")
+    if report.get("status") != "Accepted":
+        if report.get("id"):
+            _run(["/usr/bin/xcrun", "notarytool", "log", report["id"], "--keychain-profile", profile])
+        raise RuntimeError(f"Apple did not notarize {path.name}: {report.get('status') or result.stderr.strip()}")
+
+
+def _staple(path: Path) -> None:
+    _run(["/usr/bin/xcrun", "stapler", "staple", str(path)])
+    _run(["/usr/bin/xcrun", "stapler", "validate", str(path)])
+
+
 def generate_app_icon(destination_icns: Path) -> None:
     """Programmatically synthesize a Linear-grade Obsidian+Indigo .icns icon via CoreGraphics + iconutil."""
     with tempfile.TemporaryDirectory(prefix="linkget-icon-") as tmp:
@@ -196,6 +233,8 @@ def build_bundle(
     bundle_pan: Path | None = None,
     with_pan: bool = False,
     arch: str | None = None,
+    identity: str | None = None,
+    notary_profile: str | None = None,
 ) -> Path:
     output_dir = output_dir.expanduser().resolve()
     app_bundle = output_dir / "LinkGet.app"
@@ -298,17 +337,29 @@ def build_bundle(
         "CFBundleName": "LinkGet",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": VERSION,
-        "CFBundleVersion": "1",
+        "CFBundleVersion": VERSION,
         "LSMinimumSystemVersion": "13.0",
         "LSUIElement": True,
         "NSHighResolutionCapable": True,
+        **{key: english for key, (english, _) in USAGE_DESCRIPTIONS.items()},
     }
     _write_plist(app_bundle / "Contents" / "Info.plist", info_plist)
 
+    for language, index in (("en", 0), ("zh-Hans", 1)):
+        _write_plist(resources_dir / f"{language}.lproj" / "InfoPlist.strings",
+                     {key: texts[index] for key, texts in USAGE_DESCRIPTIONS.items()})
+
     if pan_dst.is_file():
-        _run(["/usr/bin/codesign", "--force", "--sign", "-", str(pan_dst)])
-    _run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(app_bundle)])
+        _codesign(pan_dst, identity)
+    _codesign(app_bundle, identity, entitlements=ROOT / "LinkGet.entitlements")
     _run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app_bundle)])
+    if notary_profile:
+        with tempfile.TemporaryDirectory(prefix="linkget-notary-") as tmp:
+            submission = Path(tmp) / "LinkGet.zip"
+            _run(["/usr/bin/ditto", "-c", "-k", "--keepParent", str(app_bundle), str(submission)])
+            _notarize(submission, notary_profile)
+        _staple(app_bundle)
+        _run(["/usr/sbin/spctl", "--assess", "--type", "execute", "--verbose", str(app_bundle)])
 
     arch_label = arch or ("arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64")
 
@@ -336,20 +387,30 @@ def build_bundle(
                 "-format", "UDZO",
                 str(dmg_path),
             ])
+        if identity:
+            _run(["/usr/bin/codesign", "--force", "--timestamp", "--sign", identity, str(dmg_path)])
+        if notary_profile:
+            _notarize(dmg_path, notary_profile)
+            _staple(dmg_path)
+            _run(["/usr/sbin/spctl", "--assess", "--type", "open", "--context", "context:primary-signature", "--verbose", str(dmg_path)])
         print(f"DMG created: {dmg_path}", file=sys.stderr)
 
     return app_bundle
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build ad-hoc signed LinkGet.app (and optional DMG/ZIP).")
+    parser = argparse.ArgumentParser(description="Build LinkGet.app (and optional DMG/ZIP).")
     parser.add_argument("output", type=Path, help="Output directory where LinkGet.app will be created.")
     parser.add_argument("--dmg", action="store_true", help="Also package LinkGet-macOS-<arch>.dmg via hdiutil.")
     parser.add_argument("--zip", action="store_true", help="Also package LinkGet-macOS-<arch>.app.zip via ditto.")
     parser.add_argument("--bundle-pan", type=Path, default=None, help="Embed an existing linkget-pan binary into Contents/Resources/bin/linkget-pan.")
     parser.add_argument("--with-pan", action="store_true", help="Compile pan-engine/cmd/linkget-pan and embed it inside LinkGet.app.")
     parser.add_argument("--arch", choices=("arm64", "x86_64", "universal"), default=None, help="Target macOS architecture (default: host arch).")
+    parser.add_argument("--identity", help="Developer ID Application certificate to sign with (default: ad hoc).")
+    parser.add_argument("--notary-profile", help="notarytool keychain profile; notarizes and staples the app and DMG. Needs --identity.")
     args = parser.parse_args()
+    if args.notary_profile and not args.identity:
+        parser.error("--notary-profile needs --identity")
     app_path = build_bundle(
         args.output,
         create_dmg=bool(args.dmg),
@@ -357,6 +418,8 @@ def main() -> None:
         bundle_pan=args.bundle_pan,
         with_pan=bool(args.with_pan),
         arch=args.arch,
+        identity=args.identity,
+        notary_profile=args.notary_profile,
     )
     print(app_path)
 
