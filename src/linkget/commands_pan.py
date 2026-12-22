@@ -443,7 +443,7 @@ def _require_ready_binary(*, auto_build: bool = True) -> Path:
     if auto_build:
         return pan_client.build_pan_engine(output_path=default_pan_bin_path())
     raise pan_client.PanBinaryNotFoundError(
-        "linkget-pan binary not built yet; run `linkget pan build` first."
+        f"linkget-pan binary not found; run `{pan_client.helper_setup_command()}` first."
     )
 
 
@@ -557,7 +557,7 @@ def _fallback_parse_share(target: str, *, passcode: str = "", dialog_kind: str =
         "detected": _detected_to_dict(detected),
         "passcode_present": bool(effective_passcode),
         "engine": "fallback",
-        "note": "Go pan-engine binary not built yet; run `linkget pan build` for full share parsing and transfer execution.",
+        "note": f"Go pan-engine binary not found; run `{pan_client.helper_setup_command()}` for full share parsing and transfer execution.",
     }
     if detected.provider in {"torrent", "magnet"}:
         result["policy"] = {"no_upload": True, "drop_on_completion": True}

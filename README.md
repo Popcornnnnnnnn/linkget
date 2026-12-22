@@ -6,7 +6,7 @@
 
 [![LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/) [![License: MIT](https://img.shields.io/badge/License-MIT-5E6AD2.svg)](LICENSE)
 
-**A local-first macOS media, cloud, offline-article, and AI-reading workstation** (`MIT` · `v0.4.1`) built on the **Trident Architecture** — zero hosted backend, zero telemetry, macOS Keychain AES-GCM session encryption, and byte-verified Apple Photos imports.
+**A local-first macOS media, cloud, offline-article, and AI-reading workstation** (`MIT` · `v0.5.0`) built on the **Trident Architecture** — zero hosted backend, zero telemetry, macOS Keychain AES-GCM session encryption, and byte-verified Apple Photos imports.
 
 ```mermaid
 flowchart TB
@@ -47,7 +47,7 @@ Library opens as a dated cover grid. Search with **⌘F**, switch to the list, o
 - **Visual QR & zero-F12 login:** Guided visual QR sign-in (Bilibili & cloud drives) and zero-F12 isolated browser login for WeChat Channels (`weixin`).
 - **Human-readable error diagnosis:** Translates raw extractor, network, and cookie failures into plain-language recovery steps with credentials redacted.
 - **1-click MCP config copy:** Copy ready-to-paste JSON for Claude Desktop, Cursor, Codex, or T3 Code from **Settings → AI & MCP**.
-- **One-command build & bundle:**
+- **One-command install (Apple Silicon):**
   ```sh
   linkget install-menubar
   ```
@@ -100,7 +100,7 @@ Requires macOS and [Homebrew](https://brew.sh/) (installs Python, `gallery-dl`, 
 
 ```sh
 brew install Popcornnnnnnnn/tap/linkget
-linkget install-menubar   # build & install the macOS Menu Bar App (recommended)
+linkget install-menubar   # add the macOS app (Apple Silicon)
 linkget setup             # optional guided first-run setup (zh/en)
 ```
 
@@ -110,7 +110,7 @@ See [docs/INSTALL.md](docs/INSTALL.md) for wheel installation, upgrades, and uni
 
 ```sh
 # Launch the macOS Menu Bar App or Dark TUI
-linkget install-menubar
+open ~/Applications/LinkGet.app
 linkget tui
 
 # Media downloads (Apple Photos, Live Photos, video quality/codec, accurate clip, audio)
@@ -164,7 +164,7 @@ linkget cloud status
 
 | Command | Purpose |
 | --- | --- |
-| `linkget install-menubar` | Build & bundle the native macOS Menu Bar App (`LinkGetMenuBar.app`) |
+| `linkget install-menubar` | Install the native macOS Menu Bar App (`LinkGet.app`) |
 | `linkget tui` | Launch the interactive Dark TUI |
 | `linkget mcp` | Run the 20-tool stdio JSON-RPC 2.0 MCP server for AI agents |
 | `linkget setup [TOPIC]` / `linkget guide [TOPIC]` | Guided setup wizard (`--lang zh\|en`) & step-by-step feature guides |
