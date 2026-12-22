@@ -30,6 +30,27 @@ read as new permission to trust or delete its current pathname.
    hash-only receipts may authorize a checked copy, but cannot acquire deletion
    authority during recovery. Explicit `--redownload` protects old stages before
    discarding their plan, including when no ordinary retry was attempted first.
+6. A temporary stage is removed only when its content is saved elsewhere.
+   Before deleting anything, `staging.protect_unsaved` compares SHA-256 values and
+   persists every stage that fails in `protected_stages`, which later cleanup,
+   retries and `linkget clean` respect. An interruption can therefore only leave
+   extra files. Once a save is verified, LinkGet does not track later changes to it.
+   Logs, metadata, subtitles, partial transfers, `.DS_Store` and Live Photo
+   helper files do not count as content. A Photos receipt also lists the files that were in the stage but not
+   being saved, such as the full video of a clip; they do not count while unchanged.
+   A normal save checks earlier stages of the item, and protects a stage whose
+   recorded files were edited. `recover --verify` reads every stage, including the
+   imported one, and counts only Photos copies that exist now. It checks them again
+   before each deletion. A newer download stays protected even after a folder save,
+   and so does a stage that cannot be read. Receipts from v0.4.1 and earlier list
+   less, so verifying one can keep extra files that are then safe to delete by hand.
+   Files that external tools add during a normal save are kept, and only an
+   explicit `linkget clean` removes them.
+7. Recovery never deletes stage files directly; `staging.cleanup` does, after
+   checking other tasks' folders and every recorded saved file. A Photos receipt
+   names the stage it came from. If some of the item's download is not
+   saved, verification leaves the item unfinished and prints the next command. An X Article link removes its temporary stage only if that holds
+   nothing but LinkGet's log and empty folders.
 
 `FileProof` is immutable. `created=False` remains false when serialized or passed
 through `FileList`; reading a file successfully cannot promote it to true. The

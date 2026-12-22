@@ -113,7 +113,7 @@ class SetupGuidesCatalogTests(unittest.TestCase):
         self.assertIn("Mega", pan_en)
 
         menubar_en = og.render_setup_guide_text("menubar", lang="en")
-        self.assertIn("/Applications/LinkGetMenuBar.app", menubar_en)
+        self.assertIn("linkget install-menubar", menubar_en)
         self.assertIn("Notifications", menubar_en)
 
     def test_topic_aliases_and_unknown_topic(self):
@@ -767,7 +767,7 @@ class HumanErrorDoctorTests(unittest.TestCase):
         self.assertEqual(diag_x.suggested_command, "linkget auth x")
 
         diag_pan = og.explain_error_for_human("PanBinaryNotFoundError: linkget-pan not found", lang="en")
-        self.assertEqual(diag_pan.suggested_command, "linkget pan build")
+        self.assertEqual(diag_pan.suggested_command, og.pan_client.helper_setup_command())
 
     def test_secret_redaction_never_leaks_credentials_or_tokens(self):
         secrets = [

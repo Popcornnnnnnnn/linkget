@@ -9,7 +9,16 @@ brew install Popcornnnnnnnn/tap/linkget
 linkget
 ```
 
-The tap currently distributes the `0.4.1` stable release. It installs Python, gallery-dl, yt-dlp, ffmpeg and Deno as dependencies. Deno runs YouTube's JavaScript challenges. Homebrew may ask you to confirm trust in this third-party formula. After installation, `linkget` is available on PATH; follow Homebrew's shellenv instructions if `brew` itself is not on PATH.
+The tap currently distributes the `0.5.0` stable release. It installs Python, gallery-dl, yt-dlp, ffmpeg, ExifTool, cryptography and Deno as dependencies, plus `linkget-pan`, the helper for cloud drives, torrents and Telegram. Deno runs YouTube's JavaScript challenges. Homebrew may ask you to confirm trust in this third-party formula. After installation, `linkget` is available on PATH; follow Homebrew's shellenv instructions if `brew` itself is not on PATH.
+
+To add the macOS app (Apple Silicon, macOS 13 or later):
+
+```sh
+linkget install-menubar
+open ~/Applications/LinkGet.app
+```
+
+This downloads the app of the same version from the GitHub release and checks its SHA-256 and signature. It never replaces an existing app: after an upgrade, move the old `LinkGet.app` to the Trash and run the command again. The app is signed ad hoc and is not notarized. If you download the DMG or ZIP in a browser instead, macOS blocks the first launch until you allow it in System Settings > Privacy & Security.
 
 To update linkget and its download engines:
 
@@ -27,6 +36,7 @@ To uninstall:
 ```sh
 linkget logout all     # optional: remove saved website sessions first
 brew uninstall linkget
+# if you installed the app, also move ~/Applications/LinkGet.app to the Trash
 ```
 
 Homebrew may also remove dependencies installed only for this tool when no other installed package needs them. Dependencies explicitly installed by you, or still required elsewhere, are preserved. Inspect unused dependencies with `brew autoremove --dry-run`; `brew autoremove` removes them. It applies to all unused Homebrew dependencies, not just linkget.
@@ -54,8 +64,8 @@ Successful imports can retain additional originals when creation evidence or exc
 The GitHub release includes a wheel. Use an isolated installer:
 
 ```sh
-uv tool install ./linkget-0.4.1-py3-none-any.whl
-# or: pipx install ./linkget-0.4.1-py3-none-any.whl
+uv tool install ./linkget-0.5.0-py3-none-any.whl
+# or: pipx install ./linkget-0.5.0-py3-none-any.whl
 ```
 
 This installs linkget but not its external download engines. On macOS:
@@ -64,6 +74,8 @@ This installs linkget but not its external download engines. On macOS:
 brew install gallery-dl yt-dlp ffmpeg deno
 linkget doctor
 ```
+
+`linkget install-menubar` adds the macOS app here too. The app includes `linkget-pan`; the wheel does not. On an Intel Mac, use the Homebrew package to get `linkget-pan`.
 
 Uninstall with the same installer (`uv tool uninstall linkget` or `pipx uninstall linkget`). Avoid keeping both a Homebrew and a uv/pipx installation on PATH: use `which -a linkget` to see which command is running.
 

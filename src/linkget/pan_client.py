@@ -15,11 +15,13 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import platform
 import queue
 import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
@@ -639,6 +641,13 @@ def default_pan_binary_cache_path() -> Path:
     return base / "linkget-pan"
 
 
+def helper_setup_command() -> str:
+    """The command that adds linkget-pan to this install. The release app includes it but needs Apple Silicon."""
+    if (default_pan_engine_source_dir() / "go.mod").is_file():
+        return "linkget pan build"
+    return "linkget install-menubar" if platform.machine() == "arm64" else "brew install Popcornnnnnnnn/tap/linkget"
+
+
 PAN_ENGINE_BUILD_TAGS = "nowebtorrent,purego_utp,nosqlite"
 
 
@@ -650,7 +659,8 @@ def build_pan_engine(
     """Compile the `linkget-pan` Go binary into output_path atomically (zero CGO)."""
     src = Path(source_dir) if source_dir is not None else default_pan_engine_source_dir()
     if not (src / "go.mod").is_file():
-        raise PanBinaryNotFoundError(f"pan-engine go.mod not found under {src}")
+        raise PanBinaryNotFoundError(
+            f"No pan-engine source to build in {src}. Run `{helper_setup_command()}` instead.")
     go_bin = shutil.which("go")
     if not go_bin:
         raise PanBinaryNotFoundError("go toolchain not found in PATH")
@@ -718,7 +728,7 @@ def locate_pan_binary(
         return build_pan_engine(source_dir=source_dir)
 
     raise PanBinaryNotFoundError(
-        "linkget-pan binary not found (set LINKGET_PAN_BIN, pass binary_path, or enable auto_build=True)"
+        f"linkget-pan binary not found; run `{helper_setup_command()}` or set LINKGET_PAN_BIN"
     )
 
 

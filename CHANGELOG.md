@@ -4,6 +4,35 @@
 
 - Nothing yet.
 
+## 0.5.0 (2026-12-22)
+
+### Files are kept safe
+
+- Never delete or overwrite the only copy of a download while re-downloading, retrying, recovering or cleaning up. Files that were not saved elsewhere, that other tasks still need, or that cannot be read are kept (#57).
+- Report a Photos import whose managed copy is not verified yet, and finish it with `linkget recover TASK --verify` without downloading or importing again (#42).
+
+### macOS app
+
+- Add LinkGet.app for Apple Silicon: a menu bar panel for quick saves and a main window with Inbox, a cover library, accounts and settings (#50, #52).
+- `linkget install-menubar` also works for Homebrew and wheel installs. It downloads the app of the same version from GitHub, checks its SHA-256 and signature, and never replaces an existing app.
+
+### Cloud drives, torrents and Telegram
+
+- Add the `linkget-pan` helper for Baidu Netdisk, Quark, 123Pan, Mega, PikPak, Thunder links, torrents and magnets (no uploading), and read-only Telegram channels. Homebrew now installs it (#50).
+
+### More sources and tools
+
+- Add WeChat Channels, live recording, playlists, a web media sniffer, danmaku and comments, quality selection, a searchable library, Google Drive backup, a terminal interface and guided setup (#50).
+- Expand `linkget mcp` to 20 tools (#50).
+- Encrypt cloud drive and Telegram logins with a key in the macOS Keychain. Website login copies stay in files only your user can read; `linkget auth --encrypt-sessions` encrypts those too (#50).
+- Save media from the post an X status quotes, and show measured download progress in the terminal and Raycast (#46).
+
+### Faster and more reliable
+
+- Save X Articles to Photos several times faster, as a single image even for long articles (#43).
+- Avoid Photos import timeouts on large libraries, and offer recovery actions in Raycast (#49).
+- Support BrowserOS neo 0.0.104 page reading (#45), classify more site errors, and warn in `linkget doctor` when several versions are installed (#51).
+
 ## 0.4.1 (2026-11-30)
 
 - Save Auto-detected articles with Live Photos enabled, including X Articles discovered after opening a status link (#40).

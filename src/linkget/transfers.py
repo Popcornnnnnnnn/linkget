@@ -267,6 +267,17 @@ def open_verified(path):
         yield stream
 
 
+def start_outputs():
+    """Begin a new save. Files from earlier saves stay protected but are not re-verified."""
+    current = jobs.current()
+    if current:
+        journal, index = current
+        with journal.mutex:
+            row = journal.data['items'][index - 1]
+            earlier = {str(path): {'path': str(path)} for path in staging.saved_paths(row)}
+            journal.update(index, destination_files=[], earlier_destination_files=list(earlier.values()))
+
+
 def record_outputs(proofs):
     proofs = list(proofs)
     for proof in proofs:
