@@ -3526,6 +3526,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                 summary = f"{saved_description(saved)} · {format_size(sum(path.stat().st_size for path in saved))}"
             else:
                 summary = "No new files"
+            library_cover = None if audio_mode else commands_wave2.capture_library_cover(files, media_records, find_tool)
             staging.remember(stage, journal.data["items"][index - 1].get("stage_identity") if current else None)
             staging.cleanup(status, folder)
             stage = None
@@ -3559,6 +3560,7 @@ def download(args, setup_results, records=None, media_consumer=None):
         commands_wave2.record_download_best_effort(
             url,
             local_paths=lib_paths,
+            cover=library_cover,
             media_id=str(lib_meta.get("id")) if lib_meta.get("id") is not None else None,
             site=site,
             media_type="audio" if audio_mode else ("photo" if photo_mode else "video"),

@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+import tempfile
 from typing import Any, Iterable, Sequence
 
 
@@ -102,6 +104,7 @@ class LibraryItem:
     created_at: str
     updated_at: str
     downloaded_at: str | None
+    cover_path: str | None = None
 
     @property
     def effective_title(self) -> str:
@@ -121,6 +124,7 @@ class LibraryItem:
             "status": self.status,
             "folder_id": self.folder_id,
             "folder_name": self.folder_name,
+            "cover_path": self.cover_path,
             "local_paths": list(self.local_paths),
             "duration_seconds": self.duration_seconds,
             "filesize_bytes": self.filesize_bytes,
@@ -285,6 +289,7 @@ class LibraryDB:
             status=str(row["status"]),
             folder_id=int(row["folder_id"]) if row["folder_id"] is not None else None,
             folder_name=row["folder_name"],
+            cover_path=self._existing_cover(row["canonical_url"]),
             local_paths=paths,
             duration_seconds=float(row["duration_seconds"]) if row["duration_seconds"] is not None else None,
             filesize_bytes=int(row["filesize_bytes"]) if row["filesize_bytes"] is not None else None,
@@ -296,6 +301,46 @@ class LibraryDB:
             updated_at=str(row["updated_at"]),
             downloaded_at=row["downloaded_at"],
         )
+
+    def _cover_path(self, url: str) -> Path:
+        key = hashlib.sha256(url.encode()).hexdigest()
+        return self.db_path.parent / "covers" / f"{key}.jpg"
+
+    def _existing_cover(self, url: str) -> str | None:
+        path = self._cover_path(url)
+        try:
+            if not path.parent.is_symlink() and not path.is_symlink() and path.is_file():
+                return str(path)
+        except OSError:
+            pass
+        return None
+
+    def store_cover(self, item: LibraryItem, jpeg: bytes) -> None:
+        path = self._cover_path(item.canonical_url)
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        if path.parent.is_symlink():
+            return
+        path.parent.chmod(0o700)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            try:
+                tmp.write(jpeg)
+                tmp.close()
+                os.replace(tmp.name, path)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+
+    def delete_item(self, item_id: int) -> bool:
+        """Delete only the library entry and its derived cache, never user files."""
+        with self._conn:
+            row = self._fetch_item_row(item_id)
+            if row is None:
+                return False
+            self._conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+            self._sync_fts_row(item_id)
+            cover = self._existing_cover(row["canonical_url"])
+            if cover:
+                Path(cover).unlink(missing_ok=True)
+        return True
 
     def _fetch_item_row(self, item_id: int) -> sqlite3.Row | None:
         return self._conn.execute(

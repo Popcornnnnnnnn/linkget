@@ -104,6 +104,7 @@ def _summarize_ytdlp_info(info, audio_only=False):
             if formats else []
         )
     ]
+    thumbnail = audio_mod._thumbnail_url(info)
     return {
         "title": audio_mod._clean_text(info.get("track") or info.get("title") or info.get("fulltitle") or "") or None,
         "artist": artist,
@@ -115,7 +116,8 @@ def _summarize_ytdlp_info(info, audio_only=False):
         "formats_summary": " · ".join(summary) if summary else None,
         "formats": formats_table,
         "subtitles_available": sub_langs,
-        "thumbnail_available": bool(audio_mod._thumbnail_url(info)),
+        "thumbnail_url": thumbnail or None,
+        "thumbnail_available": bool(thumbnail),
     }
 
 
