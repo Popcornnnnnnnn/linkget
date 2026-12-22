@@ -96,35 +96,49 @@ def remove_verified(records, root, *, protect_shared=False, removed_paths=None, 
     return removed
 
 
-def _verified_content(journal, row, files):
-    """Compare a verified Photos receipt with what the item has downloaded.
+def _audio_only(ready):
+    evidence = (ready or {}).get("evidence", {})
+    media = evidence.get("files", [])
+    return evidence.get("audio_mode") is True or (
+        bool(media) and all(record.get("kind") == "audio" for record in media))
 
-    Returns the SHA-256 values Photos now holds, the [path, identity] of the
-    stage they came from (None for older receipts, which do not name it), and whether
-    the item also has a newer download that is not saved yet.
+
+def _protect_unverified(journal, row, files):
+    """Protect downloads that a verified Photos receipt does not account for.
+
+    Only files that exist now count as saved: the copies Photos just verified and
+    this item's other recorded saves. Returns whether the item still has a
+    download to save.
     """
     generation = row["receipt"].get("generation") or {}
-    origin = [generation["stage"], generation["stage_identity"]] if generation.get("stage") else None
-    saved = {files.proof(path).sha256 for path in files} | set(generation.get("source_hashes", ()))
+    saved = {files.proof(path).sha256 for path in files} | staging.saved_content(row)
     ready, stage = row.get("ready"), Path(row.get("stage") or "")
-    if not ready:
-        progress = (row.get("media_progress") or {}).get("items", [])
-        return saved, origin, row["status"] != "completed" and any(
-            item.get("state") == "complete" and item.get("sha256") not in saved for item in progress)
-    try:
-        if not stage.name.startswith("linkget-") or stage.is_symlink() or not stage.is_dir():
-            raise ValueError("The staging folder changed; retained files have been kept.")
-        ready_files = jobs.verified_files(ready["files"], stage)
-        pairs = [jobs.verified_files(pair, stage) for pair in ready.get("prepared", [])]
-    except (OSError, ValueError, RuntimeError) as error:
-        raise ValueError(f"{error} Use linkget retry {journal.identifier} --redownload.") from error
-    hashes = {path.name: ready_files.proof(path).sha256 for path in ready_files}
-    for names, pair in zip(ready.get("live_pairs", []), pairs):
-        # Photos holds the paired version instead of these two source files.
-        if all(pair.proof(path).sha256 in saved for path in pair):
-            saved |= {hashes[name] for name in names}
-    same_stage = origin is None or origin == [str(stage.resolve()), staging.identity(stage)]
-    return saved, origin, not same_stage or not set(hashes.values()) <= saved
+    if ready:
+        try:
+            if not stage.name.startswith("linkget-") or stage.is_symlink() or not stage.is_dir():
+                raise ValueError("The staging folder changed; retained files have been kept.")
+            ready_files = jobs.verified_files(ready["files"], stage)
+            prepared = [jobs.verified_files(pair, stage) for pair in ready.get("prepared", [])]
+        except (OSError, ValueError, RuntimeError) as error:
+            raise ValueError(f"{error} Use linkget retry {journal.identifier} --redownload.") from error
+        hashes = {path.name: ready_files.proof(path).sha256 for path in ready_files}
+        for names, pair in zip(ready.get("live_pairs", []), prepared):
+            # Photos holds the paired version instead of these two source files.
+            if all(pair.proof(path).sha256 in saved for path in pair):
+                saved |= {hashes[name] for name in names}
+    origin = generation.get("stage")
+    intermediate = {}
+    if origin:
+        # Such as the full video of a clip: made by LinkGet, but never meant to be saved.
+        made = (row.get("stage_snapshots", {}).get(origin) or {}).get("files", {})
+        intermediate[origin] = set(made.values()) - set(generation["source_hashes"])
+    unsaved = staging.protect_unsaved(saved, observed=True, intermediate=intermediate)
+    if ready:
+        same_stage = not origin or [origin, generation["stage_identity"]] == [str(stage.resolve()), staging.identity(stage)]
+        return not same_stage or not set(hashes.values()) <= saved
+    progress = (row.get("media_progress") or {}).get("items", [])
+    return row["status"] != "completed" and (stage in unsaved or any(
+        item.get("state") == "complete" and item.get("sha256") not in saved for item in progress))
 
 
 def restore(journal, args, status, save_folder, import_photos, claimed=False, indices=None,
@@ -147,12 +161,8 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                 with jobs.item(journal, index):
                     staging.remember_earlier(status)
                     if args.verify:
-                        ready_ev = (row.get("ready") or {}).get("evidence", {})
-                        media = ready_ev.get("files", [])
                         receipt = row.get("receipt")
-                        if getattr(args, "audio", False) or not receipt and (
-                                ready_ev.get("audio_mode") is True
-                                or (bool(media) and all(record.get("kind") == "audio" for record in media))):
+                        if getattr(args, "audio", False) or not receipt and _audio_only(row.get("ready")):
                             raise ValueError("--verify applies to Photos imports only, not audio files.")
                         if not receipt or not receipt.get("identifiers"):
                             raise ValueError("No Photos import identifiers; use recover without --verify to save again.")
@@ -162,8 +172,7 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                         managed = verify_library_copies(files, receipt["identifiers"])
                         if not isinstance(managed, ownership.FileList):
                             raise RuntimeError('Managed copy verification supplied no file evidence; originals were kept.')
-                        saved, origin, newer = _verified_content(journal, row, files)
-                        staging.protect_unsaved(saved, observed=True, origin=origin)
+                        unfinished = _protect_unverified(journal, row, files)
                         transfers.start_outputs()
                         transfers.record_outputs(managed.proofs.values())
                         with originals_lock():
@@ -186,14 +195,16 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                         cleanup_folder = args.folder
                         entry.update(verified=True, removed_staged=removed,
                                      destination=str(cleanup_folder) if cleanup_folder else "Photos")
-                        if newer:
-                            # This receipt says nothing about the newer download: keep the item open.
+                        if unfinished:
+                            # The receipt does not cover the whole download: keep the item open.
                             if current_receipt and not any(Path(item["path"]).exists() for item in current_receipt["staged"]):
                                 jobs.record(receipt=None)
                             option = f" --item {index}" if len(journal.data["items"]) > 1 else ""
+                            if _audio_only(row.get("ready")) and not row.get("destination_folder"):
+                                option += " --folder PATH"
                             next_step = (f"linkget recover {journal.identifier}{option}" if row.get("ready")
                                          else f"linkget retry {journal.identifier}")
-                            status("Kept", f"Item {index} · a newer download is not saved yet", "33")
+                            status("Kept", f"Item {index} · some downloaded content is not saved yet", "33")
                             status("Next", next_step)
                             entry.update(status=row["status"], next_step=next_step)
                             continue
@@ -207,8 +218,7 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                         douyin = (evidence.get('site') == 'Douyin'
                                   or source.hostname in {'douyin.com', 'www.douyin.com', 'v.douyin.com'})
                         media = evidence.get('files', [])
-                        saved_audio = (evidence.get("audio_mode") is True
-                                       or (bool(media) and all(record.get("kind") == "audio" for record in media)))
+                        saved_audio = _audio_only(ready)
                         if getattr(args, "audio", False) and not saved_audio:
                             raise ValueError("The retained download is not audio; use linkget retry TASK --redownload --audio.")
                         is_audio_item = saved_audio

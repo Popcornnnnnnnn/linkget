@@ -30,18 +30,22 @@ read as new permission to trust or delete its current pathname.
    hash-only receipts may authorize a checked copy, but cannot acquire deletion
    authority during recovery. Explicit `--redownload` protects old stages before
    discarding their plan, including when no ordinary retry was attempted first.
-6. A temporary stage is removed only when all of its content is saved elsewhere.
+6. A temporary stage is removed only when its content is saved elsewhere.
    Before deleting anything, `staging.protect_unsaved` compares SHA-256 values and
    persists every stage that fails in `protected_stages`, which later cleanup,
    retries and `linkget clean` respect. An interruption can therefore only leave
    extra files. Logs, metadata, subtitles and partial transfers do not count as
-   content. A normal save checks earlier stages of the item. `recover --verify`
-   checks the current stage too, against the files Photos holds.
+   content, nor do unchanged files LinkGet made only to produce the saved ones,
+   such as the full video of a clip. A normal save checks earlier stages of the
+   item, and protects a stage whose recorded files were edited. `recover --verify`
+   reads every stage, including the imported one, and counts only files that exist
+   now: the copies Photos just verified and the item's other recorded saves.
+   Files that external tools add during a normal save are kept, and only an
+   explicit `linkget clean` removes them.
 7. Recovery never deletes stage files directly; `staging.cleanup` does, after
    checking other tasks' folders and every recorded saved file. A Photos receipt
-   names the stage it came from. If the item has a newer download that is not
-   saved, verifying the older receipt leaves the item unfinished and prints the
-   next command. An X Article link removes its temporary stage only if that holds
+   names the stage it came from. If some of the item's download is not
+   saved, verification leaves the item unfinished and prints the next command. An X Article link removes its temporary stage only if that holds
    nothing but LinkGet's log and empty folders.
 
 `FileProof` is immutable. `created=False` remains false when serialized or passed

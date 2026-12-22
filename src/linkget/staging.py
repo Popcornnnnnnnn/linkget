@@ -138,13 +138,26 @@ def saved_paths(item):
     return [Path(entry["path"]) for entry in records]
 
 
-def protect_unsaved(saved, *, observed=False, origin=None):
+def saved_content(row):
+    """Hashes of what the recorded saved files hold right now."""
+    found = set()
+    for path in saved_paths(row):
+        try:
+            if path.is_file() and not path.is_symlink():
+                found.add(jobs.digest(path, fresh=True))
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return found
+
+
+def protect_unsaved(saved, *, observed=False, intermediate=None):
     """Protect every stage holding content that is not in `saved` (SHA-256 values).
 
     Call this before deleting anything: an interruption can then only leave
     extra files behind. The default checks earlier stages against their creation
-    records. `observed` also checks the current stage and reads what is on disk,
-    except for `origin`, the [path, identity] of the stage `saved` came from.
+    records. `observed` also checks the current stage and reads what is on disk.
+    `intermediate` maps a stage to hashes of files LinkGet made there only to
+    produce the saved ones. Returns the stages that hold unsaved content.
     """
     journal, index = jobs.current()
     row = journal.data["items"][index - 1]
@@ -154,8 +167,6 @@ def protect_unsaved(saved, *, observed=False, origin=None):
         if root.is_symlink() or not root.is_dir():
             continue
         if observed:
-            if [str(root.resolve()), identity(root)] == origin:
-                continue
             try:
                 files = _inventory(root)[0]
             except (OSError, ValueError, RuntimeError):
@@ -166,7 +177,8 @@ def protect_unsaved(saved, *, observed=False, origin=None):
                 continue
             # Without a creation record, cleanup keeps the stage anyway.
             files = (row.get("stage_snapshots", {}).get(str(root.resolve())) or {}).get("files", {})
-        if any(checksum not in saved and Path(name).suffix.lower() not in SIDECARS
+        known = saved | (intermediate or {}).get(str(root.resolve()), set())
+        if any(checksum not in known and Path(name).suffix.lower() not in SIDECARS
                for name, checksum in files.items()):
             unsaved.append(root)
     if unsaved:
@@ -175,6 +187,7 @@ def protect_unsaved(saved, *, observed=False, origin=None):
         else:
             from transfers import protect
         protect(unsaved)
+    return unsaved
 
 
 def _current_content(row):
@@ -275,14 +288,15 @@ def cleanup(status, folder=None, *, photos_verified=False):
     if current is None:
         return
     if __package__:
-        from .transfers import verify_outputs
+        from .transfers import protect, verify_outputs
     else:
-        from transfers import verify_outputs
+        from transfers import protect, verify_outputs
     verify_outputs()
     journal, index = current
     row = journal.data["items"][index - 1]
     try:
-        protect_unsaved(_current_content(row))
+        saved = _current_content(row)
+        protect_unsaved(saved)
     except (ValueError, TypeError, AttributeError):
         status("Files kept", "The temporary cleanup record is invalid", "33")
         return
@@ -334,6 +348,9 @@ def cleanup(status, folder=None, *, photos_verified=False):
                     or any(record["files"].get(name) != checksum for name, checksum in files.items())
                     or any(name not in allowed_directories or directory_ids.get(name) != identity(root/name)
                            for name in directories)):
+                if any(name in record["files"] and record["files"][name] != checksum and checksum not in saved
+                       and Path(name).suffix.lower() not in SIDECARS for name, checksum in files.items()):
+                    protect([root])
                 raise ValueError("The temporary folder contains changed or newly added files")
             if identity(root) != record["identity"]:
                 raise ValueError("The temporary folder was replaced")

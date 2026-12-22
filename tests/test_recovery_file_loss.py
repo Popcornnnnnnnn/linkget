@@ -941,10 +941,187 @@ class RecoveryFileLossTests(unittest.TestCase):
                     self.managed.write_bytes(CONTENT_A)
                     code, out, err = self._run_cli("recover", task_id, "--verify")
                     self.assertEqual(code, 0, out + err)
-                    self.assertNotIn("newer download", out + err)
+                    self.assertNotIn("not saved yet", out + err)
                     self.assertEqual(self._read_item(task_id)["status"], "completed")
                 finally:
                     patcher.stop()
+
+
+    def _photos_task(self, payloads, *, legacy=False):
+        """Import images whose managed copies appear only after the import."""
+        def serve(req, **kwargs):
+            if req.full_url != URL:
+                return Response(payloads[int(req.full_url[-1])])
+            images = [{"fileId": f"notes/{number}"} for number in range(len(payloads))]
+            note = {"noteId": NOTE, "type": "normal", "imageList": images}
+            return Response(("window.__INITIAL_STATE__=" + json.dumps(
+                {"note": {"noteDetailMap": {NOTE: {"note": note}}}})).encode())
+
+        self._reset_app()
+        assets = [ASSET_ID[:-1] + str(number) for number in range(len(payloads))]
+        managed = [self.managed.with_name(asset + ".png") for asset in assets]
+        for path in managed:
+            path.unlink(missing_ok=True)
+        imported = (len(payloads), 0, list(range(1, len(payloads) + 1)), [asset + "/L0/001" for asset in assets])
+        with patch.object(xiaohongshu, "build_opener") as opener, \
+                patch.object(destinations, "_run_photos_importer", return_value=imported):
+            opener.return_value.open.side_effect = serve
+            self._run_cli(URL, "--photos", "--browser", "none")
+        journal = jobs.all_journals()[0]
+        if legacy:
+            journal.data["items"][0]["receipt"].pop("generation")
+            journal.write()
+        for path, payload in zip(managed, payloads):
+            path.write_bytes(payload)
+        return journal.identifier, managed
+
+    def _verify_until_second_original_fails(self, task_id):
+        remove, calls = ownership.FileProof.remove, []
+
+        def fail_second(proof):
+            calls.append(proof)
+            if len(calls) == 2:
+                raise PermissionError("simulated")
+            return remove(proof)
+
+        with patch.object(ownership.FileProof, "remove", fail_second):
+            code, out, err = self._run_cli("recover", task_id, "--verify")
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(len(self._read_item(task_id)["receipt"]["files"]), 1)
+
+    def test_resumed_verify_checks_photos_copies_verified_earlier(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                task_id, managed = self._photos_task([CONTENT_A, CONTENT_B], legacy=legacy)
+                row = self._read_item(task_id)
+                stage = Path(row["stage"])
+                self._verify_until_second_original_fails(task_id)
+                managed[0].write_bytes(b"replaced")
+                code, out, err = self._run_cli("recover", task_id, "--verify")
+                self.assertEqual(code, 0, out + err)
+                self.assertIn(f"linkget recover {task_id}", out + err)
+                self.assertNotEqual(self._read_item(task_id)["status"], "completed")
+                self._run_cli("clean", "--apply", "--older-than", "0s", "--json")
+                self.assertEqual({path.read_bytes() for path in (stage / "media").iterdir()}, {CONTENT_A, CONTENT_B})
+                folder = self.root / f"again-{legacy}"
+                code, out, err = self._run_cli("recover", task_id, "--folder", str(folder))
+                self.assertEqual(code, 0, out + err)
+                self.assertEqual({path.read_bytes() for path in folder.iterdir()}, {CONTENT_A, CONTENT_B})
+
+    def test_resumed_verify_completes_when_every_photos_copy_is_intact(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                task_id, managed = self._photos_task([CONTENT_A, CONTENT_B], legacy=legacy)
+                stage = Path(self._read_item(task_id)["stage"])
+                self._verify_until_second_original_fails(task_id)
+                code, out, err = self._run_cli("recover", task_id, "--verify")
+                self.assertEqual(code, 0, out + err)
+                row = self._read_item(task_id)
+                self.assertEqual((row["status"], row["receipt"]), ("completed", None))
+                self.assertFalse(stage.exists())
+                self.assertEqual([path.read_bytes() for path in managed], [CONTENT_A, CONTENT_B])
+
+    def test_verify_protects_files_added_to_the_imported_stage(self):
+        task_id, _ = self._photos_task([CONTENT_A])
+        added = Path(self._read_item(task_id)["stage"]) / "media" / "extra.png"
+        added.write_bytes(CONTENT_B)
+        code, out, err = self._run_cli("recover", task_id, "--verify")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self._read_item(task_id)["status"], "completed")
+        self._clean_refuses_stage(added.parent.parent, expected_reason="protected_stage")
+        self.assertEqual(added.read_bytes(), CONTENT_B)
+
+    def test_verify_after_folder_recovery_protects_an_edited_stage_file(self):
+        task_id, _ = self._photos_task([CONTENT_A])
+        code, out, err = self._run_cli("recover", task_id, "--folder", str(self.root / "saved"))
+        self.assertEqual(code, 0, out + err)
+        edited = next((Path(self._read_item(task_id)["stage"]) / "media").iterdir())
+        edited.write_bytes(CONTENT_B)
+        code, out, err = self._run_cli("recover", task_id, "--verify")
+        self.assertEqual(code, 0, out + err)
+        self._clean_refuses_stage(edited.parent.parent, expected_reason="protected_stage")
+        self.assertEqual(edited.read_bytes(), CONTENT_B)
+
+    def test_verify_keeps_an_item_open_when_its_later_download_was_rejected(self):
+        for audio in (False, True):
+            with self.subTest(audio=audio):
+                task_id, _ = self._photos_task([CONTENT_A])
+                later = Path(tempfile.mkdtemp(prefix="linkget-"))
+                (later / "media").mkdir()
+                content = later / "media" / ("later.m4a" if audio else "later.png")
+                content.write_bytes(CONTENT_B)
+                journal = jobs.Journal.load(task_id)
+                row = journal.data["items"][0]
+                ready = {"files": jobs.snapshot([content]), "live_pairs": [], "prepared": [],
+                         "evidence": {"audio_mode": True}} if audio else None
+                row.update(previous_stages=[row["stage"]], stage=str(later),
+                           stage_identity=staging.identity(later), ready=ready, media_progress=None)
+                journal.write()
+                code, out, err = self._run_cli("recover", task_id, "--verify")
+                self.assertEqual(code, 0, out + err)
+                expected = f"linkget recover {task_id} --folder PATH" if audio else f"linkget retry {task_id}"
+                self.assertIn(expected, " ".join((out + err).split()))
+                self.assertNotEqual(self._read_item(task_id)["status"], "completed")
+                self.assertEqual(content.read_bytes(), CONTENT_B)
+
+    def test_verify_does_not_protect_the_unclipped_download(self):
+        task_id, _ = self._photos_task([CONTENT_A])
+        stage = Path(self._read_item(task_id)["stage"])
+        source = self.root / "full.mp4"
+        source.write_bytes(b"full length")
+        with jobs.item(jobs.Journal.load(task_id), 1):
+            proof = ownership.copy(ownership.FileProof.observe(source), stage / "media" / "full.mp4")
+            ownership.register_created([proof])
+            jobs.record(stage_snapshots={})  # A real clip source exists before the first record.
+        code, out, err = self._run_cli("recover", task_id, "--verify")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self._read_item(task_id)["status"], "completed")
+        self.assertFalse(stage.exists())
+
+    def test_verify_of_live_photos_accepts_the_pair_for_its_source_files(self):
+        motion = b"\x00\x00\x00\x18ftypmp42" + b"generated motion fixture" * 8
+        page = self.root / "live-page.json"
+        page.write_text(json.dumps({"aweme_id": "123", "images": [{
+            "url_list": ["https://cdn.example/still"],
+            "video": {"width": 16, "height": 16, "play_addr": {"url_list": ["https://cdn.example/motion"]}}}]}))
+
+        def pair(files, live_pairs, directory):
+            directory.mkdir()
+            paths = [directory / "linkget-live-test.png", directory / "linkget-live-test.mov"]
+            for path, payload in zip(paths, (CONTENT_A, motion)):
+                path.write_bytes(payload + b"paired")
+            return [ownership.FileList(paths, [ownership.FileProof.observe(path) for path in paths])]
+
+        def inspect(files, variants=None):
+            return [{"file": path.name, "kind": "video" if path.suffix == ".mp4" else "image",
+                     "probe_ok": True, "source": "original"} for path in files]
+
+        def serve(req, **kwargs):
+            if req.full_url.endswith("/motion"):
+                return Response(motion)
+            return Response(CONTENT_A)
+
+        copies = [self.managed, self.managed.with_suffix(".mov")]
+        copies[1].unlink(missing_ok=True)
+        arguments = ("--page-data", str(page), "--browser", "none")
+        with patch.object(douyin, "build_opener") as opener, patch.object(preflight, "destination"), \
+                patch.object(cli, "prepare_pairs", side_effect=pair), \
+                patch.object(cli, "inspect_files", side_effect=inspect), \
+                patch.object(destinations, "_run_photos_importer",
+                             return_value=(2, 0, [1, 2], [PHOTOS_ID, PHOTOS_ID])):
+            opener.return_value.open.side_effect = serve
+            code, out, err = self._run_cli(
+                "https://www.douyin.com/note/123", *arguments, "--photos", "--live-photos")
+            task_id = jobs.all_journals()[0].identifier
+            imported = self._read_item(task_id)
+            self.assertEqual(len(imported["receipt"]["files"]), 2, out + err)
+        for path, payload in zip(copies, (CONTENT_A, motion)):
+            path.write_bytes(payload + b"paired")
+        code, out, err = self._run_cli("recover", task_id, "--verify")
+        self.assertEqual(code, 0, out + err)
+        row = self._read_item(task_id)
+        self.assertNotIn(imported["stage"], row.get("protected_stages", []))
+        self.assertEqual(row["status"], "completed")
 
 
 if __name__ == "__main__":
