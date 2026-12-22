@@ -337,7 +337,7 @@ def build_bundle(
         "CFBundleName": "LinkGet",
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": VERSION,
-        "CFBundleVersion": VERSION,
+        "CFBundleVersion": str(sum(int(part) * scale for part, scale in zip(VERSION.split("."), (10000, 100, 1)))),
         "LSMinimumSystemVersion": "13.0",
         "LSUIElement": True,
         "NSHighResolutionCapable": True,

@@ -22,7 +22,12 @@ else:
     from version import VERSION
 
 RELEASE_APP_ZIP = "LinkGet-macOS-arm64.app.zip"
-RELEASE_APP_SIGNER = '=anchor apple generic and certificate leaf[subject.OU] = "R26X7B8XDT"'
+RELEASE_TEAM_ID = "R26X7B8XDT"
+# LinkGet.app signed with this team's Developer ID Application certificate, issued by Apple.
+RELEASE_APP_SIGNER = (
+    '=identifier "com.popcorn.linkget.menubar" and anchor apple generic'
+    " and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    f' and certificate leaf[subject.OU] = "{RELEASE_TEAM_ID}"')
 
 ONBOARDING_COMMANDS = frozenset({"setup", "guide", "install-menubar"})
 

@@ -74,7 +74,7 @@ jobs:
       - name: Run Swift unit tests
         working-directory: macos/MenuBar
         run: swift test
-      - name: Build LinkGet.app (the release app is signed by scripts/publish_app.sh)
+      - name: Build LinkGet.app (the release app is signed by scripts/publish_app.py)
         shell: bash
         run: |
           mkdir -p release-macos
@@ -105,5 +105,9 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         shell: bash
         run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "::error::$TAG_NAME already has a release. Delete the draft first to build it again."
+            exit 1
+          fi
           gh release create "$TAG_NAME" release-all/* --draft --verify-tag \
             --title "LinkGet $TAG_NAME" --notes "Waiting for the signed macOS app."

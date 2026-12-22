@@ -9,7 +9,7 @@ brew install Popcornnnnnnnn/tap/linkget
 linkget
 ```
 
-The tap currently distributes the `0.5.1` stable release. It installs Python, gallery-dl, yt-dlp, ffmpeg, ExifTool, cryptography and Deno as dependencies, plus `linkget-pan`, the helper for cloud drives, torrents and Telegram. Deno runs YouTube's JavaScript challenges. Homebrew may ask you to confirm trust in this third-party formula. After installation, `linkget` is available on PATH; follow Homebrew's shellenv instructions if `brew` itself is not on PATH.
+The tap distributes the latest stable release. It installs Python, gallery-dl, yt-dlp, ffmpeg, ExifTool, cryptography and Deno as dependencies, plus `linkget-pan`, the helper for cloud drives, torrents and Telegram. Deno runs YouTube's JavaScript challenges. Homebrew may ask you to confirm trust in this third-party formula. After installation, `linkget` is available on PATH; follow Homebrew's shellenv instructions if `brew` itself is not on PATH.
 
 To add the macOS app (Apple Silicon, macOS 13 or later):
 
@@ -64,8 +64,8 @@ Successful imports can retain additional originals when creation evidence or exc
 The GitHub release includes a wheel. Use an isolated installer:
 
 ```sh
-uv tool install ./linkget-0.5.1-py3-none-any.whl
-# or: pipx install ./linkget-0.5.1-py3-none-any.whl
+uv tool install ./linkget-*-py3-none-any.whl
+# or: pipx install ./linkget-*-py3-none-any.whl
 ```
 
 This installs linkget but not its external download engines. On macOS:
