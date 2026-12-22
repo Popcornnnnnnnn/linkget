@@ -71,6 +71,17 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(LinkDetector.localizedSiteName("Bilibili video", lang: .en), "Bilibili")
     }
 
+    func testOnlyPathlessCompletedMediaIsInPhotos() {
+        func entry(_ type: String, _ status: String, _ path: String?) -> HistoryEntry {
+            HistoryEntry(id: "1", title: "", site: "", url: "", mediaType: type, status: status, outputPath: path)
+        }
+        XCTAssertTrue(entry("video", "completed", nil).isInPhotos)
+        XCTAssertTrue(entry("photo", "completed", "").isInPhotos)
+        XCTAssertFalse(entry("video", "completed", "/tmp/moved.mp4").isInPhotos)
+        XCTAssertFalse(entry("video", "parsed", nil).isInPhotos)
+        XCTAssertFalse(entry("article", "completed", nil).isInPhotos)
+    }
+
     func testQualityCaptions() {
         let cases = [
             ("1920×1080 · h264 · 25 fps · 2.83 Mbps · audio", "1080p", "1080p · H.264 · 25 fps"),

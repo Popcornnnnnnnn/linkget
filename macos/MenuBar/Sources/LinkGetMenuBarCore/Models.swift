@@ -403,6 +403,11 @@ public struct HistoryEntry: Identifiable, Equatable, Codable, Sendable {
         self.previewMarkdown = previewMarkdown
         self.transcriptSummary = transcriptSummary
     }
+
+    /// Photos saves are the only completed media the CLI records without a file path.
+    public var isInPhotos: Bool {
+        status == "completed" && (outputPath ?? "").isEmpty && ["video", "photo"].contains(mediaType)
+    }
 }
 
 public struct FormatEntry: Identifiable, Equatable, Codable, Sendable {

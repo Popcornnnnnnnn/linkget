@@ -8,6 +8,7 @@ struct FileActions: ViewModifier {
     let path: String?
     let original: String
     @Binding var preview: URL?
+    var inPhotos = false
     var retry: (() -> Void)? = nil
     var diagnosis: (() -> Void)? = nil
     @StateObject private var lookup = FileLookup()
@@ -27,7 +28,9 @@ struct FileActions: ViewModifier {
             }
         }
         .contextMenu {
-            if retry == nil {
+            if inPhotos {
+                Button(model.t(.openPhotos), action: openPhotos)
+            } else if retry == nil {
                 Group {
                     Button(model.t(.openAction)) { if let file { NSWorkspace.shared.open(file) } }
                     Button(model.t(.revealInFinder)) { if let file { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
@@ -46,6 +49,12 @@ struct FileActions: ViewModifier {
         }
         .modifier(LocalFileMonitor(target: target, lookup: lookup))
     }
+}
+
+@MainActor
+func openPhotos() {
+    guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Photos") else { return }
+    NSWorkspace.shared.open(app)
 }
 
 struct FileTarget: Equatable {

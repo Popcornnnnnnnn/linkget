@@ -158,7 +158,7 @@ struct LibraryReaderView: View {
         .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil); model.selectedHistoryID = item.id }
         .accessibilityElement(children: .combine).accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { model.selectedHistoryID = item.id }
-        .modifier(FileActions(model: model, path: item.outputPath, original: item.url, preview: $preview))
+        .modifier(FileActions(model: model, path: item.outputPath, original: item.url, preview: $preview, inPhotos: item.isInPhotos))
     }
 
     private func inspector(_ entry: HistoryEntry) -> some View {
@@ -199,6 +199,9 @@ private struct InspectorLinks: View {
                     Button(model.t(.openAction)) { NSWorkspace.shared.open(file) }
                     Button(model.t(.revealInFinder)) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                 }
+            } else if entry.isInPhotos {
+                Text(model.t(.savedInPhotos)).foregroundStyle(palette.textSecondary)
+                Button(model.t(.openPhotos), action: openPhotos)
             } else {
                 Text(model.t(.fileUnavailable)).foregroundStyle(palette.textSecondary)
             }

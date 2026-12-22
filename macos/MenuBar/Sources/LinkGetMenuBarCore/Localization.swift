@@ -55,6 +55,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case summary
     case quickLook
     case fileUnavailable
+    case savedInPhotos
+    case openPhotos
     case copyLink
     case openTorrent
     case scanTelegram
@@ -425,6 +427,8 @@ public enum L10n {
         .summary: "摘要",
         .quickLook: "快速查看",
         .fileUnavailable: "没有可用的本地文件",
+        .savedInPhotos: "已存入 Apple 照片",
+        .openPhotos: "打开 Apple 照片",
         .copyLink: "复制链接",
         .openTorrent: "打开 .torrent…",
         .scanTelegram: "扫描 Telegram 收藏或频道…",
@@ -721,6 +725,8 @@ public enum L10n {
         .summary: "Summary",
         .quickLook: "Quick Look",
         .fileUnavailable: "No local file available",
+        .savedInPhotos: "Saved in Apple Photos",
+        .openPhotos: "Open Apple Photos",
         .copyLink: "Copy Link",
         .openTorrent: "Open .torrent…",
         .scanTelegram: "Scan Telegram Saved Messages or Channel…",
