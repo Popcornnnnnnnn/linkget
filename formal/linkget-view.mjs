@@ -28,6 +28,7 @@ const classify = (v) => {
       v.readStatus !== "completed");
   const lockedInterrupt = v.workerLock && v.readStatus === "interrupted";
   return {
+    stageLoss: v.stagePresent !== ["import", "recovery", "captured"].includes(v.stagePhase),
     crossTaskLoss,
     receiptDrop,
     dualOwner,
@@ -39,6 +40,7 @@ const classify = (v) => {
 
 export const state = (v) => {
   const b = classify(v);
+  if (b.stageLoss) return "Download stage lost before cleanup";
   if (b.crossTaskLoss) return "Shared original deleted while receipt unverified";
   if (b.receiptDrop) return "Unverified Photos receipt lost";
   if (b.dualOwner) return "Two tasks claim shared original ownership";
@@ -49,7 +51,13 @@ export const state = (v) => {
   if (v.mode === "idle") return "Idle";
 
   if (v.mode === "photos") {
-    if (v.recA === "cleared") return "Photos originals verified and cleaned";
+    if (v.stagePhase === "captured") return v.recB === "unverified"
+      ? "Cover attempted while Task B needs the shared original"
+      : "Cover attempted before stage cleanup";
+    if (v.recA === "cleared") return v.stagePhase === "import"
+      ? "Photos verified and download ready for cover"
+      : "Photos originals verified and cleaned";
+    if (v.stagePhase === "cleaned" && v.recB === "unverified") return "Stage cleaned while shared original retained";
     if (v.recA === "verification_pending") return "Task A imported; managed-copy verification pending";
     if (v.recA === "verified_kept" && v.recB === "unverified") {
       return "Task A cleaned unique original; shared kept";
@@ -98,6 +106,7 @@ export const state = (v) => {
 export const group = (v) => {
   const b = classify(v);
   if (
+    b.stageLoss ||
     b.crossTaskLoss ||
     b.receiptDrop ||
     b.dualOwner ||
@@ -109,7 +118,7 @@ export const group = (v) => {
   }
   if (v.mode === "idle") return "idle";
   if (v.mode === "photos") {
-    return v.recA === "cleared" ? "done" : "photos";
+    return v.recA === "cleared" && ["cleaned", "recovery"].includes(v.stagePhase) ? "done" : "photos";
   }
   if (v.mode === "batch") {
     return v.batchCoord === "stopped" ? "done" : "batch";
@@ -119,8 +128,12 @@ export const group = (v) => {
 };
 
 export const step = (action, from, to) => {
-  if (action === "Done" || action === "CaptureCover") return null;
+  if (action === "Done") return null;
   switch (action) {
+    case "CaptureCover":
+      return "attempt cover using staged file";
+    case "CleanupStage":
+      return "clean download stage";
     case "StartPhotos":
       return "start Photos import";
     case "StartBatch":

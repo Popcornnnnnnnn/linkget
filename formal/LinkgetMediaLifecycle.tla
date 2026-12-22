@@ -1,6 +1,6 @@
 \* TLA+ specification of linkget's critical media, batch, and detached read-task lifecycles.
 \*
-\* Code mapping (verified at sync_commit 083630a5e60d1acc8028f312fbe6f37771782e38):
+\* Code mapping (verified at sync_commit 2f66ede75ce23a5e5623f23431c1ffd067167923):
 \*   - Photos shared original staging, receipt recording, redownload preservation, and cleanup:
 \*       src/linkget/ownership.py    (copy, FileProof.remove)
 \*       src/linkget/photos.py       (originals_lock, referenced_originals, retain_originals, prune_receipt)
@@ -8,6 +8,7 @@
 \*       src/linkget/destinations.py (_import_photos)
 \*       src/linkget/recovery.py     (remove_verified, restore)
 \*       src/linkget/cli.py          (_has_retained_receipt, download)
+\*       src/linkget/commands_wave2.py (capture_library_cover)
 \*   - Batch coordinator exception handling and worker interaction wake-up:
 \*       src/linkget/batch.py        (_run)
 \*       src/linkget/runtime.py      (batch_interaction, check_batch_cancelled)
@@ -27,6 +28,8 @@ EXTENDS Naturals
 VARIABLES
     mode,            \* "idle", "photos", "batch", "read"
     \* Photos shared-original and cross-task receipt state (orig1 shared, orig2 Task A only)
+    stagePhase,      \* "none", "import", "recovery", "captured", "cleaned"
+    stagePresent,    \* The download stage is separate from both retained Photos originals.
     orig1,           \* "absent", "present", "deleted"
     orig2,           \* "absent", "present", "deleted"
     ownerA,          \* BOOLEAN: Task A holds creation-time FileProof (created=True)
@@ -50,7 +53,7 @@ VARIABLES
     postCommitHit    \* BOOLEAN: post-commit interrupt observed after completion
 
 vars == <<
-    mode,
+    mode, stagePhase, stagePresent,
     orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
     batchCoord, workerWait, batchCancelled,
     readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit
@@ -60,6 +63,8 @@ TerminalRead == {"completed", "cancelled", "failed", "interrupted"}
 
 Init ==
     /\ mode = "idle"
+    /\ stagePhase = "none"
+    /\ stagePresent = FALSE
     /\ orig1 = "absent"
     /\ orig2 = "absent"
     /\ ownerA = FALSE
@@ -85,6 +90,8 @@ Init ==
 StartPhotos ==
     /\ mode = "idle"
     /\ mode' = "photos"
+    /\ stagePhase' = "import"
+    /\ stagePresent' = TRUE
     \* Task A stages orig1 (later shared) and orig2 (unique) with a recoverable receipt.
     /\ orig1' = "present"
     /\ orig2' = "present"
@@ -98,14 +105,14 @@ StartPhotos ==
 StartBatch ==
     /\ mode = "idle"
     /\ mode' = "batch"
-    /\ UNCHANGED <<orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
 StartRead ==
     /\ mode = "idle"
     /\ mode' = "read"
-    /\ UNCHANGED <<orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -115,10 +122,12 @@ TaskBStage ==
     /\ mode = "photos"
     /\ orig1 = "present"
     /\ recB = "none"
+    \* Both pruning steps hold originals_lock. B cannot join between them.
+    /\ recAOrig2
     \* Task B observes existing shared orig1 (created=False) and persists its receipt under originals_lock().
     /\ ownerB' = FALSE
     /\ recB' = "unverified"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, recA, recAOrig2, recAId, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, recA, recAOrig2, recAId, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -128,7 +137,7 @@ TaskARedownload ==
     /\ ~redownloadTried
     \* _import_photos keeps existing recoverable receipt when identifiers exist until retry succeeds.
     /\ redownloadTried' = TRUE
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -137,19 +146,33 @@ TaskAVerificationPending ==
     /\ recA = "unverified"
     \* The import returned identifiers. A managed-copy verification error leaves the receipt and originals available.
     /\ recA' = "verification_pending"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recAOrig2, recAId, recB, redownloadTried,
+    \* Failed imports retain staging for recovery; recover --verify does not run the download tail.
+    /\ stagePhase' = "recovery"
+    /\ UNCHANGED <<stagePresent, mode, orig1, orig2, ownerA, ownerB, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
-\* Download extras and backup run before staging cleanup. The bounded cover
-\* attempt reads only a verified staged file. Success, failure and timeout
-\* all leave receipt identifiers, ownership and originals unchanged.
-\* Read enrichment similarly precedes ReadCommitJob and grants no completion.
+\* A successful import either removed both retained originals, or pruned
+\* only the unique one while B still needs the shared one. The download
+\* tail reads its own stage in either case. A failed or skipped attempt
+\* grants no cleanup authority and has the same effect as success here.
 CaptureCover ==
-    /\ mode = "photos"
-    /\ recA = "cleared" /\ ~recAOrig2
-    /\ recB \in {"none", "cleared"}
-    /\ UNCHANGED vars
+    /\ mode = "photos" /\ stagePhase = "import" /\ stagePresent
+    /\ ~recAOrig2
+    /\ (recA = "cleared" \/ (recA = "verified_kept" /\ recB = "unverified"))
+    /\ stagePhase' = "captured"
+    /\ stagePresent' = stagePresent
+    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+                   batchCoord, workerWait, batchCancelled,
+                   readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
+
+CleanupStage ==
+    /\ mode = "photos" /\ stagePhase = "captured"
+    /\ stagePhase' = "cleaned"
+    /\ stagePresent' = FALSE
+    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+                   batchCoord, workerWait, batchCancelled,
+                   readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
 TaskARemoveOrig2 ==
     /\ mode = "photos"
@@ -162,7 +185,7 @@ TaskARemoveOrig2 ==
     /\ orig2' = "deleted"
     /\ recAOrig2' = FALSE
     /\ recA' = "verified_kept"
-    /\ UNCHANGED <<mode, orig1, ownerA, ownerB, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, ownerA, ownerB, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -175,7 +198,7 @@ TaskARemoveOrig1 ==
     \* Only remove shared orig1 once orig2 is pruned and no other task references orig1.
     /\ orig1' = IF ownerA THEN "deleted" ELSE orig1
     /\ recA' = "cleared"
-    /\ UNCHANGED <<mode, orig2, ownerA, ownerB, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig2, ownerA, ownerB, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -185,7 +208,7 @@ TaskBVerify ==
     /\ orig1 = "present"
     \* Task B verifies Photos copy; ownerB=FALSE never deletes orig1 and clears its own receipt.
     /\ recB' = "cleared"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -196,7 +219,7 @@ WorkerBlockInteraction ==
     /\ batchCoord = "running"
     /\ workerWait = "idle"
     /\ workerWait' = "waiting_interaction"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -205,7 +228,7 @@ CoordServeInteraction ==
     /\ batchCoord = "running"
     /\ workerWait = "waiting_interaction"
     /\ workerWait' = "exited"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -215,7 +238,7 @@ CoordUnhandledCrash ==
     \* batch.py except BaseException sets state["cancelled"] before executor.shutdown(wait=True).
     /\ batchCoord' = "failed"
     /\ batchCancelled' = TRUE
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    workerWait,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -224,7 +247,7 @@ WorkerWakeOnCancel ==
     /\ workerWait = "waiting_interaction"
     /\ batchCancelled = TRUE
     /\ workerWait' = "exited"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -234,7 +257,7 @@ CoordFinishShutdown ==
     /\ (workerWait = "exited" \/ (batchCoord = "failed" /\ workerWait = "idle"))
     /\ batchCoord' = "stopped"
     /\ workerWait' = "exited"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -248,7 +271,7 @@ ReadPreSpawnFail ==
     \* Pre-spawn Popen error marks receipt failed before any worker exists.
     /\ readStatus' = "failed"
     /\ readTerminal' = "failed"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -258,7 +281,7 @@ ReadCancelRequest ==
     /\ ~cancelReq
     \* cancel() re-checks terminal status under .lock; never mutates terminal receipts.
     /\ cancelReq' = TRUE
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, jobStatus, jobEverDone, postCommitHit>>
 
@@ -268,7 +291,7 @@ ReadWorkerAcquireLock ==
     /\ ~workerLock
     \* Worker opens and flocks .worker.lock before updating queued -> running.
     /\ workerLock' = TRUE
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -281,7 +304,7 @@ ReadWorkerBegin ==
             /\ readTerminal' = "cancelled"
        ELSE /\ readStatus' = "running"
             /\ readTerminal' = readTerminal
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -293,7 +316,7 @@ ReadCommitJob ==
     \* content.finish writes export, content.json, and .read-job.json (status="completed").
     /\ jobStatus' = "completed"
     /\ jobEverDone' = TRUE
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, postCommitHit>>
 
@@ -305,7 +328,7 @@ ReadWorkerFinalizeSuccess ==
     \* Normal worker exit persists terminal completed on task receipt under .lock.
     /\ readStatus' = "completed"
     /\ readTerminal' = "completed"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -319,7 +342,7 @@ ReadPostCommitInterrupt ==
     /\ postCommitHit' = TRUE
     /\ readStatus' = "completed"
     /\ readTerminal' = "completed"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    workerLock, cancelReq, jobStatus, jobEverDone>>
 
@@ -332,7 +355,7 @@ ReadWorkerCancelFinish ==
     /\ jobStatus' = "cancelled"
     /\ readStatus' = "cancelled"
     /\ readTerminal' = "cancelled"
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    workerLock, cancelReq, jobEverDone, postCommitHit>>
 
@@ -342,7 +365,7 @@ ReadWorkerCrash ==
     /\ workerLock = TRUE
     \* Hard worker crash releases OS .worker.lock before finalizing task receipt.
     /\ workerLock' = FALSE
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -354,7 +377,7 @@ ReadRefresh ==
     /\ LET next == IF jobEverDone THEN "completed" ELSE IF cancelReq THEN "cancelled" ELSE "interrupted"
        IN /\ readStatus' = next
           /\ readTerminal' = next
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
@@ -363,14 +386,15 @@ ReadWorkerReleaseLock ==
     /\ readStatus \in TerminalRead
     /\ workerLock = TRUE
     /\ workerLock' = FALSE
-    /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
+    /\ UNCHANGED <<stagePhase, stagePresent, mode, orig1, orig2, ownerA, ownerB, recA, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, cancelReq, jobStatus, jobEverDone, postCommitHit>>
 
 \* ---- Terminal stuttering so TLC NoDeadlock holds in legitimate end states ----
 
 Done ==
-    /\ ( \/ (mode = "photos" /\ recA = "cleared" /\ ~recAOrig2 /\ recB \in {"none", "cleared"})
+    /\ ( \/ (mode = "photos" /\ stagePhase \in {"cleaned", "recovery"}
+              /\ recA = "cleared" /\ ~recAOrig2 /\ recB \in {"none", "cleared"})
          \/ (mode = "batch" /\ batchCoord = "stopped" /\ workerWait = "exited")
          \/ (mode = "read" /\ readStatus \in TerminalRead /\ ~workerLock) )
     /\ UNCHANGED vars
@@ -383,6 +407,7 @@ Next ==
     \/ TaskARedownload
     \/ TaskAVerificationPending
     \/ CaptureCover
+    \/ CleanupStage
     \/ TaskARemoveOrig2
     \/ TaskARemoveOrig1
     \/ TaskBVerify
@@ -405,6 +430,9 @@ Next ==
     \/ Done
 
 \* ---- Safety Invariants ----
+
+StageSurvivesCover ==
+    stagePresent = (stagePhase \in {"import", "recovery", "captured"})
 
 NoCrossTaskOriginalLoss ==
     /\ ((recA \in {"unverified", "verification_pending"} \/ recB = "unverified") => orig1 = "present")
