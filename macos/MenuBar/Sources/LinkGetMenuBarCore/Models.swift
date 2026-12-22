@@ -1328,3 +1328,69 @@ public enum ByteFormatting {
         return parts.joined(separator: ",")
     }
 }
+
+/// Turns the CLI's quality evidence ("1920×1080 · h264 · 25 fps · 2.83 Mbps · audio") into a caption.
+public enum QualityFormatting {
+    public static func caption(_ raw: String, detailed: Bool, lang: ResolvedLanguage) -> String {
+        let groups = raw.components(separatedBy: "; ").filter { !$0.isEmpty && $0 != "No media" }
+        let counted = groups.map(splitCount)
+        let total = counted.reduce(0) { $0 + $1.count }
+        if total > 1 { return lang.isChinese ? "\(total) 个文件" : "\(total) files" }
+        guard let parts = counted.first?.parts, let first = parts.first else { return "" }
+
+        let isVideo = parts.contains { $0.hasSuffix(" fps") || $0 == "audio" || $0 == "no audio" }
+        var visible: [String] = []
+        if let size = dimensions(first) {
+            visible.append(isVideo ? resolution(size) : first)
+        } else if first != "Dimensions unavailable" {
+            visible.append(codecName(first))
+        }
+        for part in parts.dropFirst() {
+            if part == "audio" || part.hasSuffix(" Mbps") { continue }
+            if part == "no audio" {
+                if detailed { visible.append(lang.isChinese ? "无声" : "No audio") }
+            } else if detailed || part.contains(":") {
+                visible.append(codecName(part))
+            }
+        }
+        return visible.joined(separator: " · ")
+    }
+
+    private static func splitCount(_ group: String) -> (parts: [String], count: Int) {
+        var text = group
+        var count = 1
+        if let range = group.range(of: #" \(\d+ files\)$"#, options: .regularExpression) {
+            count = Int(group[range].filter(\.isNumber)) ?? 1
+            text = String(group[..<range.lowerBound])
+        }
+        return (text.components(separatedBy: " · "), count)
+    }
+
+    private static func dimensions(_ text: String) -> (width: Int, height: Int)? {
+        let sides = text.split(separator: "×").map { Int($0) }
+        guard sides.count == 2, let width = sides[0], let height = sides[1], width > 0, height > 0 else { return nil }
+        return (width, height)
+    }
+
+    /// Letterboxed video keeps the tier of its long side: 1920×804 is still 1080p.
+    private static func resolution(_ size: (width: Int, height: Int)) -> String {
+        let long = max(size.width, size.height)
+        if long >= 7680 { return "8K" }
+        if long >= 3840 { return "4K" }
+        return "\(max(min(size.width, size.height), long * 9 / 16))p"
+    }
+
+    private static func codecName(_ codec: String) -> String {
+        switch codec.lowercased() {
+        case "h264", "avc1": return "H.264"
+        case "hevc", "h265": return "HEVC"
+        case "mjpeg", "jpeg", "jpg": return "JPEG"
+        case "av1", "vp8", "vp9", "aac", "mp3", "flac", "alac", "png", "gif", "bmp", "tiff", "heic", "avif":
+            return codec.uppercased()
+        case "webp": return "WebP"
+        case "opus": return "Opus"
+        case "vorbis": return "Vorbis"
+        default: return codec
+        }
+    }
+}

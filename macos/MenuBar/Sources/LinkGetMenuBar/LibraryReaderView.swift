@@ -143,7 +143,8 @@ struct LibraryReaderView: View {
                 }
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
-                Text([LinkDetector.localizedSiteName(item.site, lang: model.lang), item.qualitySummary]
+                Text([LinkDetector.localizedSiteName(item.site, lang: model.lang),
+                      QualityFormatting.caption(item.qualitySummary, detailed: false, lang: model.lang)]
                     .filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.system(size: 11)).foregroundStyle(palette.textSecondary).lineLimit(2)
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -166,7 +167,8 @@ struct LibraryReaderView: View {
                 Text(entry.title).font(.system(size: 16, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 5) {
                     Text([entry.author, String(entry.createdAt.prefix(10))].filter { !$0.isEmpty }.joined(separator: " · "))
-                    Text([LinkDetector.localizedSiteName(entry.site, lang: model.lang), entry.qualitySummary,
+                    Text([LinkDetector.localizedSiteName(entry.site, lang: model.lang),
+                          QualityFormatting.caption(entry.qualitySummary, detailed: true, lang: model.lang),
                           entry.filesizeBytes.map(ByteFormatting.formatBytes) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                 }.font(.system(size: 12)).foregroundStyle(palette.textSecondary)
                 if let summary = entry.transcriptSummary {

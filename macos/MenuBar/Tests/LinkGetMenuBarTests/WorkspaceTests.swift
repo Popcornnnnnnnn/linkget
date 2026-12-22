@@ -62,6 +62,34 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    func testCLISiteNamesAreLocalized() {
+        let expected = ["Bilibili video": "B站", "Bilibili post": "B站", "Bilibili Audio": "B站音频",
+                        "Weibo video": "微博", "X / Twitter": "X", "WeChat Channels": "视频号"]
+        for (site, name) in expected {
+            XCTAssertEqual(LinkDetector.localizedSiteName(site, lang: .zh), name)
+        }
+        XCTAssertEqual(LinkDetector.localizedSiteName("Bilibili video", lang: .en), "Bilibili")
+    }
+
+    func testQualityCaptions() {
+        let cases = [
+            ("1920×1080 · h264 · 25 fps · 2.83 Mbps · audio", "1080p", "1080p · H.264 · 25 fps"),
+            ("1080×1920 · hevc · 60 fps · no audio", "1080p", "1080p · HEVC · 60 fps · 无声"),
+            ("1920×804 · av1 · 24 fps", "1080p", "1080p · AV1 · 24 fps"),
+            ("3840×2160 · hevc · 30 fps · audio", "4K", "4K · HEVC · 30 fps"),
+            ("852×480 · h264 · audio", "480p", "480p · H.264"),
+            ("1200×800 · mjpeg", "1200×800", "1200×800 · JPEG"),
+            ("aac · 192 kbps · 44.1 kHz · 3:05", "AAC · 3:05", "AAC · 192 kbps · 44.1 kHz · 3:05"),
+            ("1200×800 · mjpeg (3 files); 800×800 · png", "4 个文件", "4 个文件"),
+            ("Dimensions unavailable", "", ""),
+            ("No media", "", ""), ("", "", ""),
+        ]
+        for (raw, short, detailed) in cases {
+            XCTAssertEqual(QualityFormatting.caption(raw, detailed: false, lang: .zh), short, raw)
+            XCTAssertEqual(QualityFormatting.caption(raw, detailed: true, lang: .zh), detailed, raw)
+        }
+    }
+
     func testSiteNamesMatchAccountCatalog() {
         for platform in PlatformAccountStatus.defaultCatalog() {
             for lang in [ResolvedLanguage.zh, .en] {
