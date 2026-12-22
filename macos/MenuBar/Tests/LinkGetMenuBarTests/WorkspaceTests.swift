@@ -83,13 +83,15 @@ final class WorkspaceTests: XCTestCase {
     }
 
     func testPhotosLibraryFilesAreNeverExposed() throws {
-        let json = Data("""
-        {"items": [{"canonical_url": "https://www.douyin.com/video/1", "media_type": "video", "status": "completed",
-          "local_paths": ["/Users/me/Pictures/Photos Library.photoslibrary/originals/C/A.mp4"]}]}
-        """.utf8)
-        let entry = try XCTUnwrap(JSONParsers.parseHistoryJSON(json).first)
-        XCTAssertNil(entry.outputPath)
-        XCTAssertTrue(entry.isInPhotos)
+        let file = "/Users/me/Pictures/Photos Library.PhotosLibrary/originals/C/A.mp4"
+        for paths in ["\"local_paths\": [\"\(file)\"]", "\"output_path\": \"\(file)\""] {
+            let json = Data("""
+            {"items": [{"canonical_url": "https://www.douyin.com/video/1", "media_type": "video", "status": "completed", \(paths)}]}
+            """.utf8)
+            let entry = try XCTUnwrap(JSONParsers.parseHistoryJSON(json).first)
+            XCTAssertNil(entry.outputPath)
+            XCTAssertTrue(entry.isInPhotos)
+        }
     }
 
     func testFinishedShortLinkFindsItsTitleAndLibraryEntry() {
@@ -106,6 +108,10 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(state.historyEntry(for: task))
         state.completeTask(taskID: task.id, title: "西语 #meme")
         XCTAssertEqual(state.historyEntry(for: state.tasks[0])?.id, "2")
+        state.replaceHistory(state.history + [
+            HistoryEntry(id: "3", title: "西语🌊 #meme", site: "Douyin", url: "https://www.douyin.com/video/2"),
+        ])
+        XCTAssertNil(state.historyEntry(for: state.tasks[0]), "An ambiguous title must not open another save's file")
     }
 
     func testQualityCaptions() {

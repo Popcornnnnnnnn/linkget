@@ -473,13 +473,14 @@ public enum JSONParsers {
             let durationSeconds = doubleValue(row["duration_seconds"] ?? metadata?["duration_seconds"] ?? metadata?["duration"])
             let filesizeBytes = int64Value(row["filesize_bytes"] ?? metadata?["filesize_bytes"])
             // Files inside the Photos library belong to Photos: never open, drag or preview them.
-            let localPaths = ((row["local_paths"] as? [String]) ?? []).filter { !$0.contains(".photoslibrary/") }
-            let explicitOutputPath = firstNonEmpty(
+            func outsidePhotos(_ path: String) -> Bool { !path.lowercased().contains(".photoslibrary/") }
+            let localPaths = ((row["local_paths"] as? [String]) ?? []).filter(outsidePhotos)
+            let explicitOutputPath = [
                 stringValue(row["output_path"]),
                 stringValue(row["local_path"]),
                 stringValue(row["path"]),
                 localPaths.first ?? ""
-            )
+            ].first { !$0.isEmpty && outsidePhotos($0) } ?? ""
             var outputPath: String? = explicitOutputPath.isEmpty ? nil : explicitOutputPath
             if loadLocalPreviews && localPaths.count > 1 {
                 // A gallery or article can outlive the first path in its receipt.
