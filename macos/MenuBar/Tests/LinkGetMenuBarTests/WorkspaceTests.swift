@@ -94,12 +94,14 @@ final class WorkspaceTests: XCTestCase {
     func testCoverOrderAndRemotePrivacy() {
         XCTAssertEqual(MediaCoverSource.candidates(cover: "/cover.jpg", file: "/clip.mp4", article: true),
                        [.cached("/cover.jpg"), .local("/clip.mp4"), .article])
-        for url in ["http://example.org/a.jpg", "file:///a.jpg", "https://user@example.org/a.jpg"] {
+        for url in ["http://example.org:8080/a.jpg", "http://user@example.org/a.jpg", "file:///a.jpg", "https://user@example.org/a.jpg"] {
             XCTAssertEqual(MediaCoverSource.candidates(cover: nil, file: nil, article: false, inspectedThumbnail: url), [.placeholder])
         }
         let url = URL(string: "https://example.org/a.jpg")!
-        XCTAssertEqual(MediaCoverSource.candidates(cover: nil, file: nil, article: false, inspectedThumbnail: url.absoluteString),
-                       [.preview(url), .placeholder])
+        for raw in [url.absoluteString, "http://example.org/a.jpg"] {
+            XCTAssertEqual(MediaCoverSource.candidates(cover: nil, file: nil, article: false, inspectedThumbnail: raw),
+                           [.preview(url), .placeholder])
+        }
     }
 
     func testFolderDisclosureAndSearchKeepOriginalDownloadIndex() throws {
