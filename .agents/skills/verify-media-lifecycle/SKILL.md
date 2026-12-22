@@ -9,13 +9,13 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
 
 ## Coverage and Sync Record
 
-- `sync_commit`: `5078c2460d471a98aa3cfd2325ff1ba215254893`
+- `sync_commit`: `82b20f91837b6db7a582ee9d647cfb6ab54b8501`
 - **Covered files and symbols:**
   - `src/linkget/photos.py`: `originals_lock`, `referenced_originals`, `retain_originals`, `prune_receipt`
   - `src/linkget/jobs.py`: `Journal.update` (`pending_receipt`, `receipt`)
   - `src/linkget/live.py`: `_retention_lock`, `retain_pairs`
   - `src/linkget/destinations.py`: `_carry_created_proofs`, `_import_photos`
-  - `src/linkget/recovery.py`: `remove_verified` (`on_removed`), `_verified_content`, `restore`
+  - `src/linkget/recovery.py`: `remove_verified` (`on_removed`), `_protect_unverified`, `restore`
   - `src/linkget/staging.py`: `protect_unsaved`, `cleanup`
   - `src/linkget/cli.py`: `_has_retained_receipt`, `download`
   - `src/linkget/commands_wave2.py`: `capture_library_cover`
@@ -27,7 +27,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
   - `src/linkget/read_formats.py`: `write_text`
 - **Check for code drift since last sync:**
   ```sh
-  git diff 5078c2460d471a98aa3cfd2325ff1ba215254893..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/staging.py src/linkget/cli.py src/linkget/commands_wave2.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
+  git diff 82b20f91837b6db7a582ee9d647cfb6ab54b8501..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/staging.py src/linkget/cli.py src/linkget/commands_wave2.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
   ```
 
 If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecycle.tla` and confirm it accurately models `HEAD` (including a mutation check) before moving `sync_commit` forward.
@@ -47,9 +47,9 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 
 - **Bounds:** Three disjoint protocol branches selected from `Idle` (`photos`, `batch`, `read`): 2 tasks sharing `orig1` plus unshared `orig2` with `--redownload` retry (both preserving `genA` and producing a newer `genB` stage/ready set whose folder save failed), separate protection, per-file pruning and stage cleanup steps (`TaskAProtectUnsaved`, `TaskARemoveOrig2`, `TaskARemoveOrig1`, `TaskACleanVerifiedStage`), folder recovery of `genB` (`TaskARecoverGenB`), post-save user replacement of the saved folder copy (`UserReplaceSavedB`), `CleanApply` (`linkget clean --apply`), one staged download, one cover attempt and separate stage cleanup; 1 batch coordinator with 1 worker entering `batch_interaction()` and at most 1 unhandled crash; 1 detached read task modeling separate lock acquisition (`ReadWorkerAcquireLock`), startup (`ReadWorkerBegin`), `.read-job.json` commit (`ReadCommitJob`), post-commit interrupt or hard crash, lock-held refresh (`ReadRefresh`), and lock release (`ReadWorkerReleaseLock`).
 - **Assumptions:** `fcntl.flock` on `.originals.lock`, `.lock`, and `.worker.lock` provides mutual exclusion on local POSIX filesystems; atomic rename/link (`os.replace` / `os.link`) is indivisible; `FileProof.verify()` detects in-place tampering; the SHA-256 comparison in `protect_unsaved()` is abstracted to `stageGen = "genA"` vs `"genB"`.
-- **Out of scope (not modelled in TLA+):** More than one stage per item (`previous_stages`), cross-task folder checks in `staging.cleanup` and `retention._protected`, content rejected by the format check, `staging.discard_empty()`, receipts without `generation`, missing `ready` files, partial `media_progress`, Live Photo tool output, network/extractor retries, cookie/session recovery, Photos database locking, and subprocess internals. `tests/test_recovery_file_loss.py` covers earlier stages, cross-task folders, rejected content, `discard_empty()`, older receipts and missing `ready` files with synthetic data. Partial `media_progress` during `--verify` has no dedicated test.
+- **Out of scope (not modelled in TLA+):** More than one stage per item (`previous_stages`), cross-task folder checks in `staging.cleanup` and `retention._protected`, content rejected by the format check, `staging.discard_empty()`, receipts without `generation`, missing `ready` files, a partly finished verification followed by a changed Photos copy, files added to or edited in the imported stage, partial `media_progress`, Live Photo tool output, network/extractor retries, cookie/session recovery, Photos database locking, and subprocess internals. `tests/test_recovery_file_loss.py` covers earlier stages, cross-task folders, rejected content, `discard_empty()`, older receipts, missing `ready` files, resumed verification and changed imported stages with synthetic data. Partial `media_progress` during `--verify` has no dedicated test.
 
-## Verified Status at `5078c2460d471a98aa3cfd2325ff1ba215254893`
+## Verified Status at `82b20f91837b6db7a582ee9d647cfb6ab54b8501`
 
 - TLC generated 252 states, 135 distinct, depth 11, with none left on the queue. All eight invariants and `NoDeadlock` hold.
 - **Scratch mutations (each rejected with `NoNewerGenerationLoss`, `exit 12`):**
