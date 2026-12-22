@@ -12,7 +12,7 @@
 flowchart TB
     subgraph TRIDENT["三叉戟架构（Trident Architecture）— 三大核心入口"]
         direction LR
-        M["1. macOS 菜单栏应用 (LinkGet)\n全民主力入口 · 剪贴板监听与拖放\nLinear 风格工作台 · 可视化扫码 · 一键复制 MCP"]
+        M["1. macOS 菜单栏应用 (LinkGet)\n全民主力入口 · 剪贴板监听与拖放\n原生工作区 · 可视化扫码 · 一键复制 MCP"]
         C["2. CLI 与暗色 TUI (linkget / linkget tui)\n极客工作台 · 多线程提速 · 网页嗅探 · 录播 · 评论\n离线文章 · AI 阅读 · Go pan-engine 网盘/BT/TG"]
         A["3. 原生 MCP 服务 (linkget mcp)\nAI 时代护城河 · 20 个标准 stdio JSON-RPC 工具\nClaude Desktop · Cursor · Codex · T3 Code"]
     end
@@ -37,12 +37,16 @@ flowchart TB
 
 ### 1. macOS 菜单栏应用（`LinkGet`）— 面向所有 macOS 用户的主入口
 
-使用 SwiftUI 原生开发（支持 macOS 13+，`LSUIElement` 常驻菜单栏不占程序坞），轻量菜单栏弹窗搭配按需呼出的 Linear 风格工作台：
+使用 SwiftUI 原生开发（支持 macOS 13+，`LSUIElement` 常驻菜单栏不占程序坞），轻量菜单栏弹窗搭配按需呼出的 原生工作区：
+
+用 **⌘1 收件箱、⌘2 媒体库、⌘3 账号、⌘4 设置** 切换页面。按 **⌘K** 搜索命令。粘贴链接后按回车保存，点眼睛预览画质和封面，在「范围」里选图或选集。预览可能会通过 HTTPS 加载缩略图。网盘、磁力和电报链接会直接显示文件选择器。点加号可识别剪贴板二维码、打开种子文件，或输入频道名和 `saved` 查看收藏。
+
+媒体库默认按日期展示封面，也可以切到列表。按 **⌘F** 搜索，选中本地文件后按空格键快速查看。封面以小尺寸 JPEG 缓存在本机，导入照片或移走原文件后仍可显示。
 
 - **零门槛捕获：** 剪贴板自动识别、URL/文件拖放、全局快捷键（`⌥⌘L`），以及基于 Apple Vision 的**一键识别剪贴板二维码**。
-- **可视化扫码与零 F12 登录：** 图形化二维码登录（B 站及网盘），以及**无需打开 F12** 的微信视频号独立浏览器登录（`weixin`）。
+- **可视化扫码与零 F12 登录：** 图形化二维码登录（B站及网盘），以及**无需打开 F12** 的视频号独立浏览器登录（`weixin`）。
 - **人话级错误诊断：** 自动对凭据脱敏，将晦涩的解析器、网络与 Cookie 报错翻译为清晰的排查与修复建议。
-- **一键复制 MCP 配置：** 在应用内直接复制 Claude Desktop、Cursor、Codex、T3 Code 的标准 MCP 配置 JSON。
+- **一键复制 MCP 配置：** 在「设置 → AI & MCP」复制 Claude Desktop、Cursor、Codex、T3 Code 的标准 MCP 配置 JSON。
 - **一条命令构建安装：**
   ```sh
   linkget install-menubar

@@ -290,7 +290,7 @@ struct CommandPaletteCardView: View {
                         .padding(.vertical, 6)
                     }
                     .scrollIndicators(.never)
-                    .frame(maxHeight: 356)
+                    .frame(maxHeight: 362)
                     .onChange(of: selectedIndex) { newIdx in
                         guard items.indices.contains(newIdx) else { return }
                         withAnimation(.easeOut(duration: 0.12)) {
@@ -828,7 +828,7 @@ struct OnboardingOverlay: View {
             HStack(spacing: 10) {
                 optionalPlatformCard(
                     symbol: "play.rectangle.on.rectangle",
-                    title: model.lang.isChinese ? "微信视频号" : "WeChat Channels",
+                    title: model.lang.isChinese ? "视频号" : "WeChat Channels",
                     desc: model.lang.isChinese ? "微信扫码一次即可保存" : "One-time QR for Channels",
                     actionLabel: model.t(.weixinZeroF12Action),
                     isConnected: isPlatformConnected(["weixin"])
@@ -1073,7 +1073,7 @@ struct QRLoginSheetView: View {
     private var platformScanTip: String {
         switch session.platformKey.lowercased() {
         case "bilibili":
-            return lang.isChinese ? "打开手机 B站 App → 扫一扫完成登录" : "Scan with the Bilibili mobile app"
+            return lang.isChinese ? "打开手机上的 B站 App → 扫一扫完成登录" : "Scan with the Bilibili mobile app"
         case "baidu":
             return lang.isChinese ? "打开手机百度网盘 App → 扫一扫" : "Scan with the Baidu Netdisk app"
         case "quark":
@@ -1081,7 +1081,7 @@ struct QRLoginSheetView: View {
         case "pan123":
             return lang.isChinese ? "打开手机 123云盘 App → 扫一扫" : "Scan with the 123Pan mobile app"
         case "telegram":
-            return lang.isChinese ? "手机 Telegram → 设置 → 设备 → 关联桌面设备" : "Telegram app → Settings → Devices → Link Desktop Device"
+            return lang.isChinese ? "手机电报 → 设置 → 设备 → 关联桌面设备" : "Telegram app → Settings → Devices → Link Desktop Device"
         default:
             return lang.isChinese ? "请使用对应手机 App 扫一扫" : "Scan with the platform's mobile app"
         }
@@ -1260,7 +1260,7 @@ struct TelegramWizardSheetView: View {
 
                         if showGuideSteps {
                             VStack(alignment: .leading, spacing: 5) {
-                                guideBullet("1", isZh ? "点下方按钮打开 my.telegram.org，输入手机号并用 Telegram 收到的一次性验证码登录。" : "Open my.telegram.org below and log in with your phone number & Telegram code.")
+                                guideBullet("1", isZh ? "点下方按钮打开 my.telegram.org，输入手机号并用电报收到的一次性验证码登录。" : "Open my.telegram.org below and log in with your phone number & Telegram code.")
                                 guideBullet("2", isZh ? "点击「API development tools」进入创建应用页面。" : "Click \"API development tools\".")
                                 guideBullet("3", isZh ? "App title 填 LinkGet、Short name 填 linkgetmac、Platform 选 Desktop，点「Create application」。" : "Fill App title (LinkGet), Short name (linkgetmac), choose Desktop, then click Create application.")
                                 guideBullet("4", isZh ? "把生成的纯数字 api_id 与 32 位 api_hash 复制粘贴到下方。" : "Copy the numeric api_id and 32-char api_hash into the fields below.")
@@ -1496,7 +1496,7 @@ struct GDriveWizardSheetView: View {
                             VStack(alignment: .leading, spacing: 7) {
                                 deepLinkStepRow(
                                     badge: "①",
-                                    title: isZh ? "启用 Google Drive API" : "Enable Google Drive API",
+                                    title: isZh ? "启用谷歌云端硬盘 API" : "Enable Google Drive API",
                                     hint: isZh ? "打开后点击蓝色的「启用 / Enable」按钮" : "Click the blue Enable button",
                                     buttonTitle: isZh ? "直达 API 页" : "Open API",
                                     url: "https://console.cloud.google.com/apis/library/drive.googleapis.com"
@@ -1646,7 +1646,7 @@ struct GDriveWizardSheetView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(palette.green)
-                                Text(isZh ? "Google Drive 已连接！现在可以一键备份媒体与记录。" : "Google Drive is connected and ready for backup.")
+                                Text(isZh ? "谷歌云端硬盘已连接！现在可以一键备份媒体与记录。" : "Google Drive is connected and ready for backup.")
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(palette.greenText)
                                 Spacer()

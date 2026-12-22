@@ -311,7 +311,7 @@ final class LinkGetMenuBarTests: XCTestCase {
         // Localized platform names in Chinese
         XCTAssertEqual(LinkDetector.localizedSiteName("Baidu Pan", lang: .zh), "百度网盘")
         XCTAssertEqual(LinkDetector.localizedSiteName("Quark Pan", lang: .zh), "夸克网盘")
-        XCTAssertEqual(LinkDetector.localizedSiteName("WeChat Channels", lang: .zh), "微信视频号")
+        XCTAssertEqual(LinkDetector.localizedSiteName("WeChat Channels", lang: .zh), "视频号")
         XCTAssertEqual(LinkDetector.localizedSiteName("Baidu Pan", lang: .en), "Baidu Pan")
 
         // Zero developer jargon in consumer localization

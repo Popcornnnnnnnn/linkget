@@ -52,11 +52,11 @@ public struct DetectedLink: Equatable, Codable, Sendable {
         let zh = lang.isChinese
         switch kind {
         case .socialMedia: return zh ? "音视频平台" : "Media"
-        case .weixinChannels: return zh ? "微信视频号" : "WeChat Channels"
+        case .weixinChannels: return zh ? "视频号" : "WeChat Channels"
         case .magnet: return zh ? "磁力链接" : "Magnet"
         case .thunder: return zh ? "迅雷链接" : "Thunder"
         case .panShare: return zh ? "网盘分享" : "Cloud Share"
-        case .telegram: return zh ? "Telegram 频道" : "Telegram"
+        case .telegram: return zh ? "电报频道" : "Telegram"
         case .torrentFile: return zh ? "BT 种子" : "Torrent"
         case .genericWeb: return zh ? "网页链接" : "Web Page"
         }
@@ -93,26 +93,60 @@ public enum LinkDetector {
     }
 
     public static func localizedSiteName(_ site: String, lang: ResolvedLanguage) -> String {
-        guard lang.isChinese else { return site }
+        let zh = lang.isChinese
         switch site.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "baidu pan", "baidu": return "百度网盘"
-        case "quark pan", "quark": return "夸克网盘"
-        case "123pan", "pan123": return "123云盘"
-        case "bilibili": return "B站"
-        case "douyin": return "抖音"
-        case "xiaohongshu": return "小红书"
-        case "wechat channels", "weixin": return "微信视频号"
-        case "wechat": return "微信公众号"
-        case "zhihu": return "知乎"
-        case "toutiao": return "今日头条"
-        case "kuaishou": return "快手"
-        case "weibo": return "微博"
-        case "magnet": return "磁力链接"
-        case "thunder": return "迅雷链接"
-        case "bittorrent": return "BT 种子"
+        case "baidu pan", "baidu": return zh ? "百度网盘" : "Baidu Pan"
+        case "quark pan", "quark": return zh ? "夸克网盘" : "Quark Pan"
+        case "123pan", "pan123": return zh ? "123云盘" : "123Pan"
+        case "bilibili", "b站", "哔哩哔哩": return zh ? "B站" : "Bilibili"
+        case "douyin": return zh ? "抖音" : "Douyin"
+        case "xiaohongshu": return zh ? "小红书" : "Xiaohongshu"
+        case "wechat channels", "weixin", "weixin_channels", "视频号", "微信视频号": return zh ? "视频号" : "WeChat Channels"
+        case "wechat": return zh ? "微信公众号" : "WeChat"
+        case "zhihu": return zh ? "知乎" : "Zhihu"
+        case "toutiao": return zh ? "今日头条" : "Toutiao"
+        case "kuaishou": return zh ? "快手" : "Kuaishou"
+        case "weibo": return zh ? "微博" : "Weibo"
+        case "magnet": return zh ? "磁力链接" : "Magnet"
+        case "thunder": return zh ? "迅雷链接" : "Thunder"
+        case "bittorrent": return zh ? "BT 种子" : "BitTorrent"
+        case "x article": return zh ? "X 长文" : "X Article"
+        case "google drive", "gdrive": return zh ? "谷歌云端硬盘" : "Google Drive"
+        case "telegram": return zh ? "电报" : "Telegram"
+        case "youtube": return zh ? "油管" : "YouTube"
+        case "instagram": return zh ? "照片墙" : "Instagram"
+        case "web": return zh ? "网页" : "Web"
+        case "tiktok": return zh ? "抖音国际版" : "TikTok"
+        case "pinterest": return zh ? "拼趣" : "Pinterest"
+        case "twitch": return zh ? "图奇" : "Twitch"
+        case "pixiv": return zh ? "P站" : "Pixiv"
+        case "mega": return zh ? "兆盘" : "Mega"
+        case "pikpak": return zh ? "皮卡网盘" : "PikPak"
         default: return site
         }
     }
+    public static func inboxPicker(for text: String, telegramMode: Bool = false) -> InboxPicker? {
+        switch detect(in: text)?.kind {
+        case .panShare: return .pan
+        case .magnet, .torrentFile, .thunder: return .torrent
+        case .telegram: return .telegram
+        case nil:
+            let token = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return telegramMode || ["saved", "saved_messages", "me"].contains(token)
+                || token.hasPrefix("@") || token.hasPrefix("t.me/") ? .telegram : nil
+        default: return nil
+        }
+    }
+
+    public static func telegramTarget(_ text: String) -> String {
+        let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ["me", "saved", "saved_messages"].contains(token.lowercased()) { return token }
+        if token.range(of: #"^@?[A-Za-z][A-Za-z0-9_]*$"#, options: .regularExpression) != nil {
+            return "t.me/" + (token.hasPrefix("@") ? String(token.dropFirst()) : token)
+        }
+        return token
+    }
+
     private static let socialHosts: [(suffix: String, label: String)] = [
         ("bilibili.com", "Bilibili"),
         ("b23.tv", "Bilibili"),
@@ -156,7 +190,12 @@ public enum LinkDetector {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        // 0. Local .torrent file path (explicit non-symlink absolute path)
+        if trimmed.hasPrefix("file://"), let file = URL(string: trimmed), file.isFileURL,
+           file.host?.isEmpty != false, file.pathExtension.lowercased() == "torrent" {
+            return DetectedLink(url: file.path, kind: .torrentFile, site: "BitTorrent")
+        }
+
+        // Local paths are validated again by the CLI before opening.
         if trimmed.lowercased().hasSuffix(".torrent") && !trimmed.hasPrefix("-") && !trimmed.contains("://") {
             return DetectedLink(url: trimmed, kind: .torrentFile, site: "BitTorrent", passcode: nil, isSupportedByDefault: true)
         }
@@ -190,6 +229,10 @@ public enum LinkDetector {
                   let host = components.host?.lowercased(),
                   !host.isEmpty else {
                 return nil
+            }
+
+            if components.path.lowercased().hasSuffix(".torrent") {
+                return DetectedLink(url: cleanURL, kind: .torrentFile, site: "BitTorrent")
             }
 
             // WeChat Channels

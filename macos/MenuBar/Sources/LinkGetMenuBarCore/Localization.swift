@@ -43,10 +43,41 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case quitApp
     case navInbox
     case navLibrary
-    case navCloud
     case navAccounts
     case navMCP
     case navSettings
+
+    // Workspace controls
+    case general
+    case searchShortcut
+    case lastSevenDays
+    case earlier
+    case summary
+    case quickLook
+    case fileUnavailable
+    case copyLink
+    case openTorrent
+    case scanTelegram
+    case addSource
+    case inboxPrompt
+    case showFiles
+    case save
+    case pictureQuality
+    case range
+    case mediaType
+    case saveTo
+    case chooseDestination
+    case allItems
+    case thisEpisode
+    case chooseImages
+    case chooseEpisodes
+    case showInLibrary
+    case current
+    case emptyTorrent
+    case pasteSuggestion
+    case episodePosition
+    case inspectPreview
+    case magnetMetadata
 
     // Modes
     case modeAuto
@@ -111,7 +142,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case finishAction
 
     // Inbox & Interactive Selectors (U11-U13)
-    case inboxSubtitle
     case formatCardsTitle
     case galleryGridTitle
     case gallerySelectAll
@@ -149,11 +179,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case libraryOpenOriginal
 
     // Cloud / BT / TG (U14)
-    case cloudSubtitle
-    case cloudTabPan
-    case cloudTabTorrent
-    case cloudTabTelegram
-    case cloudInputPlaceholder
     case cloudPasscodePlaceholder
     case cloudParseButton
     case cloudSearchFilesPlaceholder
@@ -204,7 +229,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case gdriveWizardScopeNote
 
     // MCP Hub (U19)
-    case mcpSubtitle
     case mcpToolsCountBadge
     case mcpCopyConfig
     case mcpConfigCopied
@@ -216,7 +240,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case mcpGroupDiagnostics
 
     // Settings & Doctor & Help (U09, U10, U17)
-    case settingsSubtitle
     case settingsLanguage
     case langSystem
     case langZh
@@ -395,13 +418,43 @@ public enum L10n {
     }
 
     private static let zhTable: [L10nKey: String] = [
+        .general: "通用",
+        .searchShortcut: "搜索  ⌘F",
+        .lastSevenDays: "最近七天",
+        .earlier: "更早",
+        .summary: "摘要",
+        .quickLook: "快速查看",
+        .fileUnavailable: "没有可用的本地文件",
+        .copyLink: "复制链接",
+        .openTorrent: "打开 .torrent…",
+        .scanTelegram: "扫描电报收藏或频道…",
+        .addSource: "添加来源",
+        .inboxPrompt: "粘贴链接，或拖入种子和二维码",
+        .showFiles: "查看文件",
+        .save: "保存",
+        .pictureQuality: "画质",
+        .range: "范围",
+        .mediaType: "类型",
+        .saveTo: "存到",
+        .chooseDestination: "选择文件夹…",
+        .allItems: "全部",
+        .thisEpisode: "仅这一集",
+        .chooseImages: "选择图片",
+        .chooseEpisodes: "选择分集",
+        .showInLibrary: "在媒体库中查看",
+        .current: "当前",
+        .emptyTorrent: "未获取到文件列表。请打开本地种子文件重试。",
+        .pasteSuggestion: "粘贴剪贴板里的%@链接",
+        .episodePosition: "·  合集第 %d 集，共 %d 集",
+        .inspectPreview: "预览链接和画质",
+        .magnetMetadata: "联网获取文件列表",
+
         .appName: "LinkGet",
         .openWorkspace: "打开工作区",
         .commandPalette: "命令面板",
         .quitApp: "退出 LinkGet",
         .navInbox: "收件箱",
         .navLibrary: "媒体库",
-        .navCloud: "网盘与磁力",
         .navAccounts: "账号",
         .navMCP: "AI & MCP",
         .navSettings: "设置",
@@ -447,7 +500,7 @@ public enum L10n {
         .embedSubs: "内嵌字幕",
         .xGifUnder1MB: "X 动图 ≤1MB GIF",
         .danmakuASS: "B站弹幕 (.ass)",
-        .gdriveBackup: "备份到 Google Drive",
+        .gdriveBackup: "备份到谷歌云端硬盘",
         .subfolderLabel: "目录归档",
         .codecLabel: "编码策略",
         .qualityLabel: "清晰度",
@@ -465,7 +518,6 @@ public enum L10n {
         .nextAction: "下一步",
         .finishAction: "完成设置",
 
-        .inboxSubtitle: "实时捕获与下载队列",
         .formatCardsTitle: "可选画质与编码",
         .galleryGridTitle: "图集多选",
         .gallerySelectAll: "全选",
@@ -500,19 +552,14 @@ public enum L10n {
         .libraryTranscriptSummary: "AI 阅读摘要",
         .libraryOpenOriginal: "打开原链接",
 
-        .cloudSubtitle: "网盘、种子与频道媒体",
-        .cloudTabPan: "网盘分享",
-        .cloudTabTorrent: "磁力与种子",
-        .cloudTabTelegram: "Telegram 频道",
-        .cloudInputPlaceholder: "粘贴百度/夸克/123/Mega/PikPak 链接或 magnet: / .torrent…",
         .cloudPasscodePlaceholder: "自动识别",
-        .cloudParseButton: "解析文件树",
+        .cloudParseButton: "查看文件",
         .cloudSearchFilesPlaceholder: "搜索文件名…",
         .torrentDropLabel: "拖入 .torrent 文件或粘贴 magnet:? 链接",
         .torrentPrivateShield: "私有种子保护已启用",
         .torrentNoSeedBadge: "严格零上传 · 不做种",
-        .tgPrivacyShieldTitle: "1:1 私聊隐私保护已启用",
-        .tgPrivacyShieldBody: "仅只读扫描公开或已加入的频道、群组与收藏夹，绝不访问任何 1:1 私人私聊。",
+        .tgPrivacyShieldTitle: "已屏蔽一对一私聊",
+        .tgPrivacyShieldBody: "只读取公开或已加入的频道、群组、机器人和收藏。不会访问一对一私聊。",
         .tgFilterAll: "全部",
         .tgFilterVideo: "视频",
         .tgFilterAudio: "音频",
@@ -525,7 +572,7 @@ public enum L10n {
         .accountExpired: "登录已过期",
         .accountDisconnected: "未连接",
         .accountNeedsSetup: "待配置",
-        .accountEncryptedBadge: "凭据仅存本机 macOS 钥匙串",
+        .accountEncryptedBadge: "凭据保存在本机钥匙串",
         .accountRefreshAll: "刷新状态",
         .weixinZeroF12Action: "微信扫码登录",
         .qrLoginAction: "扫码登录",
@@ -537,14 +584,14 @@ public enum L10n {
         .qrStateExpired: "二维码已过期，请刷新",
         .qrCountdownSuffix: "后过期",
         .qrSimulateConfirm: "刷新二维码",
-        .tgWizardTitle: "Telegram 凭据配置向导",
+        .tgWizardTitle: "电报凭据配置向导",
         .tgWizardSubtitle: "仅在未内置凭据时需要；凭据将加密保存在本机钥匙串。",
         .tgWizardOpenSite: "打开 my.telegram.org/apps",
         .tgWizardApiIdLabel: "App api_id（纯数字）",
         .tgWizardApiHashLabel: "App api_hash（32 位十六进制）",
         .tgWizardBuiltinHint: "提示：若已内置凭据，可直接返回点击「扫码登录」。",
         .tgWizardSaveAction: "校验并加密保存",
-        .gdriveWizardTitle: "Google Drive 备份向导",
+        .gdriveWizardTitle: "谷歌云端硬盘备份向导",
         .gdriveWizardSubtitle: "仅授权专属备份目录，自动同步下载记录，不读取网盘内其他文件。",
         .gdriveWizardOpenConsole: "打开 Google Cloud Console",
         .gdriveWizardDropClientJSON: "将下载的 client_secret.json 拖放至此处",
@@ -553,7 +600,6 @@ public enum L10n {
         .gdriveWizardInvalidBadge: "JSON 格式不合法（缺少客户端凭据）",
         .gdriveWizardScopeNote: "仅限 LinkGet 专属目录，最小权限授权",
 
-        .mcpSubtitle: "AI 助手工具接入",
         .mcpToolsCountBadge: "20 项工具",
         .mcpCopyConfig: "复制配置",
         .mcpConfigCopied: "已复制配置",
@@ -564,7 +610,6 @@ public enum L10n {
         .mcpGroupCloud: "网盘与磁力",
         .mcpGroupDiagnostics: "体检与排障",
 
-        .settingsSubtitle: "偏好设置与环境状态",
         .settingsLanguage: "界面语言",
         .langSystem: "跟随系统",
         .langZh: "简体中文",
@@ -594,7 +639,7 @@ public enum L10n {
 
         .onboardingTitle: "欢迎使用 LinkGet",
         .onboardingStep1Title: "粘贴任意链接，一键保存到照片或文件夹",
-        .onboardingStep1Desc: "支持 B站、YouTube、X、微信视频号、小红书与主流网盘，自动匹配最高画质。",
+        .onboardingStep1Desc: "在收件箱粘贴视频、网盘或频道链接。点眼睛预览，按回车保存或查看文件。",
         .onboardingStep2Title: "选择默认保存位置",
         .onboardingStep2Desc: "随时可在菜单栏或设置中切换，不会修改原有图库文件。",
         .onboardingStep3Title: "按需连接平台账号（可选）",
@@ -621,7 +666,7 @@ public enum L10n {
         .paletteActionOpenWelcome: "打开首次欢迎引导",
 
         .engineReady: "引擎就绪",
-        .engineMissing: "下载组件未就绪 · 修复",
+        .engineMissing: "缺少下载组件",
         .engineChecking: "正在检测引擎…",
         .readOnlyBadge: "只读",
         .dirLabel: "文件夹",
@@ -669,13 +714,43 @@ public enum L10n {
     ]
 
     private static let enTable: [L10nKey: String] = [
+        .general: "General",
+        .searchShortcut: "Search  ⌘F",
+        .lastSevenDays: "Last 7 Days",
+        .earlier: "Earlier",
+        .summary: "Summary",
+        .quickLook: "Quick Look",
+        .fileUnavailable: "No local file available",
+        .copyLink: "Copy Link",
+        .openTorrent: "Open .torrent…",
+        .scanTelegram: "Scan Telegram Saved Messages or Channel…",
+        .addSource: "Add Source",
+        .inboxPrompt: "Paste a link or drop a torrent or QR image",
+        .showFiles: "Show Files",
+        .save: "Save",
+        .pictureQuality: "Quality",
+        .range: "Range",
+        .mediaType: "Type",
+        .saveTo: "Save to",
+        .chooseDestination: "Choose Folder…",
+        .allItems: "All items",
+        .thisEpisode: "This episode",
+        .chooseImages: "Choose images",
+        .chooseEpisodes: "Choose episodes",
+        .showInLibrary: "Show in Library",
+        .current: "Current",
+        .emptyTorrent: "No files found. Try opening a local .torrent file.",
+        .pasteSuggestion: "Paste %@ link from clipboard",
+        .episodePosition: "·  Episode %d of %d",
+        .inspectPreview: "Preview link and formats",
+        .magnetMetadata: "Fetch Metadata",
+
         .appName: "LinkGet",
         .openWorkspace: "Open Workspace",
         .commandPalette: "Command Palette",
         .quitApp: "Quit LinkGet",
         .navInbox: "Inbox",
         .navLibrary: "Library",
-        .navCloud: "Cloud & Magnet",
         .navAccounts: "Accounts",
         .navMCP: "AI & MCP",
         .navSettings: "Settings",
@@ -739,7 +814,6 @@ public enum L10n {
         .nextAction: "Next",
         .finishAction: "Finish",
 
-        .inboxSubtitle: "Capture links and track live downloads",
         .formatCardsTitle: "Quality & Format",
         .galleryGridTitle: "Gallery Selection",
         .gallerySelectAll: "Select All",
@@ -774,13 +848,8 @@ public enum L10n {
         .libraryTranscriptSummary: "AI Summary",
         .libraryOpenOriginal: "Open Original",
 
-        .cloudSubtitle: "Cloud shares, torrents & channels",
-        .cloudTabPan: "Cloud Shares",
-        .cloudTabTorrent: "Torrent & Magnet",
-        .cloudTabTelegram: "Telegram Channels",
-        .cloudInputPlaceholder: "Paste Baidu/Quark/123Pan/Mega/PikPak link or magnet: / .torrent…",
         .cloudPasscodePlaceholder: "Auto",
-        .cloudParseButton: "Parse Tree",
+        .cloudParseButton: "Show Files",
         .cloudSearchFilesPlaceholder: "Search filenames…",
         .torrentDropLabel: "Drop a .torrent file or paste a magnet:? URI",
         .torrentPrivateShield: "Private Torrent Shield Active",
@@ -827,7 +896,6 @@ public enum L10n {
         .gdriveWizardInvalidBadge: "Invalid JSON (missing client credentials)",
         .gdriveWizardScopeNote: "Minimal permission: dedicated LinkGet folder only",
 
-        .mcpSubtitle: "AI assistant tool bridge",
         .mcpToolsCountBadge: "20 Tools",
         .mcpCopyConfig: "Copy Configuration",
         .mcpConfigCopied: "Copied",
@@ -838,7 +906,6 @@ public enum L10n {
         .mcpGroupCloud: "Cloud & Magnet",
         .mcpGroupDiagnostics: "Diagnostics & Setup",
 
-        .settingsSubtitle: "Appearance, shortcuts, proxy & environment",
         .settingsLanguage: "Language",
         .langSystem: "System",
         .langZh: "简体中文",
@@ -868,7 +935,7 @@ public enum L10n {
 
         .onboardingTitle: "Welcome to LinkGet",
         .onboardingStep1Title: "Paste Any Link, Save to Photos or Folder",
-        .onboardingStep1Desc: "Works with YouTube, Bilibili, X, WeChat Channels, and cloud drives at original quality.",
+        .onboardingStep1Desc: "Paste a video, share or channel link in Inbox. Click the eye to preview, or press Return to save or list files.",
         .onboardingStep2Title: "Default Save Destination",
         .onboardingStep2Desc: "Switch anytime from the menu bar or Settings without touching existing libraries.",
         .onboardingStep3Title: "Optional Accounts & Shortcuts",
@@ -895,7 +962,7 @@ public enum L10n {
         .paletteActionOpenWelcome: "Open First-Run Welcome",
 
         .engineReady: "Engine Ready",
-        .engineMissing: "Downloader not ready · Fix",
+        .engineMissing: "Engine missing",
         .engineChecking: "Checking Engine…",
         .readOnlyBadge: "Read-only",
         .dirLabel: "Folder",

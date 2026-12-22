@@ -33,7 +33,7 @@ struct ScreenCaptureConfig {
     }
 }
 
-/// Renders the full 18-screen Round 3 flagship capture matrix at 2x Retina into deterministic PNGs and exits 0.
+/// Render deterministic 2x Retina fixtures in offscreen windows.
 @MainActor
 enum ScreenCaptureRunner {
     static func run(config: ScreenCaptureConfig) -> Never {
@@ -47,7 +47,7 @@ enum ScreenCaptureRunner {
             exit(1)
         }
 
-        let workspaceSize = CGSize(width: 940, height: 640)
+        let workspaceSize = CommandLine.arguments.contains("--minimum-size") ? CGSize(width: 920, height: 620) : CGSize(width: 940, height: 640)
         let primaryPalette: LinkGetPalette = config.defaultTheme == .light ? .swissLight : .obsidianDark
         var capturedFiles: [String] = []
 
@@ -74,6 +74,7 @@ enum ScreenCaptureRunner {
         // 01. Popover (active queue + URL token + clipboard banner)
         let popModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
         popModel.showAdvancedOptions = false
+        popModel.urlInput = config.lang.isChinese ? "https://b23.tv/CraftLab" : "https://youtu.be/LocalCraft2"
         save("01-popover.png", width: 360, view: PopoverView(model: popModel, forcedPalette: primaryPalette))
 
         // 02. Popover Empty
@@ -83,22 +84,15 @@ enum ScreenCaptureRunner {
         // 03. Popover Error + Failed Queue Item
         let popErrModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
         popErrModel.showAdvancedOptions = false
-        popErrModel.activeDiagnosis = ErrorDiagnoser.card(for: "weixin_hy_token_missing", lang: config.lang)
-        let failedTitle = config.lang.isChinese ? "微信视频号：独立开发者访谈实录" : "WeChat Channels: Indie Builder Interview"
+        popErrModel.urlInput = popModel.urlInput
+        guard let failed = popErrModel.state.tasks.first(where: { $0.status == .failed }),
+              let diagnosisCode = failed.diagnosisCode else {
+            fatalError("Missing failure fixture")
+        }
+        let failedTitle = failed.title
+        popErrModel.activeDiagnosis = ErrorDiagnoser.card(for: diagnosisCode, lang: config.lang)
         popErrModel.activeDiagnosisTaskTitle = failedTitle
-        popErrModel.state.replaceTasks([
-            DownloadTaskItem(
-                id: "t-fail-pop",
-                url: "https://weixin.qq.com/sph/AbCdEf987654",
-                title: failedTitle,
-                site: "WeChat Channels",
-                mode: .video,
-                status: .failed,
-                progress: 0.0,
-                errorMessage: "weixin hy_token missing",
-                diagnosisCode: "weixin_hy_token_missing"
-            )
-        ])
+        popErrModel.state.replaceTasks([failed])
         save("03-popover-error-queue.png", width: 360, view: PopoverView(model: popErrModel, forcedPalette: primaryPalette))
 
         // 04. Workspace Inbox (driven by real inspect + list CLI JSON fixtures)
@@ -123,9 +117,16 @@ enum ScreenCaptureRunner {
 
         // 08. Workspace Cloud (driven by real pan ls --json fixture)
         let cloudModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        cloudModel.workspaceSection = .cloud
-        cloudModel.cloudSubTab = .pan
+        cloudModel.seedPicker(.pan)
         saveWorkspace("08-workspace-cloud.png", model: cloudModel)
+
+        for picker in [InboxPicker.torrent, .telegram] {
+            let model = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+            model.seedPicker(picker)
+            saveWorkspace("08-workspace-\(picker.rawValue).png", model: model)
+        }
+        libraryModel.libraryGridMode = false
+        saveWorkspace("06-workspace-list.png", model: libraryModel)
 
         // 09. Workspace Accounts (3 compact sections + connected mix)
         let accountsModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
@@ -139,7 +140,8 @@ enum ScreenCaptureRunner {
 
         // 11. Workspace AI & MCP
         let mcpModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        mcpModel.workspaceSection = .mcp
+        mcpModel.workspaceSection = .settings
+        mcpModel.showMCP = true
         saveWorkspace("11-workspace-mcp.png", model: mcpModel)
 
         // 12. Workspace Settings & Doctor (healthy)
@@ -164,29 +166,29 @@ enum ScreenCaptureRunner {
 
         // 17. QR States (Waiting + Expired + Confirmed) & Clean Consumer Diagnosis Cards
         let qrWaiting = QRLoginSessionState(
-            platformKey: "bilibili",
-            platformTitle: config.lang.isChinese ? "B站" : "Bilibili",
-            qrPayloadURL: "https://passport.bilibili.com/h5-app/passport/login/scan?navhide=1&qrcode_key=linkget_r3_preview",
+            platformKey: config.lang.isChinese ? "bilibili" : "telegram",
+            platformTitle: config.lang.isChinese ? "B站" : "Telegram",
+            qrPayloadURL: config.lang.isChinese ? "https://passport.bilibili.com/h5-app/passport/login/scan?qrcode_key=linkget_preview" : "tg://login?token=linkget_preview",
             sessionID: "qr_sess_01",
             phase: .waiting,
             remainingSeconds: 164
         )
         let qrExpired = QRLoginSessionState(
-            platformKey: "baidu",
-            platformTitle: config.lang.isChinese ? "百度网盘" : "Baidu Pan",
+            platformKey: config.lang.isChinese ? "baidu" : "telegram",
+            platformTitle: config.lang.isChinese ? "百度网盘" : "Telegram",
             qrPayloadURL: "",
             phase: .expired,
             remainingSeconds: 0
         )
         let qrConfirmed = QRLoginSessionState(
-            platformKey: "quark",
-            platformTitle: config.lang.isChinese ? "夸克网盘" : "Quark Pan",
+            platformKey: config.lang.isChinese ? "quark" : "telegram",
+            platformTitle: config.lang.isChinese ? "夸克网盘" : "Telegram",
             qrPayloadURL: "",
             phase: .confirmed,
             remainingSeconds: 0,
-            accountLabel: config.lang.isChinese ? "夸克账号 · 已连接" : "Quark · Connected"
+            accountLabel: config.lang.isChinese ? "夸克账号 · 已连接" : "Telegram · Connected"
         )
-        let diagWeixin = ErrorDiagnoser.card(for: "weixin_hy_token_missing", lang: config.lang)
+        let diagnosis = ErrorDiagnoser.card(for: diagnosisCode, lang: config.lang)
         let diagProxy = ErrorDiagnoser.card(for: "proxy_overseas_timeout", lang: config.lang)
 
         let qrAndDiagComposite = ZStack {
@@ -199,7 +201,7 @@ enum ScreenCaptureRunner {
                 }
                 HStack(alignment: .top, spacing: 14) {
                     ErrorDiagnosisCardView(
-                        card: diagWeixin,
+                        card: diagnosis,
                         lang: config.lang,
                         compact: false,
                         linkedTaskTitle: failedTitle,

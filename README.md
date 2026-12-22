@@ -12,7 +12,7 @@
 flowchart TB
     subgraph TRIDENT["Trident Architecture — Three First-Class Surfaces"]
         direction LR
-        M["1. macOS Menu Bar App (LinkGet)\nPrimary Entry · Clipboard & Drag-Drop\nLinear-Style Workspace · Visual QR · 1-Click MCP"]
+        M["1. macOS Menu Bar App (LinkGet)\nPrimary Entry · Clipboard & Drag-Drop\nNative Workspace · Visual QR · 1-Click MCP"]
         C["2. CLI & Dark TUI (linkget / linkget tui)\nPower Users · FastDL · Sniffer · Live · Comments\nOffline Articles · AI Read · Go pan-engine"]
         A["3. Native MCP Server (linkget mcp)\nAI-Era Moat · 20 Tools over stdio JSON-RPC 2.0\nClaude Desktop · Cursor · Codex · T3 Code"]
     end
@@ -37,12 +37,16 @@ flowchart TB
 
 ### 1. macOS Menu Bar App (`LinkGet`) — Primary Entry for All macOS Users
 
-Built natively in SwiftUI for macOS 13+ (`LSUIElement`, stays out of your Dock until you need it), with a lightweight menu bar popover and an on-demand Linear-style workspace:
+Built natively in SwiftUI for macOS 13+ (`LSUIElement`, stays out of your Dock until you need it), with a lightweight menu bar popover and an on-demand workspace.
+
+Use **⌘1 Inbox**, **⌘2 Library**, **⌘3 Accounts**, and **⌘4 Settings**. Press **⌘K** to search commands. In Inbox, paste a link and press Return to save. The eye button inspects the link and can fetch an HTTPS thumbnail. The Range menu selects images and episodes. Cloud shares, torrents and Telegram links open file pickers in place. Use **+** to scan a QR code, open a local torrent, or enter a Telegram channel name or `saved`.
+
+Library opens as a dated cover grid. Search with **⌘F**, switch to the list, or select a local file and press Space for Quick Look. A private JPEG cache keeps covers available after Photos import or local file removal.
 
 - **Zero-friction capture:** Clipboard watcher, drag-and-drop URLs/files, global hotkey (`⌥⌘L`), and 1-click **Scan Clipboard QR** via Apple Vision.
 - **Visual QR & zero-F12 login:** Guided visual QR sign-in (Bilibili & cloud drives) and zero-F12 isolated browser login for WeChat Channels (`weixin`).
 - **Human-readable error diagnosis:** Translates raw extractor, network, and cookie failures into plain-language recovery steps with credentials redacted.
-- **1-click MCP config copy:** Copy ready-to-paste JSON for Claude Desktop, Cursor, Codex, or T3 Code straight from the app.
+- **1-click MCP config copy:** Copy ready-to-paste JSON for Claude Desktop, Cursor, Codex, or T3 Code from **Settings → AI & MCP**.
 - **One-command build & bundle:**
   ```sh
   linkget install-menubar

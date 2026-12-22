@@ -82,10 +82,17 @@ public enum SubfolderMode: String, CaseIterable, Codable, Sendable, Identifiable
 public enum WorkspaceSection: String, CaseIterable, Codable, Sendable, Identifiable {
     case inbox
     case library
-    case cloud
     case accounts
-    case mcp
     case settings
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let key = try container.decode(String.self)
+        guard let route = WorkspaceRoute(key) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown workspace section")
+        }
+        self = route.section
+    }
 
     public var id: String { rawValue }
 
@@ -93,9 +100,7 @@ public enum WorkspaceSection: String, CaseIterable, Codable, Sendable, Identifia
         switch self {
         case .inbox: return "tray.and.arrow.down"
         case .library: return "books.vertical"
-        case .cloud: return "externaldrive.connected.to.line.below"
         case .accounts: return "person.crop.circle.badge.checkmark"
-        case .mcp: return "cpu"
         case .settings: return "slider.horizontal.3"
         }
     }
@@ -104,15 +109,29 @@ public enum WorkspaceSection: String, CaseIterable, Codable, Sendable, Identifia
         switch self {
         case .inbox: return L10n.text(.navInbox, lang: lang)
         case .library: return L10n.text(.navLibrary, lang: lang)
-        case .cloud: return L10n.text(.navCloud, lang: lang)
         case .accounts: return L10n.text(.navAccounts, lang: lang)
-        case .mcp: return L10n.text(.navMCP, lang: lang)
         case .settings: return L10n.text(.navSettings, lang: lang)
         }
     }
 }
 
-public enum CloudSubTab: String, CaseIterable, Codable, Sendable, Identifiable {
+public struct WorkspaceRoute: Equatable, Sendable {
+    public let section: WorkspaceSection
+    public let showMCP: Bool
+
+    public init?(_ key: String) {
+        showMCP = key == "mcp"
+        switch key {
+        case "cloud": section = .inbox
+        case "mcp": section = .settings
+        default:
+            guard let value = WorkspaceSection(rawValue: key) else { return nil }
+            section = value
+        }
+    }
+}
+
+public enum InboxPicker: String, CaseIterable, Codable, Sendable, Identifiable {
     case pan
     case torrent
     case telegram
@@ -345,6 +364,7 @@ public struct HistoryEntry: Identifiable, Equatable, Codable, Sendable {
     public let filesizeBytes: Int64?
     public let outputPath: String?
     public let createdAt: String
+    public let coverPath: String?
     public let previewMarkdown: String?
     public let transcriptSummary: String?
 
@@ -362,6 +382,7 @@ public struct HistoryEntry: Identifiable, Equatable, Codable, Sendable {
         filesizeBytes: Int64? = nil,
         outputPath: String? = nil,
         createdAt: String = "",
+        coverPath: String? = nil,
         previewMarkdown: String? = nil,
         transcriptSummary: String? = nil
     ) {
@@ -378,6 +399,7 @@ public struct HistoryEntry: Identifiable, Equatable, Codable, Sendable {
         self.filesizeBytes = filesizeBytes
         self.outputPath = outputPath
         self.createdAt = createdAt
+        self.coverPath = coverPath
         self.previewMarkdown = previewMarkdown
         self.transcriptSummary = transcriptSummary
     }
@@ -493,6 +515,7 @@ public struct InspectSummary: Equatable, Codable, Sendable {
     public let author: String
     public let durationText: String
     public let kind: String
+    public let thumbnailURL: String?
     public let probeStatus: String
     public let formats: [FormatEntry]
     public let galleryItems: [GalleryMediaItem]
@@ -505,6 +528,7 @@ public struct InspectSummary: Equatable, Codable, Sendable {
         author: String = "",
         durationText: String = "",
         kind: String = "",
+        thumbnailURL: String? = nil,
         probeStatus: String = "",
         formats: [FormatEntry] = [],
         galleryItems: [GalleryMediaItem] = [],
@@ -516,6 +540,7 @@ public struct InspectSummary: Equatable, Codable, Sendable {
         self.author = author
         self.durationText = durationText
         self.kind = kind
+        self.thumbnailURL = thumbnailURL
         self.probeStatus = probeStatus
         self.formats = formats
         self.galleryItems = galleryItems
@@ -566,6 +591,7 @@ public struct InspectSummary: Equatable, Codable, Sendable {
             author: author,
             durationText: durationText,
             kind: kind.isEmpty ? "collection" : kind,
+            thumbnailURL: thumbnailURL,
             probeStatus: probeStatus,
             formats: formats,
             galleryItems: galleryItems,
@@ -651,6 +677,22 @@ public struct CloudTreeResult: Equatable, Codable, Sendable {
 
     public var selectableIndices: Set<Int> {
         Set(files.compactMap { $0.isSelectable ? $0.selectIndex : nil })
+    }
+
+    public func visibleFiles(query: String, expanded: Set<String>) -> [CloudFileEntry] {
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !keyword.isEmpty {
+            return files.filter { $0.name.localizedCaseInsensitiveContains(keyword) || $0.path.localizedCaseInsensitiveContains(keyword) }
+        }
+        let closed = Set(files.filter { $0.isDir && !expanded.contains($0.path) }.map { $0.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) })
+        return files.filter { file in
+            var parent = ""
+            for part in file.path.split(separator: "/").dropLast() {
+                parent += (parent.isEmpty ? "" : "/") + part
+                if closed.contains(parent) { return false }
+            }
+            return true
+        }
     }
 
     public static func togglingSelection(_ file: CloudFileEntry, in current: Set<Int>) -> Set<Int> {
@@ -871,7 +913,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
         [
             PlatformAccountStatus(
                 key: "weixin",
-                nameZH: "微信视频号",
+                nameZH: "视频号",
                 nameEN: "WeChat Channels",
                 symbolName: "play.rectangle.on.rectangle",
                 category: .content,
@@ -893,7 +935,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
             ),
             PlatformAccountStatus(
                 key: "telegram",
-                nameZH: "Telegram",
+                nameZH: "电报",
                 nameEN: "Telegram",
                 symbolName: "paperplane",
                 category: .content,
@@ -937,7 +979,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
             ),
             PlatformAccountStatus(
                 key: "pikpak",
-                nameZH: "PikPak",
+                nameZH: "皮卡网盘",
                 nameEN: "PikPak",
                 symbolName: "bolt.horizontal.circle",
                 category: .cloudDrive,
@@ -948,7 +990,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
             ),
             PlatformAccountStatus(
                 key: "mega",
-                nameZH: "Mega",
+                nameZH: "兆盘",
                 nameEN: "Mega",
                 symbolName: "lock.icloud",
                 category: .cloudDrive,
@@ -961,7 +1003,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
             ),
             PlatformAccountStatus(
                 key: "gdrive",
-                nameZH: "Google Drive",
+                nameZH: "谷歌云端硬盘",
                 nameEN: "Google Drive",
                 symbolName: "externaldrive.badge.icloud",
                 category: .cloudBackup,

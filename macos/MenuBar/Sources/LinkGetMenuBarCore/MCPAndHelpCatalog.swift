@@ -55,7 +55,7 @@ public enum MCPToolCatalog {
         MCPToolDescriptor(name: "record_live", group: .media, readOnly: false, summaryZH: "崩溃安全分片 MP4 录制直播流", summaryEN: "Record live streams to crash-safe fragmented MP4"),
 
         // Articles & Comments (3)
-        MCPToolDescriptor(name: "fetch_comments", group: .articles, readOnly: false, summaryZH: "拉取并导出 B站 / YouTube 评论（HTML/XLSX/CSV/MD）", summaryEN: "Fetch & export Bilibili / YouTube comments"),
+        MCPToolDescriptor(name: "fetch_comments", group: .articles, readOnly: false, summaryZH: "拉取并导出 B站 / 油管评论（HTML/XLSX/CSV/MD）", summaryEN: "Fetch & export Bilibili / YouTube comments"),
         MCPToolDescriptor(name: "search_library", group: .articles, readOnly: true, summaryZH: "秒级全文检索已保存的视频、文章与 AI 摘要", summaryEN: "Instant full-text search across saved videos, articles & summaries"),
         MCPToolDescriptor(name: "get_history", group: .articles, readOnly: true, summaryZH: "按平台、收藏夹与状态查询历史下载记录", summaryEN: "Query recent parsed and downloaded library items"),
 
@@ -66,7 +66,7 @@ public enum MCPToolCatalog {
         MCPToolDescriptor(name: "scan_qr", group: .aiRead, readOnly: true, summaryZH: "Apple Vision 识别本地图片或剪贴板二维码", summaryEN: "Apple Vision QR decoder for image files & clipboard"),
 
         // Cloud / BT / TG (3)
-        MCPToolDescriptor(name: "pan_providers", group: .cloud, readOnly: true, summaryZH: "查询五大网盘、BT 与 Telegram 引擎能力", summaryEN: "List cloud drive, BT/Magnet & Telegram providers"),
+        MCPToolDescriptor(name: "pan_providers", group: .cloud, readOnly: true, summaryZH: "查询五大网盘、BT 与电报引擎能力", summaryEN: "List cloud drive, BT/Magnet & Telegram providers"),
         MCPToolDescriptor(name: "pan_detect", group: .cloud, readOnly: true, summaryZH: "识别网盘链接、提取码、磁力与迅雷链接", summaryEN: "Detect cloud shares, passcodes, magnet & thunder URIs"),
         MCPToolDescriptor(name: "pan_parse_share", group: .cloud, readOnly: true, summaryZH: "解析网盘文件树、.torrent 种子与只读 TG 频道", summaryEN: "Parse cloud share trees, .torrent & read-only TG links"),
 
@@ -174,7 +174,7 @@ public enum HelpCatalog {
             id: "help-weixin",
             categoryZH: "账号登录",
             categoryEN: "Accounts",
-            titleZH: "微信视频号一键扫码登录",
+            titleZH: "视频号一键扫码登录",
             titleEN: "One-Click WeChat Channels QR Login",
             summaryZH: "在「账号」中微信扫码一次即可解析视频号，无需额外工具，凭据安全保存在本机钥匙串。",
             summaryEN: "Scan once with WeChat in Accounts to save Channels videos without any browser DevTools.",
@@ -196,18 +196,18 @@ public enum HelpCatalog {
             categoryEN: "Cloud & BT",
             titleZH: "五大网盘与严格不做种 BT 下载",
             titleEN: "5 Cloud Drives & Strict Zero-Upload BT",
-            summaryZH: "支持百度、夸克、123云盘、Mega 与 PikPak；BT/磁力下载强制零上传，私有种子自动隔离。",
-            summaryEN: "Supports Baidu/Quark/123Pan/Mega/PikPak plus strict zero-upload BitTorrent with private-torrent isolation.",
+            summaryZH: "在收件箱粘贴网盘或磁力链接，也可从加号菜单打开种子。选好文件再下载。私有种子隔离，不做种。",
+            summaryEN: "Paste a share or magnet in Inbox, or open a .torrent from +. Select files before downloading. Private torrents stay isolated with uploads disabled.",
             commandExample: "linkget bt get --select 1,3-5 --folder ~/Downloads -- <magnet>"
         ),
         HelpTopic(
             id: "help-telegram",
             categoryZH: "隐私安全",
             categoryEN: "Privacy",
-            titleZH: "Telegram 频道扫描与 1:1 私聊拒绝策略",
+            titleZH: "电报频道与收藏",
             titleEN: "Telegram Channel Scanner & 1:1 DM Privacy Shield",
-            summaryZH: "支持按视频/音频/文档过滤扫描频道与收藏夹；内核级拒绝访问 1:1 私人私聊。",
-            summaryEN: "Filter media by video/audio/document in channels and Saved Messages; 1:1 private DMs are refused.",
+            summaryZH: "在收件箱粘贴 t.me 链接，或点加号后输入频道名或 saved。可按类型筛选，不读取一对一私聊。",
+            summaryEN: "Paste a t.me link in Inbox, or choose Telegram from + and enter a channel name or saved. Private DMs are blocked.",
             commandExample: "linkget tg scan t.me/channel --type video --json"
         ),
         HelpTopic(
@@ -216,8 +216,8 @@ public enum HelpCatalog {
             categoryEN: "AI Read",
             titleZH: "离线文章归档、语音转写与 MCP 集成",
             titleEN: "Offline Articles, Whisper ASR & MCP Server",
-            summaryZH: "一键将 X 长文、微信公众号、知乎与视频转为结构化 Markdown、转写文本和关键帧。",
-            summaryEN: "Convert X Articles, WeChat posts, and videos into offline Markdown, transcripts, and keyframes.",
+            summaryZH: "在收件箱选择 AI 阅读。在「设置 → AI & MCP」复制客户端配置，查看 20 个工具。",
+            summaryEN: "Choose AI Read in Inbox. Open Settings → AI & MCP to copy a client configuration and browse all 20 tools.",
             commandExample: "linkget read --json -- <url>"
         ),
         HelpTopic(
@@ -236,8 +236,8 @@ public enum HelpCatalog {
             categoryEN: "Shortcuts",
             titleZH: "全局快捷键与拖放操作",
             titleEN: "Global Hotkeys & Drag-and-Drop",
-            summaryZH: "⌥⌘L 全局捕获剪贴板；⌘K 打开命令面板；⌘⇧W 打开或隐藏工作区；直接拖入 .torrent 或二维码截图。",
-            summaryEN: "⌥⌘L captures clipboard anywhere; ⌘K opens Command Palette; ⌘⇧W toggles Workspace; drop .torrent or QR images.",
+            summaryZH: "⌘1–4 切换收件箱、媒体库、账号和设置。⌘K 打开命令面板，⌘F 搜索媒体库，空格键快速查看。⌥⌘L 捕获剪贴板，⌘⇧W 切换工作区。",
+            summaryEN: "⌘1–4 opens Inbox, Library, Accounts or Settings. Use ⌘K for commands, ⌘F for Library search, Space for Quick Look, ⌥⌘L for clipboard capture and ⌘⇧W for Workspace.",
             commandExample: "linkget qr --clipboard --json"
         ),
     ]

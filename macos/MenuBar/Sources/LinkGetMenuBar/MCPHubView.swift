@@ -24,13 +24,6 @@ struct MCPHubView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
-                WorkspacePageHeader(
-                    title: model.t(.navMCP),
-                    subtitle: model.t(.mcpSubtitle)
-                ) {
-                    engineStatusBadge
-                }
-
                 // 1-Click Client Config Copy Card
                 LinearSurfaceCard(elevated: false, padding: 14) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -44,6 +37,7 @@ struct MCPHubView: View {
                             )
 
                             Spacer(minLength: 8)
+                            engineStatusBadge
 
                             Button {
                                 model.copyMCPConfig()
@@ -86,13 +80,14 @@ struct MCPHubView: View {
                                     )
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(model.t(.copyAction))
                             .help(model.t(.copyAction))
 
                             Spacer(minLength: 8)
 
                             if model.resolvedCLIPath == nil {
                                 Button(model.lang.isChinese ? "前往设置定位组件" : "Locate in Settings") {
-                                    model.workspaceSection = .settings
+                                    model.showMCP = false
                                 }
                                 .buttonStyle(LinearGhostButtonStyle(compact: true))
                             }
@@ -148,10 +143,11 @@ struct MCPHubView: View {
                                                     )
                                                 }
                                             }
+                                            .frame(height: 20)
                                             Text(tool.summary(lang: model.lang))
                                                 .font(.system(size: 11))
                                                 .foregroundStyle(palette.textSecondary)
-                                                .lineLimit(2)
+                                                .lineLimit(2, reservesSpace: true)
                                         }
                                         .padding(10)
                                         .frame(maxWidth: .infinity, alignment: .leading)

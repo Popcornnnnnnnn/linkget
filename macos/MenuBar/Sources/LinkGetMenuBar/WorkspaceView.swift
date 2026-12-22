@@ -3,7 +3,6 @@ import SwiftUI
 
 /// Form 2 — Ice-Grade Native macOS Workspace Window (`980 × 680`, real `.sidebar` vibrancy + sticky titlebar)
 struct WorkspaceView: View {
-    @Environment(\.displayScale) private var displayScale
     @ObservedObject private var systemAppearance = SystemAppearanceMonitor.shared
     @ObservedObject var model: AppModel
     var forcedPalette: LinkGetPalette? = nil
@@ -13,14 +12,13 @@ struct WorkspaceView: View {
         forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemIsDark: systemAppearance.isDark)
     }
 
-    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
     private var useLiveVibrancy: Bool { forcedPalette == nil && !model.isHeadlessCapture }
 
     var body: some View {
         ZStack {
             HStack(spacing: 0) {
                 sidebar
-                    .frame(width: 212)
+                    .frame(width: 178)
                     .background {
                         if useLiveVibrancy {
                             VisualEffectBlur(material: .sidebar, blendingMode: .behindWindow)
@@ -43,6 +41,15 @@ struct WorkspaceView: View {
                             .lineLimit(1)
 
                         Spacer()
+                        if model.workspaceSection == .library {
+                            LibraryToolbar(model: model)
+                        } else if model.workspaceSection == .settings {
+                            Picker(model.t(.navSettings), selection: $model.showMCP) {
+                                Text(model.t(.general)).tag(false)
+                                Text(model.t(.navMCP)).tag(true)
+                            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                            Spacer()
+                        }
 
                         Button {
                             withAnimation(.easeOut(duration: 0.14)) {
@@ -64,6 +71,7 @@ struct WorkspaceView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(model.t(.commandPalette))
                         .help(model.t(.commandPalette))
                     }
                     .padding(.horizontal, 22)
@@ -119,7 +127,7 @@ struct WorkspaceView: View {
             .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .background {
-            // Global Workspace Keyboard Shortcuts (⌘K + ⌘1–⌘6)
+            // Global Workspace Keyboard Shortcuts (⌘K + ⌘1–⌘4)
             Group {
                 Button("") {
                     withAnimation(.easeOut(duration: 0.14)) {
@@ -131,10 +139,8 @@ struct WorkspaceView: View {
 
                 Button("") { model.workspaceSection = .inbox }.keyboardShortcut("1", modifiers: .command)
                 Button("") { model.workspaceSection = .library }.keyboardShortcut("2", modifiers: .command)
-                Button("") { model.workspaceSection = .cloud }.keyboardShortcut("3", modifiers: .command)
-                Button("") { model.workspaceSection = .accounts }.keyboardShortcut("4", modifiers: .command)
-                Button("") { model.workspaceSection = .mcp }.keyboardShortcut("5", modifiers: .command)
-                Button("") { model.workspaceSection = .settings }.keyboardShortcut("6", modifiers: .command)
+                Button("") { model.workspaceSection = .accounts }.keyboardShortcut("3", modifiers: .command)
+                Button("") { model.showMCP = false; model.workspaceSection = .settings }.keyboardShortcut("4", modifiers: .command)
             }
             .opacity(0)
             .frame(width: 0, height: 0)
@@ -144,55 +150,51 @@ struct WorkspaceView: View {
         .preferredColorScheme(forcedPalette != nil ? (palette.isDark ? .dark : .light) : (model.state.settings.theme == .system ? nil : (palette.isDark ? .dark : .light)))
     }
 
-    // MARK: - Ice-Style Native Frosted Glass Sidebar (212pt)
+    // MARK: - Sidebar
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Ice-style bold wordmark cleanly positioned below macOS traffic lights
-            HStack(spacing: 9) {
-                LinkGetLogoGlyph(size: 22)
-                Text(model.t(.appName))
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(palette.textPrimary)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 38)
-            .padding(.bottom, 16)
-
             VStack(spacing: 2) {
-                ForEach(WorkspaceSection.allCases) { section in
+                ForEach(WorkspaceSection.allCases.dropLast()) { section in
                     sidebarItem(section)
                 }
             }
             .padding(.horizontal, 10)
+            .padding(.top, 48)
 
             Spacer()
+            sidebarItem(.settings)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 14)
 
-            LinearHairlineDivider()
+            if model.cliLoadState == .checking || model.cliLoadState == .failed || (model.cliLoadState == .ready && model.resolvedCLIPath == nil) {
 
-            // Quiet native status footer (clicking jumps straight to Environment Doctor)
-            Button {
-                model.workspaceSection = .settings
-                if model.cliLoadState != .ready {
-                    Task { await model.runDoctor() }
+                LinearHairlineDivider()
+
+                // Quiet native status footer (clicking jumps straight to Environment Doctor)
+                Button {
+                    model.showMCP = false
+                    model.workspaceSection = .settings
+                    if model.cliLoadState != .ready {
+                        Task { await model.runDoctor() }
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(engineDotColor)
+                            .frame(width: 6.5, height: 6.5)
+                        Text(engineStatusLabel)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(model.cliLoadState == .failed ? palette.amberText : palette.textSecondary)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(engineDotColor)
-                        .frame(width: 6.5, height: 6.5)
-                    Text(engineStatusLabel)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(model.cliLoadState == .failed ? palette.amberText : palette.textSecondary)
-                        .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
     }
 
@@ -227,6 +229,7 @@ struct WorkspaceView: View {
         let hovered = hoveredSection == section && !active
         return Button {
             withAnimation(.easeOut(duration: 0.14)) {
+                if section == .settings { model.showMCP = false }
                 model.workspaceSection = section
             }
         } label: {
@@ -291,14 +294,10 @@ struct WorkspaceView: View {
             InboxQueueView(model: model)
         case .library:
             LibraryReaderView(model: model)
-        case .cloud:
-            CloudBtTgView(model: model)
         case .accounts:
             AccountsView(model: model)
-        case .mcp:
-            MCPHubView(model: model)
         case .settings:
-            SettingsDoctorView(model: model)
+            if model.showMCP { MCPHubView(model: model) } else { SettingsDoctorView(model: model) }
         }
     }
 }

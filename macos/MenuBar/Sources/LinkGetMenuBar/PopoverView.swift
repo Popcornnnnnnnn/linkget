@@ -234,6 +234,7 @@ struct PopoverView: View {
                             .foregroundStyle(palette.textTertiary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(model.t(.clearAction))
                 }
 
                 Button {
@@ -247,6 +248,7 @@ struct PopoverView: View {
                 .disabled(!hasURL)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help(model.primarySaveButtonTitle)
+                .accessibilityLabel(model.primarySaveButtonTitle)
             }
             .padding(.leading, 9)
             .padding(.trailing, 6)
@@ -684,6 +686,7 @@ struct PopoverView: View {
                             .foregroundStyle(palette.textTertiary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(model.t(.cancelAction))
                     .help(model.t(.cancelAction))
                 } else if task.status == .completed, let path = task.outputPath {
                     Button {
@@ -695,6 +698,7 @@ struct PopoverView: View {
                             .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(model.t(.revealInFinder))
                     .help(model.t(.revealInFinder))
                 } else if task.status == .failed {
                     Button {
@@ -706,6 +710,7 @@ struct PopoverView: View {
                             .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(model.t(.retryAction))
                     .help(model.t(.retryAction))
                 }
             }
@@ -743,18 +748,19 @@ struct PopoverView: View {
     }
 
     private func statusSubtitle(for task: DownloadTaskItem) -> String {
+        let site = LinkDetector.localizedSiteName(task.site, lang: model.lang)
         switch task.status {
         case .queued:
-            return "\(task.site) · \(isZh ? "排队中" : "Queued")"
+            return "\(site) · \(isZh ? "排队中" : "Queued")"
         case .running:
             let detail = [task.speedText, task.etaText].filter { !$0.isEmpty }.joined(separator: " · ")
-            return "\(task.site) · \(detail.isEmpty ? (isZh ? "下载中" : "Downloading") : detail)"
+            return "\(site) · \(detail.isEmpty ? (isZh ? "下载中" : "Downloading") : detail)"
         case .completed:
-            return "\(task.site) · \(isZh ? "已完成" : "Completed")"
+            return "\(site) · \(isZh ? "已完成" : "Completed")"
         case .failed:
-            return "\(task.site) · \(isZh ? "失败" : "Failed")"
+            return "\(site) · \(isZh ? "失败" : "Failed")"
         case .cancelled:
-            return "\(task.site) · \(isZh ? "已取消" : "Cancelled")"
+            return "\(site) · \(isZh ? "已取消" : "Cancelled")"
         }
     }
 

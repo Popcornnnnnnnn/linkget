@@ -16,10 +16,12 @@ struct SettingsDoctorView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
-                WorkspacePageHeader(
-                    title: model.t(.navSettings),
-                    subtitle: model.t(.settingsSubtitle)
-                ) {
+                HStack {
+                    Label(model.cliLoadState == .ready && model.resolvedCLIPath != nil
+                          ? model.t(.engineReady) : model.t(model.cliLoadState == .checking ? .engineChecking : .engineMissing),
+                          systemImage: "cpu")
+                        .foregroundStyle(palette.textSecondary)
+                    Spacer()
                     Button {
                         model.reopenOnboarding()
                     } label: {
@@ -190,7 +192,6 @@ struct SettingsDoctorView: View {
                     }
                 }
 
-                // Honest Environment Doctor (Clean native header + 2-line cards)
                 LinearSurfaceCard(elevated: false, padding: 14) {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 10) {
@@ -202,19 +203,10 @@ struct SettingsDoctorView: View {
                                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                                         .fill(palette.elevated)
                                 )
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
-                                    Text(model.t(.doctorTitle))
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                        .foregroundStyle(palette.textPrimary)
-                                    doctorStateBadge
-                                }
-                                Text(model.lang.isChinese
-                                     ? "实时检查媒体提取、转码与网盘引擎状态"
-                                     : "Health of media extractors, FFmpeg & cloud engine")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(palette.textSecondary)
-                            }
+                            Text(model.t(.doctorTitle))
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(palette.textPrimary)
+                            doctorStateBadge
                             Spacer()
                             Button(model.t(.doctorRunCheck)) {
                                 Task { await model.runDoctor() }
@@ -222,6 +214,7 @@ struct SettingsDoctorView: View {
                             .buttonStyle(LinearGhostButtonStyle(compact: true))
                             .disabled(model.doctorLoadState == .checking)
                         }
+                        .padding(.bottom, 12)
 
                         if model.doctorLoadState == .checking {
                             HStack(spacing: 8) {
@@ -350,7 +343,7 @@ struct SettingsDoctorView: View {
                                             .font(.system(size: 12, weight: .medium))
                                             .foregroundStyle(palette.textPrimary)
                                         Text(model.lang.isChinese
-                                             ? "当网盘、磁力或 Telegram 引擎缺失时可重新安装或修复"
+                                             ? "重新安装或修复网盘、磁力和电报组件"
                                              : "Install or repair the local Cloud, Magnet & Telegram transfer engine")
                                             .font(.system(size: 11))
                                             .foregroundStyle(palette.textSecondary)
