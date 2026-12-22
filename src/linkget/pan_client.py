@@ -650,7 +650,8 @@ def build_pan_engine(
     """Compile the `linkget-pan` Go binary into output_path atomically (zero CGO)."""
     src = Path(source_dir) if source_dir is not None else default_pan_engine_source_dir()
     if not (src / "go.mod").is_file():
-        raise PanBinaryNotFoundError(f"pan-engine go.mod not found under {src}")
+        raise PanBinaryNotFoundError(
+            "This install has no pan-engine source to build. Run `linkget install-menubar`; the app includes linkget-pan.")
     go_bin = shutil.which("go")
     if not go_bin:
         raise PanBinaryNotFoundError("go toolchain not found in PATH")

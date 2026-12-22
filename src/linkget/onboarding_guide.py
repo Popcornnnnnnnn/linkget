@@ -57,7 +57,6 @@ GDRIVE_TOKEN_SECRET_NAME = "gdrive_oauth_token"
 YUANBAO_LOGIN_URL = "https://yuanbao.tencent.com"
 TELEGRAM_APPS_URL = "https://my.telegram.org/apps"
 GOOGLE_CLOUD_CONSOLE_URL = "https://console.cloud.google.com/"
-DEFAULT_MENUBAR_APP_PATH = Path("/Applications/LinkGetMenuBar.app")
 
 _TOPIC_ALIASES: dict[str, str] = {
     "weixin": "weixin",
@@ -185,7 +184,6 @@ DIAGNOSIS_CODES: tuple[str, ...] = (
 )
 
 __all__ = [
-    "DEFAULT_MENUBAR_APP_PATH",
     "DIAGNOSIS_CODES",
     "GDRIVE_TOKEN_SECRET_NAME",
     "GOOGLE_CLOUD_CONSOLE_URL",
@@ -813,57 +811,51 @@ SETUP_GUIDES: dict[str, SetupGuide] = {
     "menubar": SetupGuide(
         topic="menubar",
         title=LocalizedText(
-            zh="macOS 菜单栏常驻助手（一键构建安装）",
-            en="macOS Menu Bar App (One-Command Build & Install)",
+            zh="macOS 菜单栏应用（一键安装）",
+            en="macOS Menu Bar App (One-Command Install)",
         ),
         summary=LocalizedText(
-            zh="一条命令将原生 SwiftUI 菜单栏应用构建并安装到 `/Applications/LinkGetMenuBar.app`，随时剪贴板一键下载、查看进度与历史记录。",
-            en="Build and install the native SwiftUI Menu Bar app to `/Applications/LinkGetMenuBar.app` in one command for instant clipboard downloads, progress, and history.",
+            zh="一条命令把 LinkGet 菜单栏应用安装到 `~/Applications/LinkGet.app`，随时从剪贴板下载、查看进度与历史记录。",
+            en="Install the LinkGet menu bar app to `~/Applications/LinkGet.app` in one command for clipboard downloads, progress, and history.",
         ),
-        estimated_time=LocalizedText(zh="约 30 秒", en="~30 seconds"),
+        estimated_time=LocalizedText(zh="约 1 分钟", en="~1 minute"),
         difficulty="easy",
         requires_api_registration=False,
         zero_f12=True,
         expiry_note=LocalizedText(
-            zh="本地自签名原生应用（macOS 13+），无过期限制；更新代码后重新构建替换即可。",
-            en="Locally ad-hoc signed native macOS 13+ app with no expiry; rebuild after pulling updates.",
+            zh="需要 macOS 13 或更高版本。预编译应用仅支持 Apple Silicon；Intel Mac 请在源码目录中运行同一命令。",
+            en="Needs macOS 13 or later. The prebuilt app is for Apple Silicon; on Intel, run the same command from a source checkout.",
         ),
-        quick_command="python3 macos/MenuBar/build.py /Applications && open /Applications/LinkGetMenuBar.app",
+        quick_command="linkget install-menubar && open ~/Applications/LinkGet.app",
         docs_url=None,
         notes=(
             LocalizedText(
-                zh="通知权限提示：首次启动后会弹出系统通知权限请求，请点击「允许」；如误点拒绝，可在「系统设置 → 通知 → LinkGet Menu Bar」中重新开启。",
-                en="macOS Notification permission: click Allow on first launch (or enable later in System Settings → Notifications → LinkGet Menu Bar).",
+                zh="通知权限提示：首次启动后会弹出系统通知权限请求，请点击「允许」；如误点拒绝，可在「系统设置 → 通知 → LinkGet」中重新开启。",
+                en="macOS Notification permission: click Allow on first launch (or enable later in System Settings → Notifications → LinkGet).",
             ),
             LocalizedText(
-                zh="若 `/Applications/LinkGetMenuBar.app` 已存在，先移除旧版本或改输出到临时目录后再替换。",
-                en="If `/Applications/LinkGetMenuBar.app` already exists, remove the old bundle first before rebuilding.",
+                zh="命令不会覆盖已有应用。更新时先退出并移走旧的 `LinkGet.app`，再重新运行。",
+                en="The command never overwrites an existing app. To update, quit and move the old `LinkGet.app` away, then run it again.",
             ),
         ),
         steps=(
             GuideStep(
                 number=1,
-                title=LocalizedText(
-                    zh="确认已安装 Xcode Command Line Tools（Swift）",
-                    en="Verify Xcode Command Line Tools (Swift)",
-                ),
+                title=LocalizedText(zh="安装应用", en="Install the app"),
                 detail=LocalizedText(
-                    zh="运行 `swift --version`；若未安装，执行 `xcode-select --install`。",
-                    en="Run `swift --version`; if missing, install with `xcode-select --install`.",
+                    zh="Homebrew 和 wheel 安装会下载同版本的应用并核对校验值；在源码目录中则直接构建（需要 `xcode-select --install`）。",
+                    en="Homebrew and wheel installs download the app for the same version and check its checksum. A source checkout builds it (needs `xcode-select --install`).",
                 ),
-                command="swift --version",
+                command="linkget install-menubar",
             ),
             GuideStep(
                 number=2,
-                title=LocalizedText(
-                    zh="一键构建并安装到 /Applications",
-                    en="Build and install into /Applications",
-                ),
+                title=LocalizedText(zh="打开应用", en="Open the app"),
                 detail=LocalizedText(
-                    zh="在 LinkGet 仓库根目录执行一键命令构建自签名应用并启动菜单栏图标。",
-                    en="Run the one-line build & launch command from the LinkGet repository root.",
+                    zh="打开后，LinkGet 图标会出现在菜单栏。",
+                    en="The LinkGet icon then appears in the menu bar.",
                 ),
-                command="python3 macos/MenuBar/build.py /Applications && open /Applications/LinkGetMenuBar.app",
+                command="open ~/Applications/LinkGet.app",
             ),
             GuideStep(
                 number=3,
@@ -872,13 +864,20 @@ SETUP_GUIDES: dict[str, SetupGuide] = {
                     en="Allow notifications & optional Login Item",
                 ),
                 detail=LocalizedText(
-                    zh="在系统弹窗中允许通知（或在「系统设置 → 通知 → LinkGet Menu Bar」打开），可在「通用 → 登录项」添加开机自启。",
-                    en="Allow notifications in System Settings → Notifications → LinkGet Menu Bar, and optionally add it under General → Login Items.",
+                    zh="在系统弹窗中允许通知（或在「系统设置 → 通知 → LinkGet」打开），可在「通用 → 登录项」添加开机自启。",
+                    en="Allow notifications in System Settings → Notifications → LinkGet, and optionally add it under General → Login Items.",
                 ),
             ),
         ),
     ),
 }
+
+
+def _installed_app() -> Path:
+    """The installed app, or where install-menubar would put it. LinkGetMenuBar.app is its earlier name."""
+    home = Path.home() / "Applications"
+    candidates = [folder / name for folder in (home, Path("/Applications")) for name in ("LinkGet.app", "LinkGetMenuBar.app")]
+    return next((path for path in candidates if path.exists()), candidates[0])
 
 
 def get_setup_guide(topic: str) -> SetupGuide:
@@ -1790,7 +1789,7 @@ def detect_environment(
     except Exception:
         bili_cookie_exists = False
 
-    menubar_target = Path(menubar_app_path) if menubar_app_path is not None else DEFAULT_MENUBAR_APP_PATH
+    menubar_target = Path(menubar_app_path) if menubar_app_path is not None else _installed_app()
     gdrive_token_file = accounts.directory().parent / "gdrive" / "token.json"
 
     readiness: dict[str, dict[str, Any]] = {

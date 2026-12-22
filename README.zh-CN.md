@@ -6,7 +6,7 @@
 
 [![LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/) [![License: MIT](https://img.shields.io/badge/License-MIT-5E6AD2.svg)](LICENSE)
 
-**面向 macOS 的本地优先媒体、网盘、离线文章与 AI 阅读工作台**（`MIT` · `v0.4.1`），基于**三叉戟架构（Trident Architecture）**构建——无云端托管、零遥测、macOS 钥匙串 AES-GCM 会话加密，且 Apple 照片导入均经过字节级一致性校验。
+**面向 macOS 的本地优先媒体、网盘、离线文章与 AI 阅读工作台**（`MIT` · `v0.5.0`），基于**三叉戟架构（Trident Architecture）**构建——无云端托管、零遥测、macOS 钥匙串 AES-GCM 会话加密，且 Apple 照片导入均经过字节级一致性校验。
 
 ```mermaid
 flowchart TB
@@ -100,7 +100,7 @@ flowchart TB
 
 ```sh
 brew install Popcornnnnnnnn/tap/linkget
-linkget install-menubar   # 构建并安装 macOS 菜单栏应用（推荐）
+linkget install-menubar   # 安装 macOS 菜单栏应用（推荐）
 linkget setup             # 可选：中英双语首次向导（--lang zh|en）
 ```
 
@@ -164,7 +164,7 @@ linkget cloud status
 
 | 命令 | 用途 |
 | --- | --- |
-| `linkget install-menubar` | 构建并打包原生 macOS 菜单栏应用（`LinkGetMenuBar.app`） |
+| `linkget install-menubar` | 安装原生 macOS 菜单栏应用（`LinkGet.app`） |
 | `linkget tui` | 启动交互式暗色终端界面（Dark TUI） |
 | `linkget mcp` | 运行 20 工具标准库 JSON-RPC 2.0 stdio MCP 服务 |
 | `linkget setup [TOPIC]` / `linkget guide [TOPIC]` | 首次向导（`--lang zh\|en`）与分场景操作指南 |

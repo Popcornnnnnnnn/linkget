@@ -2,18 +2,26 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
+import platform
+import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
 from typing import Any
 
 if __package__:
-    from . import agent_output, failures, onboarding_guide, runtime, secure_store
-    from .output import status
+    from . import agent_output, engine_update, failures, onboarding_guide, runtime, secure_store, update
+    from .output import activity, status
+    from .version import VERSION
 else:
-    import agent_output, failures, onboarding_guide, runtime, secure_store
-    from output import status
+    import agent_output, engine_update, failures, onboarding_guide, runtime, secure_store, update
+    from output import activity, status
+    from version import VERSION
+
+RELEASE_APP_ZIP = "LinkGet-macOS-arm64.app.zip"
 
 ONBOARDING_COMMANDS = frozenset({"setup", "guide", "install-menubar"})
 
@@ -52,11 +60,45 @@ def _build_menubar_bundle(build_script: Path, dest_dir: Path) -> Path:
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
         tail = "\n".join(detail.splitlines()[-6:]) if detail else f"exit code {proc.returncode}"
-        raise RuntimeError(f"Failed to build LinkGetMenuBar.app: {tail}")
+        raise RuntimeError(f"Failed to build LinkGet.app: {tail}")
     lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
     if lines:
         return Path(lines[-1])
     return dest_dir / "LinkGet.app"
+
+
+def _install_release_app(dest_dir: Path) -> Path:
+    """Install the app built by this version's GitHub release. Homebrew and wheel installs have no app sources."""
+    if platform.machine() != "arm64":
+        raise RuntimeError("The prebuilt app needs an Apple Silicon Mac. On Intel, run this command from a source checkout.")
+    base = f"https://github.com/{update.REPO}/releases/download/v{VERSION}/"
+
+    def fetch(name: str, limit: int) -> bytes:
+        try:
+            return engine_update._fetch_bytes(base + name, fetcher=None, max_bytes=limit, allow_loopback=False, timeout=60)
+        except (OSError, engine_update.EngineUpdateError) as error:
+            raise RuntimeError(f"Could not download the LinkGet {VERSION} app from GitHub. Check the network connection and try again. ({type(error).__name__})") from error
+
+    sums = dict(reversed(line.split(maxsplit=1)) for line in fetch("SHA256SUMS.txt", 65536).decode().splitlines() if line.strip())
+    archive = fetch(RELEASE_APP_ZIP, 200 * 1024 * 1024)
+    if hashlib.sha256(archive).hexdigest() != sums.get(RELEASE_APP_ZIP):
+        raise RuntimeError("The downloaded app does not match the release checksum; nothing was installed.")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".linkget-app-", dir=dest_dir) as work:
+        package = Path(work) / RELEASE_APP_ZIP
+        package.write_bytes(archive)
+        unpacked = Path(work) / "app"
+        subprocess.run(["/usr/bin/ditto", "-x", "-k", str(package), str(unpacked)], check=True, capture_output=True)
+        app = unpacked / "LinkGet.app"
+        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True, capture_output=True)
+        found = plistlib.loads((app / "Contents" / "Info.plist").read_bytes()).get("CFBundleShortVersionString")
+        if found != VERSION:
+            raise RuntimeError(f"The release contains app version {found}, not {VERSION}; nothing was installed.")
+        target = dest_dir / "LinkGet.app"
+        if target.exists() or target.is_symlink():
+            raise ValueError(f"Existing bundle preserved at {target}; remove or move it first, or pass a different --dest.")
+        app.rename(target)
+    return target
 
 
 def _shared_secret_store() -> secure_store.SecretStore:
@@ -316,13 +358,13 @@ def cmd_tg_setup(argv: list[str]) -> int:
 def cmd_install_menubar(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="linkget install-menubar",
-        description="Build and bundle LinkGetMenuBar.app via macos/MenuBar/build.py into a user-chosen destination (never overwrites existing bundles).",
+        description="Install LinkGet.app: built from source in a checkout, otherwise downloaded from this version's GitHub release. Never overwrites an existing app.",
     )
     parser.add_argument(
         "--dest",
         type=Path,
         default=None,
-        help="Destination folder for LinkGetMenuBar.app (default: ~/Applications; never touches /Applications unless explicitly requested)",
+        help="Destination folder for LinkGet.app (default: ~/Applications; never touches /Applications unless explicitly requested)",
     )
     parser.add_argument("--lang", choices=list(onboarding_guide.SUPPORTED_LANGS), default="zh", help="Output language (zh or en)")
     parser.add_argument("--dry-run", action="store_true", help="Inspect prerequisites and target path without building or writing files")
@@ -343,6 +385,7 @@ def cmd_install_menubar(argv: list[str]) -> int:
         if legacy_app_path.is_symlink():
             raise ValueError(f"Refusing symlink target app bundle: {legacy_app_path}")
         build_script = _default_menubar_build_script()
+        from_source = build_script.is_file()
         swift_bin = shutil.which("swift")
         existing_bundle = app_path if app_path.exists() else (legacy_app_path if legacy_app_path.exists() else None)
         already_exists = existing_bundle is not None
@@ -359,7 +402,8 @@ def cmd_install_menubar(argv: list[str]) -> int:
                 "already_exists": already_exists,
                 "would_overwrite": False,
                 "build_script": str(build_script),
-                "build_script_exists": build_script.is_file(),
+                "build_script_exists": from_source,
+                "source": "checkout" if from_source else "release",
                 "swift_available": bool(swift_bin),
                 "swift_path": swift_bin,
                 "launch_command": f"open {app_path}",
@@ -367,26 +411,29 @@ def cmd_install_menubar(argv: list[str]) -> int:
             if args.json:
                 agent_output.emit(payload)
             else:
-                status("Dry run", f"Would build {app_path} via {build_script}")
+                status("Dry run", f"Would build {app_path} via {build_script}" if from_source
+                       else f"Would download LinkGet {VERSION} from GitHub to {app_path}")
                 if already_exists:
                     status("Notice", f"Bundle already exists at {app_path} (will not be overwritten)", "33")
-                if not swift_bin:
+                if from_source and not swift_bin:
                     status("Missing", "swift toolchain not found (`xcode-select --install`)", "33")
             return 0
 
         if sys.platform != "darwin":
-            raise RuntimeError("LinkGetMenuBar.app is supported on macOS only.")
+            raise RuntimeError("LinkGet.app is supported on macOS only.")
         if already_exists:
             raise ValueError(
                 f"Existing bundle preserved at {existing_bundle}; remove or move it first, or pass a different --dest."
             )
-        if not build_script.is_file():
-            raise FileNotFoundError(f"MenuBar build script not found: {build_script}")
-        if not swift_bin:
+        if from_source and not swift_bin:
             raise RuntimeError("Swift toolchain not found. Install Xcode Command Line Tools (`xcode-select --install`).")
 
         dest_dir.mkdir(parents=True, exist_ok=True)
-        built_app = _build_menubar_bundle(build_script, dest_dir)
+        if from_source:
+            built_app = _build_menubar_bundle(build_script, dest_dir)
+        else:
+            with activity("Downloading LinkGet.app"):
+                built_app = _install_release_app(dest_dir)
         payload = {
             "schema_version": agent_output.SCHEMA_VERSION,
             "ok": True,
@@ -402,7 +449,7 @@ def cmd_install_menubar(argv: list[str]) -> int:
             status("Installed", str(built_app), "32")
             status("Launch", f"open {built_app}")
         return 0
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         return _emit_error("install-menubar", args, error)
 
 

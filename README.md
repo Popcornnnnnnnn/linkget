@@ -6,7 +6,7 @@
 
 [![LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/) [![License: MIT](https://img.shields.io/badge/License-MIT-5E6AD2.svg)](LICENSE)
 
-**A local-first macOS media, cloud, offline-article, and AI-reading workstation** (`MIT` · `v0.4.1`) built on the **Trident Architecture** — zero hosted backend, zero telemetry, macOS Keychain AES-GCM session encryption, and byte-verified Apple Photos imports.
+**A local-first macOS media, cloud, offline-article, and AI-reading workstation** (`MIT` · `v0.5.0`) built on the **Trident Architecture** — zero hosted backend, zero telemetry, macOS Keychain AES-GCM session encryption, and byte-verified Apple Photos imports.
 
 ```mermaid
 flowchart TB
@@ -100,7 +100,7 @@ Requires macOS and [Homebrew](https://brew.sh/) (installs Python, `gallery-dl`, 
 
 ```sh
 brew install Popcornnnnnnnn/tap/linkget
-linkget install-menubar   # build & install the macOS Menu Bar App (recommended)
+linkget install-menubar   # install the macOS Menu Bar App (recommended)
 linkget setup             # optional guided first-run setup (zh/en)
 ```
 
@@ -164,7 +164,7 @@ linkget cloud status
 
 | Command | Purpose |
 | --- | --- |
-| `linkget install-menubar` | Build & bundle the native macOS Menu Bar App (`LinkGetMenuBar.app`) |
+| `linkget install-menubar` | Install the native macOS Menu Bar App (`LinkGet.app`) |
 | `linkget tui` | Launch the interactive Dark TUI |
 | `linkget mcp` | Run the 20-tool stdio JSON-RPC 2.0 MCP server for AI agents |
 | `linkget setup [TOPIC]` / `linkget guide [TOPIC]` | Guided setup wizard (`--lang zh\|en`) & step-by-step feature guides |

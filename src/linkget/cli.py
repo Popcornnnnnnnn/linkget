@@ -1629,7 +1629,7 @@ def _main(argv=None):
   cloud [ACTION]       Configure, sign in, or upload backups to Google Drive (setup/login/status/upload)
   setup [TOPIC]        Guided first-run or per-feature setup wizard (--lang zh|en)
   guide [TOPIC]        Show step-by-step setup guides (weixin/bilibili/telegram/gdrive/pan/menubar)
-  install-menubar      Build & bundle macOS LinkGetMenuBar.app (--dest PATH, --dry-run)
+  install-menubar      Install the macOS app LinkGet.app (--dest PATH, --dry-run)
   pan [ACTION]         Cloud drive transfers (providers/detect/parse/build/login/ls/search/get)
   tg [ACTION]          Read-only Telegram channels/groups/Saved (setup/login/dialogs/scan/get/parse)
   bt [ACTION]          Magnet / .torrent / thunder:// no-upload transfers (inspect/get)
