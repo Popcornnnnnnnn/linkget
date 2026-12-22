@@ -270,7 +270,8 @@ def discard_empty(path, expected_identity, log_proof=None, created_dirs=()):
                     or str(root) in protected_stages):
                 return False
             protected = _protected_targets(journal, index)
-            if any(target == comparable(root) or comparable(root) in target.parents for target in protected):
+            key = comparable(root)
+            if any(target == key or key in target.parents for target in protected):
                 return False
         allowed_dirs = {}
         for item in created_dirs:
@@ -369,7 +370,8 @@ def cleanup(status, folder=None, *, photos_verified=False):
                 raise ValueError('The protected stage list is invalid; files are kept')
             if str(root) in protected_stages:
                 raise ValueError('It holds content that was changed or is not saved elsewhere, so it is kept for review')
-            if any(target == comparable(root) or comparable(root) in target.parents for target in protected):
+            key = comparable(root)
+            if any(target == key or key in target.parents for target in protected):
                 raise ValueError("The temporary folder contains a save destination or another task's files")
             record = snapshots.get(str(root))
             if (not isinstance(record, dict) or record.get('created') is not True or identity(root) != record.get("identity")
