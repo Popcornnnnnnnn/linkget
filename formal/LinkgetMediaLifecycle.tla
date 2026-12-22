@@ -1,6 +1,6 @@
 \* TLA+ specification of linkget's critical media, batch, and detached read-task lifecycles.
 \*
-\* Code mapping (verified at sync_commit 11a88a6fe3167daf71bf0208dd807885eb30d24c & 455a692048025b0876ea6c07b5a57cbb6f80b042):
+\* Code mapping (verified at sync_commit 083630a5e60d1acc8028f312fbe6f37771782e38):
 \*   - Photos shared original staging, receipt recording, redownload preservation, and cleanup:
 \*       src/linkget/ownership.py    (copy, FileProof.remove)
 \*       src/linkget/photos.py       (originals_lock, referenced_originals, retain_originals, prune_receipt)
@@ -140,6 +140,16 @@ TaskAVerificationPending ==
     /\ UNCHANGED <<mode, orig1, orig2, ownerA, ownerB, recAOrig2, recAId, recB, redownloadTried,
                    batchCoord, workerWait, batchCancelled,
                    readStatus, readTerminal, workerLock, cancelReq, jobStatus, jobEverDone, postCommitHit>>
+
+\* Download extras and backup run before staging cleanup. The bounded cover
+\* attempt reads only a verified staged file. Success, failure and timeout
+\* all leave receipt identifiers, ownership and originals unchanged.
+\* Read enrichment similarly precedes ReadCommitJob and grants no completion.
+CaptureCover ==
+    /\ mode = "photos"
+    /\ recA = "cleared" /\ ~recAOrig2
+    /\ recB \in {"none", "cleared"}
+    /\ UNCHANGED vars
 
 TaskARemoveOrig2 ==
     /\ mode = "photos"
@@ -372,6 +382,7 @@ Next ==
     \/ TaskBStage
     \/ TaskARedownload
     \/ TaskAVerificationPending
+    \/ CaptureCover
     \/ TaskARemoveOrig2
     \/ TaskARemoveOrig1
     \/ TaskBVerify

@@ -9,7 +9,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
 
 ## Coverage and Sync Record
 
-- `sync_commit`: `11a88a6fe3167daf71bf0208dd807885eb30d24c`
+- `sync_commit`: `083630a5e60d1acc8028f312fbe6f37771782e38`
 - **Covered files and symbols:**
   - `src/linkget/photos.py`: `originals_lock`, `referenced_originals`, `retain_originals`, `prune_receipt`
   - `src/linkget/jobs.py`: `Journal.update` (`pending_receipt`, `receipt`)
@@ -25,7 +25,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
   - `src/linkget/read_formats.py`: `write_text`
 - **Check for code drift since last sync:**
   ```sh
-  git diff 11a88a6fe3167daf71bf0208dd807885eb30d24c..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
+  git diff 083630a5e60d1acc8028f312fbe6f37771782e38..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
   ```
 
 If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecycle.tla` and confirm it accurately models `HEAD` (including a mutation check) before moving `sync_commit` forward.
@@ -45,11 +45,11 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 - **Assumptions:** `fcntl.flock` on `.originals.lock`, `.lock`, and `.worker.lock` provides mutual exclusion on local POSIX filesystems; atomic rename/link (`os.replace` / `os.link`) is indivisible; `FileProof.verify()` detects in-place tampering.
 - **Out of scope:** Network/extractor retries, cookie/session recovery flows, AppleScript/Photos internal database locking, and ffmpeg/whisper subprocess internals.
 
-## Verified Status at `11a88a6fe3167daf71bf0208dd807885eb30d24c` & `455a692048025b0876ea6c07b5a57cbb6f80b042`
+## Verified Status at `083630a5e60d1acc8028f312fbe6f37771782e38`
 
-- **Scope check:** Read-only `Photos.sqlite` duplicate pre-lookup (`lookup_library_filenames`) and `--skip-lookup` only avoid Photos AppleScript's per-asset filename scan; receipt recording, `--redownload` preservation, `verify_library_copies` deletion authority, and cleanup locking are unchanged. Final CLI wire-contract additions (`--qr-stream` argparse flag and mutual-exclusion guards) do not modify Photos shared-original staging, receipt preservation, batch coordinator shutdown, or detached read-task monotonicity transitions.
-- **Model check (`LinkgetMediaLifecycle`):** TLC explores **57 distinct states / 106 states generated** (28 chart states, 48 arrows). All 6 invariants and `NoDeadlock` **hold** (`exit 0`).
-- **Mutation proof:** Clearing `recAId` in `TaskAVerificationPending` / `StartPhotos` breaks `NoUnverifiedReceiptLoss` in 2 steps (`exit 1` / `exit 12`).
+- **Scope check:** Download transforms precede verification. Backup and best-effort cover capture do not change receipt or cleanup authority. Capture reads a verified staged file before staging cleanup and publishes a derived JPEG separately. Read enrichment runs before job commit. The chart hides `CaptureCover` and `Done` self-loops.
+- **Model check:** TLC generated 110 states, 57 distinct, with none left on the queue. The chart shows 28 states and 48 arrows. All six invariants and `NoDeadlock` hold.
+- **Mutation proof:** Setting `recAId' = FALSE` in `StartPhotos` violates `NoUnverifiedReceiptLoss` on the first transition (statechart exit 1). The real import and redownload receipt cases in `tests/test_lifecycle_invariants.py` passed, along with all 20 lifecycle tests.
 - **Prior mutation proofs at `9f871e49f1a5e8f5c126163696e2d2472e00e2a9` (all exited `1`):**
   1. Clearing `recAId` on `TaskARedownload` breaks `NoUnverifiedReceiptLoss` in 2 steps (`exit 1`).
   2. Deleting `orig2` in `TaskARemoveOrig2` without immediately clearing `recAOrig2` breaks `NoCrossTaskOriginalLoss` in 2 steps and `NoDeadlock` in 5 steps (`exit 1`).

@@ -119,7 +119,7 @@ export const group = (v) => {
 };
 
 export const step = (action, from, to) => {
-  if (action === "Done") return null;
+  if (action === "Done" || action === "CaptureCover") return null;
   switch (action) {
     case "StartPhotos":
       return "start Photos import";
