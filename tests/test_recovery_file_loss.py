@@ -24,6 +24,7 @@ from linkget import (
     photos,
     preflight,
     recovery,
+    staging,
     web_article,
     x_article,
     xiaohongshu,
@@ -545,6 +546,270 @@ class RecoveryFileLossTests(unittest.TestCase):
         self.assertEqual(len(kept_media), 1)
         self.assertTrue(kept_media[0].is_file(), "X Article promotion rmtree deleted downloaded tweet media")
         self.assertEqual(kept_media[0].read_bytes(), CONTENT_A)
+        task_id = jobs.all_journals()[0].identifier
+        row = self._read_item(task_id)
+        stage = Path(row["stage"])
+        self.assertIn(str(stage.resolve()), row.get("protected_stages", []))
+        self._clean_refuses_stage(stage, expected_reason="protected_stage")
+        self.assertEqual(kept_media[0].read_bytes(), CONTENT_A)
+
+    def test_discard_empty_pins_media_dir_identity_and_checks_before_removing_log(self):
+        import argparse
+
+        for mode in ("clean", "swapped", "late"):
+            with self.subTest(mode=mode):
+                self._reset_app()
+                stage = Path(tempfile.mkdtemp(prefix="linkget-"))
+                media_dir = stage / "media"
+                media_dir.mkdir()
+                pinned_dirs = [(ownership.canonical(media_dir), staging.identity(media_dir))]
+                stage_id = staging.identity(stage)
+                journal = jobs.Journal.create(["https://x.com/author/status/123"], argparse.Namespace())
+                with jobs.item(journal, 1):
+                    jobs.record(stage=str(stage.resolve()), stage_identity=stage_id, status="running")
+                    log_path = stage / "download.log"
+                    with ownership.Writer(log_path, register=True) as writer:
+                        writer.write(b"log")
+                        proof = writer.seal()
+                    if mode == "swapped":
+                        media_dir.rename(self.root / f"prior-{mode}")
+                        media_dir.mkdir()
+                    elif mode == "late":
+                        (media_dir / "late.png").write_bytes(CONTENT_A)
+                    removed = staging.discard_empty(stage, stage_id, proof, pinned_dirs)
+                if mode == "clean":
+                    self.assertTrue(removed)
+                    self.assertFalse(stage.exists())
+                else:
+                    self.assertFalse(removed)
+                    self.assertTrue(log_path.is_file(), f"download.log removed prematurely in mode={mode}")
+                    self.assertTrue(media_dir.is_dir())
+                    if mode == "late":
+                        self.assertEqual((media_dir / "late.png").read_bytes(), CONTENT_A)
+
+    def test_verify_after_folder_recovery_of_newer_gen_preserves_stage_and_dest_files(self):
+        for engine in (xiaohongshu, douyin):
+            with self.subTest(engine=engine.__name__):
+                self._reset_app()
+                state = {"payload": CONTENT_A, "key": "one"}
+                patcher = self._patch_native(engine, state)
+                try:
+                    link = self._link_for(engine)
+                    code, out, err = self._run_cli(link, "--photos", "--browser", "none")
+                    self.assertEqual(code, 1, out + err)
+                    task_id = jobs.all_journals()[0].identifier
+                    orig_a = Path(self._read_item(task_id)["receipt"]["staged"][0]["path"])
+
+                    # Redownload newer content B whose save fails without protecting stage2.
+                    state["payload"] = CONTENT_B
+                    with patch.object(cli, "save_folder", side_effect=OSError(errno.ENOSPC, "simulated disk full")):
+                        code, out, err = self._run_cli(
+                            "retry", task_id, "--redownload", "--folder", str(self.root / f"fail-p0-{engine.__name__}"), "--browser", "none"
+                        )
+                    self.assertEqual(code, 1, out + err)
+                    row_b = self._read_item(task_id)
+                    stage_b = Path(row_b["stage"])
+                    file_b = Path(row_b["ready"]["files"][0]["path"])
+                    self.assertNotIn(str(stage_b), row_b.get("protected_stages", []))
+                    self.assertEqual(file_b.read_bytes(), CONTENT_B)
+
+                    # Recover B to a folder: clears ready, marks completed, keeps stage_b due to pending receipt A.
+                    out_dir = self.root / f"saved-p0-{engine.__name__}"
+                    code, out, err = self._run_cli("recover", task_id, "--folder", str(out_dir))
+                    self.assertEqual(code, 0, out + err)
+                    saved_b = out_dir / file_b.name
+                    self.assertEqual(saved_b.read_bytes(), CONTENT_B)
+                    self.assertIsNone(self._read_item(task_id).get("ready"))
+
+                    # User replaces the saved folder copy; stage_b/media/file_b is now the ONLY copy of B.
+                    saved_b.write_bytes(b"replaced by user")
+                    self.managed.write_bytes(CONTENT_A)
+
+                    code, out, err = self._run_cli("recover", task_id, "--verify")
+                    self.assertEqual(code, 0, out + err)
+                    self.assertFalse(orig_a.exists())
+                    self.assertTrue(file_b.is_file(), "Last remaining copy of B was deleted by recover --verify")
+                    self.assertEqual(file_b.read_bytes(), CONTENT_B)
+
+                    after = self._read_item(task_id)
+                    self.assertIn(str(stage_b.resolve()), after.get("protected_stages", []))
+                    dest_paths = {item.get("path") for item in after.get("destination_files", [])}
+                    self.assertIn(str(saved_b.resolve()), dest_paths)
+
+                    # clean --apply --older-than 0s must refuse stage_b so the last copy of B survives.
+                    self._clean_refuses_stage(stage_b, expected_reason="protected_stage")
+                    self.assertEqual(file_b.read_bytes(), CONTENT_B)
+                finally:
+                    patcher.stop()
+
+    def test_verify_completes_after_mid_loop_permission_error_via_generation_link(self):
+        self._reset_app()
+        photos_id2 = "A1FB5033-D91F-4403-B3B0-0F6CB14B09AF/L0/001"
+        managed2 = self.library / "originals" / "A" / (photos_id2[:36] + ".png")
+        managed2.parent.mkdir(parents=True, exist_ok=True)
+
+        def serve(req, **kwargs):
+            url = req.full_url
+            if url == URL:
+                note = {
+                    "noteId": NOTE,
+                    "type": "normal",
+                    "imageList": [{"fileId": "notes/one"}, {"fileId": "notes/two"}],
+                }
+                body = ("window.__INITIAL_STATE__=" + json.dumps({"note": {"noteDetailMap": {NOTE: {"note": note}}}})).encode()
+                return Response(body)
+            return Response(CONTENT_A if url.endswith("/one") else CONTENT_B)
+
+        with patch.object(xiaohongshu, "build_opener") as opener, \
+                patch.object(destinations, "_run_photos_importer", return_value=(2, 0, [1, 2], [PHOTOS_ID, photos_id2])):
+            opener.return_value.open.side_effect = serve
+            code, out, err = self._run_cli(URL, "--photos", "--browser", "none")
+        self.assertEqual(code, 1, out + err)
+        task_id = jobs.all_journals()[0].identifier
+        row = self._read_item(task_id)
+        stage = Path(row["stage"])
+        self.assertIn("generation", row["receipt"])
+
+        self.managed.write_bytes(CONTENT_A)
+        managed2.write_bytes(CONTENT_B)
+        real_remove = ownership.FileProof.remove
+
+        def fail_second(proof_self):
+            if proof_self.sha256 == sha256(CONTENT_B):
+                raise PermissionError("transient EACCES on second original")
+            return real_remove(proof_self)
+
+        with patch.object(ownership.FileProof, "remove", fail_second):
+            code1, out1, err1 = self._run_cli("recover", task_id, "--verify")
+        self.assertEqual(code1, 1, out1 + err1)
+        pruned = self._read_item(task_id)
+        self.assertEqual(len(pruned["receipt"]["staged"]), 1)
+        self.assertIn("generation", pruned["receipt"])
+
+        # Second --verify succeeds and completes the same generation instead of reporting a newer download.
+        code2, out2, err2 = self._run_cli("recover", task_id, "--verify")
+        self.assertEqual(code2, 0, out2 + err2)
+        done = self._read_item(task_id)
+        self.assertEqual(done["status"], "completed")
+        self.assertIsNone(done.get("ready"))
+        self.assertIsNone(done.get("receipt"))
+        self.assertFalse(stage.exists())
+
+    def test_verify_keeps_duplicate_count_redownload_for_both_new_and_legacy_receipts(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self._reset_app()
+                two_files = False
+
+                def serve(req, **kwargs):
+                    url = req.full_url
+                    if url == URL:
+                        items = [{"fileId": "notes/one"}] + ([{"fileId": "notes/two"}] if two_files else [])
+                        note = {"noteId": NOTE, "type": "normal", "imageList": items}
+                        body = ("window.__INITIAL_STATE__=" + json.dumps({"note": {"noteDetailMap": {NOTE: {"note": note}}}})).encode()
+                        return Response(body)
+                    return Response(CONTENT_A)
+
+                with patch.object(xiaohongshu, "build_opener") as opener:
+                    opener.return_value.open.side_effect = serve
+                    code, out, err = self._run_cli(URL, "--photos", "--browser", "none")
+                    self.assertEqual(code, 1, out + err)
+                    task_id = jobs.all_journals()[0].identifier
+                    if legacy:
+                        j = jobs.Journal.load(task_id)
+                        j.data["items"][0]["receipt"].pop("generation", None)
+                        j.write()
+
+                    two_files = True
+                    with patch.object(cli, "save_folder", side_effect=OSError(errno.ENOSPC, "simulated disk full")):
+                        code, out, err = self._run_cli(
+                            "retry", task_id, "--redownload", "--folder", str(self.root / f"dup-fail-{legacy}"), "--browser", "none"
+                        )
+                    self.assertEqual(code, 1, out + err)
+                    row = self._read_item(task_id)
+                    stage2 = Path(row["stage"])
+                    ready_paths = [Path(item["path"]) for item in row["ready"]["files"]]
+                    self.assertEqual(len(ready_paths), 2)
+
+                    self.managed.write_bytes(CONTENT_A)
+                    code, out, err = self._run_cli("recover", task_id, "--verify")
+                    self.assertEqual(code, 0, out + err)
+                    for path in ready_paths:
+                        self.assertTrue(path.is_file(), f"Duplicate-count redownload file deleted (legacy={legacy})")
+                        self.assertEqual(path.read_bytes(), CONTENT_A)
+                    after = self._read_item(task_id)
+                    self.assertNotEqual(after["status"], "completed")
+                    self.assertIsNotNone(after.get("ready"))
+                    self.assertIn(str(stage2.resolve()), after.get("protected_stages", []))
+
+    def test_verify_missing_ready_file_keeps_receipt_fails_and_suggests_redownload(self):
+        self._reset_app()
+        state = {"payload": CONTENT_A, "key": "one"}
+        patcher = self._patch_native(xiaohongshu, state)
+        try:
+            code, out, err = self._run_cli(URL, "--photos", "--browser", "none")
+            self.assertEqual(code, 1, out + err)
+            task_id = jobs.all_journals()[0].identifier
+            row = self._read_item(task_id)
+            orig_a = Path(row["receipt"]["staged"][0]["path"])
+            ready_file = Path(row["ready"]["files"][0]["path"])
+            ready_file.unlink()
+            self.managed.write_bytes(CONTENT_A)
+
+            code, out, err = self._run_cli("recover", task_id, "--verify")
+            self.assertEqual(code, 1, out + err)
+            after = self._read_item(task_id)
+            self.assertIsNotNone(after.get("receipt"))
+            self.assertTrue(orig_a.is_file(), "Retained original removed despite invalid/missing ready evidence")
+            self.assertEqual(orig_a.read_bytes(), CONTENT_A)
+            combined = out + err
+            self.assertIn(f"linkget retry {task_id} --redownload", combined)
+            self.assertNotIn(f"linkget recover {task_id}", combined)
+        finally:
+            patcher.stop()
+
+    def test_legacy_format_validation_error_journal_protects_stage_on_ordinary_retry(self):
+        self._reset_app()
+        state = {"payload": CONTENT_A, "key": "one"}
+        patcher = self._patch_native(xiaohongshu, state)
+        try:
+            saved_dir = self.root / "saved-legacy-probe"
+
+            def fail_probe(files, variants=None):
+                rows = media.inspect_files(files, variants)
+                rows[0]["probe_ok"] = False
+                return rows
+
+            with patch.object(cli, "inspect_files", side_effect=fail_probe):
+                code, out, err = self._run_cli(URL, "--folder", str(saved_dir), "--browser", "none")
+            self.assertEqual(code, 1, out + err)
+            task_id = jobs.all_journals()[0].identifier
+            # Simulate a journal written by an older version before invalidate() protected stages.
+            j = jobs.Journal.load(task_id)
+            j.data["items"][0]["protected_stages"] = []
+            j.write()
+            row_a = self._read_item(task_id)
+            stage_a = Path(row_a["stage"])
+            file_a = Path(row_a["media_progress"]["items"][0]["path"])
+            self.assertEqual(row_a["media_progress"]["items"][0]["error_type"], "FormatValidationError")
+            self.assertEqual(file_a.read_bytes(), CONTENT_A)
+
+            # Ordinary retry gets different bytes B and saves B.
+            state["payload"] = CONTENT_B
+            code, out, err = self._run_cli("retry", task_id, "--browser", "none")
+            self.assertEqual(code, 0, out + err)
+            saved_files = list(saved_dir.iterdir())
+            self.assertEqual(len(saved_files), 1)
+            self.assertEqual(saved_files[0].read_bytes(), CONTENT_B)
+            self.assertTrue(file_a.is_file(), "Legacy FormatValidationError stage file A was deleted on retry")
+            self.assertEqual(file_a.read_bytes(), CONTENT_A)
+            self.assertIn(str(stage_a.resolve()), self._read_item(task_id).get("protected_stages", []))
+
+            # clean --apply --older-than 0s must refuse stage_a so A's only copy survives.
+            self._clean_refuses_stage(stage_a, expected_reason="protected_stage")
+            self.assertEqual(file_a.read_bytes(), CONTENT_A)
+        finally:
+            patcher.stop()
 
 
 if __name__ == "__main__":

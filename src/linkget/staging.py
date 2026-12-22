@@ -147,7 +147,7 @@ def _protected_targets(journal, index, folder=None):
 
 
 def discard_empty(path, expected_identity, log_proof=None, created_dirs=()):
-    """Remove a stage only if it still holds solely our log and empty media dirs."""
+    """Remove a stage only if it still holds solely our log and pinned empty media dirs."""
     try:
         root = _root(path)
         if expected_identity is None or identity(root) != expected_identity:
@@ -165,10 +165,17 @@ def discard_empty(path, expected_identity, log_proof=None, created_dirs=()):
             if any(target == root or root in target.parents for target in protected):
                 return False
         allowed_dirs = {}
-        for directory in created_dirs:
-            directory = Path(directory)
-            if directory.exists() and not directory.is_symlink() and directory.is_dir():
-                allowed_dirs[ownership.canonical(directory)] = identity(directory)
+        for item in created_dirs:
+            if not isinstance(item, (tuple, list)) or len(item) != 2:
+                return False
+            raw_dir, dir_id = item
+            if not isinstance(dir_id, list) or len(dir_id) != 2 or any(type(v) is not int for v in dir_id):
+                return False
+            directory = Path(raw_dir)
+            if directory.exists() or directory.is_symlink():
+                if directory.is_symlink() or not directory.is_dir():
+                    return False
+                allowed_dirs[ownership.canonical(directory)] = dir_id
         log_path = log_proof.path if (isinstance(log_proof, ownership.FileProof) and log_proof.created) else None
         for entry in root.iterdir():
             if entry.is_symlink():
@@ -183,12 +190,21 @@ def discard_empty(path, expected_identity, log_proof=None, created_dirs=()):
                 return False
         if identity(root) != expected_identity:
             return False
-        if log_path is not None and log_proof.path.exists():
-            log_proof.remove()
+        # Remove pinned empty media dirs first so a late file or swap aborts
+        # before download.log is ever touched.
         for directory, dir_id in allowed_dirs.items():
-            if identity(directory) != dir_id:
+            if directory.is_symlink() or identity(directory) != dir_id:
                 return False
             directory.rmdir()
+        for entry in root.iterdir():
+            if entry.is_symlink():
+                return False
+            if log_path is None or ownership.canonical(entry) != log_path:
+                return False
+        if identity(root) != expected_identity:
+            return False
+        if log_path is not None and log_proof.path.exists():
+            log_proof.remove()
         if identity(root) != expected_identity:
             return False
         root.rmdir()

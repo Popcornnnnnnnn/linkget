@@ -2900,7 +2900,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                 download_info = DownloadResult()
                 media_dir = stage / ("media" if attempt == 0 else f"signed-in-media-{attempt}")
                 media_dir.mkdir()
-                created_media_dirs.append(media_dir)
+                created_media_dirs.append((ownership.canonical(media_dir), staging.identity(media_dir)))
                 if not getattr(_batch, "state", None) and not runtime.quiet_status():
                     print()
                 log_path = stage / 'download.log'
@@ -3049,14 +3049,17 @@ def download(args, setup_results, records=None, media_consumer=None):
                     if x_article_detected:
                         if photo_mode:
                             raise ValueError("This link contains an X Article. Use --as article to archive it.")
-                        if stage is not None and staging.discard_empty(
-                            stage,
-                            stage_id,
-                            log_writer.proof if log_writer is not None else None,
-                            created_media_dirs,
-                        ):
-                            jobs.record(stage=None, stage_identity=None)
-                            stage = None
+                        if stage is not None:
+                            if staging.discard_empty(
+                                stage,
+                                stage_id,
+                                log_writer.proof if log_writer is not None else None,
+                                created_media_dirs,
+                            ):
+                                jobs.record(stage=None, stage_identity=None)
+                                stage = None
+                            else:
+                                transfers.protect([stage])
                         read_article_consumer = getattr(args, "read_article_consumer", None)
                         if read_article_consumer is not None:
                             if probed_x_article is None:

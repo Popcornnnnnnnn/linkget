@@ -1,6 +1,8 @@
 """Save complete retained downloads or verify Photos receipts without downloading."""
+from collections import Counter
 from pathlib import Path
 from contextlib import nullcontext
+import re
 import subprocess
 from urllib.parse import urlsplit
 
@@ -65,11 +67,12 @@ def listing(status, records=None):
     return 0
 
 
-def remove_verified(records, root, *, protect_shared=False, removed_paths=None, on_removed=None):
+def remove_verified(records, root, *, protect_shared=False, removed_paths=None, on_removed=None, output_verifier=None):
     if records == []:
         return 0
+    verify_outputs = output_verifier or transfers.verify_outputs
     jobs.verified_files(records, root)
-    transfers.verify_outputs()
+    verify_outputs()
     removed = 0
     with originals_lock() if protect_shared else nullcontext():
         referenced = set()
@@ -86,7 +89,7 @@ def remove_verified(records, root, *, protect_shared=False, removed_paths=None, 
             if protect_shared and proof.path in referenced:
                 continue
             if proof.path.exists():
-                transfers.verify_outputs()
+                verify_outputs()
                 proof.remove()
                 removed += 1
                 if removed_paths is not None:
@@ -96,51 +99,162 @@ def remove_verified(records, root, *, protect_shared=False, removed_paths=None, 
     return removed
 
 
-def _ready_matches_receipt(row, receipt_files):
-    """Return True only when the current ready set is proven to match the verified receipt."""
-    ready = row.get("ready")
-    if not isinstance(ready, dict):
-        return False
-    stage_raw = row.get("stage")
-    if not isinstance(stage_raw, str) or not stage_raw:
-        return False
-    stage = Path(stage_raw)
-    if not stage.name.startswith("linkget-") or stage.is_symlink() or not stage.is_dir():
-        return False
-    protected_stages = row.get("protected_stages", [])
-    if not isinstance(protected_stages, list) or any(not isinstance(value, str) for value in protected_stages):
-        return False
-    resolved_stage = stage.resolve()
-    if any(value == stage_raw or Path(value).resolve() == resolved_stage for value in protected_stages):
+def _record_managed_outputs(proofs):
+    """Merge freshly verified Photos managed proofs without erasing earlier destination records."""
+    proofs = list(proofs)
+    for proof in proofs:
+        proof.verify(fresh=True)
+    current = jobs.current()
+    if current:
+        journal, index = current
+        with journal.mutex:
+            old = journal.data["items"][index - 1].get("destination_files", [])
+            if not isinstance(old, list):
+                raise ValueError("The destination receipt is invalid; originals were kept.")
+            records = {}
+            for entry in old:
+                if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                    records[entry["path"]] = entry
+            for proof in proofs:
+                records[str(proof.path)] = proof.record()
+            journal.update(index, destination_files=list(records.values()))
+
+
+def _valid_generation(receipt):
+    gen = receipt.get("generation") if isinstance(receipt, dict) else None
+    if not isinstance(gen, dict):
+        return None
+    stage = gen.get("stage")
+    stage_id = gen.get("stage_identity")
+    source_hashes = gen.get("source_hashes")
+    if (not isinstance(stage, str) or not stage
+            or not isinstance(stage_id, list) or len(stage_id) != 2 or any(type(v) is not int for v in stage_id)
+            or not isinstance(source_hashes, list) or not source_hashes
+            or any(not isinstance(h, str) or not re.fullmatch(r"[a-f0-9]{64}", h) for h in source_hashes)):
+        return None
+    return gen
+
+
+def _stage_matches_generation(stage, gen):
+    if gen is None:
         return False
     try:
-        ready_files = jobs.verified_files(ready.get("files"), stage)
-        prepared_records = ready.get("prepared", [])
-        if not isinstance(prepared_records, list):
-            return False
-        prepared_lists = [jobs.verified_files(pair, stage) for pair in prepared_records]
-    except (OSError, ValueError, RuntimeError, TypeError):
+        resolved = stage.resolve()
+        return Path(gen["stage"]).resolve() == resolved and staging.identity(resolved) == gen["stage_identity"]
+    except (OSError, ValueError, RuntimeError):
         return False
-    receipt_hashes = {receipt_files.proof(path).sha256 for path in receipt_files}
-    if not prepared_lists:
-        ready_hashes = {ready_files.proof(path).sha256 for path in ready_files}
-        return bool(ready_hashes) and ready_hashes == receipt_hashes
-    live_pairs = ready.get("live_pairs")
-    if not isinstance(live_pairs, list) or len(live_pairs) != len(prepared_lists):
-        return False
-    ready_names = {path.name for path in ready_files}
-    replacements = {}
-    for names, pair_files in zip(live_pairs, prepared_lists):
-        if (not isinstance(names, (list, tuple)) or len(names) != 2 or len(pair_files) != 2
-                or any(not isinstance(name, str) or name not in ready_names for name in names)):
-            return False
-        for name, pair_path in zip(names, pair_files):
-            replacements[name] = pair_files.proof(pair_path).sha256
-    expected_hashes = {
-        replacements.get(path.name, ready_files.proof(path).sha256)
-        for path in ready_files
-    }
-    return bool(expected_hashes) and expected_hashes == receipt_hashes
+
+
+def _protect_non_generation_stages(row, gen):
+    to_protect = []
+    try:
+        stage_paths = staging.paths(row)
+    except (ValueError, TypeError):
+        stage_paths = [row["stage"]] if isinstance(row.get("stage"), str) and row["stage"] else []
+    for raw in stage_paths:
+        path = Path(raw)
+        if not path.is_symlink() and path.is_dir():
+            if not _stage_matches_generation(path, gen):
+                to_protect.append(path)
+    if to_protect:
+        transfers.protect(to_protect)
+
+
+def _classify_verify_stage(row, receipt, receipt_files):
+    """Classify the item's stage/ready state relative to the receipt being verified.
+
+    Returns one of:
+      ("same", None)               - stage (if any) is proven to be this receipt's generation.
+      ("different", detail)        - valid newer/different download or unproven stage; keep & protect.
+      ("invalid", error_message)   - missing/corrupted/invalid ready or stage evidence; keep receipt & fail.
+    """
+    ready = row.get("ready")
+    gen = _valid_generation(receipt)
+    protected_stages = row.get("protected_stages", [])
+    if not isinstance(protected_stages, list) or any(not isinstance(value, str) for value in protected_stages):
+        return "invalid", "The protected stage record is invalid; originals were kept."
+
+    def is_protected(stage_raw, resolved_stage):
+        return any(value == stage_raw or Path(value).resolve() == resolved_stage for value in protected_stages)
+
+    if ready:
+        if not isinstance(ready, dict):
+            return "invalid", "The retained download receipt is invalid; originals were kept."
+        stage_raw = row.get("stage")
+        if not isinstance(stage_raw, str) or not stage_raw:
+            return "invalid", "The staging folder is missing; originals were kept."
+        stage = Path(stage_raw)
+        if not stage.name.startswith("linkget-") or stage.is_symlink() or not stage.is_dir():
+            return "invalid", "The staging folder changed; originals were kept."
+        try:
+            ready_files = jobs.verified_files(ready.get("files"), stage)
+            prepared_records = ready.get("prepared", [])
+            if not isinstance(prepared_records, list):
+                return "invalid", "The retained Live Photo receipt is invalid; originals were kept."
+            prepared_lists = [jobs.verified_files(pair, stage) for pair in prepared_records]
+        except (OSError, ValueError, RuntimeError, TypeError) as error:
+            return "invalid", str(error)
+        resolved_stage = stage.resolve()
+        if is_protected(stage_raw, resolved_stage):
+            return "different", "ready"
+        if "generation" in receipt:
+            if gen is None or not _stage_matches_generation(stage, gen):
+                return "different", "ready"
+            ready_hashes = Counter(ready_files.proof(path).sha256 for path in ready_files)
+            if ready_hashes == Counter(gen["source_hashes"]):
+                return "same", None
+            return "different", "ready"
+        # Legacy receipt without generation metadata: require strict count-aware match
+        # without collapsing repeated content in ready (if unsure, keep).
+        receipt_sig = Counter((receipt_files.proof(path).sha256, path.suffix.lower()) for path in receipt_files)
+        if not prepared_lists:
+            ready_sig = Counter((ready_files.proof(path).sha256, path.suffix.lower()) for path in ready_files)
+            return ("same", None) if (bool(ready_sig) and ready_sig == receipt_sig) else ("different", "ready")
+        live_pairs = ready.get("live_pairs")
+        if not isinstance(live_pairs, list) or len(live_pairs) != len(prepared_lists):
+            return "different", "ready"
+        ready_names = {path.name for path in ready_files}
+        replacements = {}
+        for names, pair_files in zip(live_pairs, prepared_lists):
+            if (not isinstance(names, (list, tuple)) or len(names) != 2 or len(pair_files) != 2
+                    or any(not isinstance(name, str) or name not in ready_names for name in names)):
+                return "different", "ready"
+            for name, pair_path in zip(names, pair_files):
+                replacements[name] = (pair_files.proof(pair_path).sha256, pair_path.suffix.lower())
+        expected_sig = Counter(
+            replacements.get(path.name, (ready_files.proof(path).sha256, path.suffix.lower()))
+            for path in ready_files
+        )
+        return ("same", None) if (bool(expected_sig) and expected_sig == receipt_sig) else ("different", "ready")
+
+    # No ready set: check for an incomplete partial download first.
+    if row.get("status") != "completed" and row.get("media_progress") is not None:
+        return "different", "partial"
+
+    # Without ready, a stage on disk may only be cleaned if the generation link proves it.
+    stage_raw = row.get("stage")
+    if isinstance(stage_raw, str) and stage_raw:
+        stage = Path(stage_raw)
+        if stage.is_symlink():
+            return "different", "stage"
+        if stage.is_dir():
+            if not stage.name.startswith("linkget-"):
+                return "different", "stage"
+            resolved_stage = stage.resolve()
+            if is_protected(stage_raw, resolved_stage):
+                return "different", "stage"
+            if _stage_matches_generation(stage, gen):
+                return "same", None
+            return "different", "stage"
+
+    # Check if any existing previous_stages remain without a matching generation.
+    try:
+        existing_prev = [p for p in row.get("previous_stages", []) if Path(p).exists() or Path(p).is_symlink()]
+    except (OSError, TypeError):
+        return "different", "stage"
+    if existing_prev and gen is None:
+        return "different", "stage"
+    return "same", None
 
 
 def restore(journal, args, status, save_folder, import_photos, claimed=False, indices=None,
@@ -178,15 +292,19 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                         managed = verify_library_copies(files, receipt["identifiers"])
                         if not isinstance(managed, ownership.FileList):
                             raise RuntimeError('Managed copy verification supplied no file evidence; originals were kept.')
-                        jobs.record(destination_files=[])
-                        transfers.record_outputs(managed.proofs.values())
-                        ready = row.get("ready")
-                        keep_newer_ready = bool(ready) and not _ready_matches_receipt(row, files)
-                        keep_partial_download = (
-                            not ready
-                            and row.get("status") != "completed"
-                            and row.get("media_progress") is not None
-                        )
+                        outcome, detail = _classify_verify_stage(row, receipt, files)
+                        if outcome == "invalid":
+                            stage_raw = row.get("stage")
+                            if isinstance(stage_raw, str) and stage_raw:
+                                stage_path = Path(stage_raw)
+                                if stage_path.name.startswith("linkget-") and not stage_path.is_symlink() and stage_path.is_dir():
+                                    transfers.protect([stage_path])
+                            redownload_cmd = f"linkget retry {journal.identifier} --redownload"
+                            raise ValueError(f"{detail} Use {redownload_cmd}.")
+                        _record_managed_outputs(managed.proofs.values())
+                        def verify_managed():
+                            for target in managed.proofs.values():
+                                target.verify(fresh=True)
                         with originals_lock():
                             current_receipt = receipt
                             def prune_removed_original(path):
@@ -198,35 +316,62 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                                 originals_directory(),
                                 protect_shared=True,
                                 on_removed=prune_removed_original,
+                                output_verifier=verify_managed,
                             )
                         kept = sum(path.exists() for path in set(staged))
                         retention = f" · {kept} kept" if kept else ""
                         status("Verified", f"Item {index} · Photos originals match · {removed} staged copies removed{retention}")
                         cleanup_folder = args.folder
-                        if keep_newer_ready or keep_partial_download:
-                            if current_receipt and not any(
+                        if outcome == "different":
+                            _protect_non_generation_stages(row, _valid_generation(receipt))
+                            has_existing_staged = bool(current_receipt) and any(
                                 Path(resource["path"]).exists() for resource in current_receipt.get("staged", [])
-                            ):
+                            )
+                            if current_receipt and not has_existing_staged:
                                 jobs.record(receipt=None)
+                            if has_existing_staged:
+                                status("Files kept", "Verified Photos originals retained without cleanup ownership evidence", "33")
                             item_option = f" --item {index}" if len(journal.data["items"]) > 1 else ""
-                            if keep_newer_ready:
+                            if detail == "ready":
                                 recover_cmd = f"linkget recover {journal.identifier}{item_option}"
                                 next_step = f"{recover_cmd} (or {recover_cmd} --folder PATH)"
                                 status("Kept", f"Item {index} · newer download kept; item not completed", "33")
-                            else:
+                                if row.get("stage"):
+                                    status("Files kept", row["stage"])
+                                status("Next", next_step)
+                                entry.update(
+                                    verified=True,
+                                    removed_staged=removed,
+                                    destination=str(cleanup_folder) if cleanup_folder else "Photos",
+                                    status=row["status"],
+                                    retained_ready=True,
+                                    next_step=next_step,
+                                )
+                            elif detail == "partial":
                                 next_step = f"linkget retry {journal.identifier}"
                                 status("Kept", f"Item {index} · newer partial download kept; item not completed", "33")
-                            if row.get("stage"):
-                                status("Files kept", row["stage"])
-                            status("Next", next_step)
-                            entry.update(
-                                verified=True,
-                                removed_staged=removed,
-                                destination=str(cleanup_folder) if cleanup_folder else "Photos",
-                                status=row["status"],
-                                retained_ready=keep_newer_ready,
-                                next_step=next_step,
-                            )
+                                if row.get("stage"):
+                                    status("Files kept", row["stage"])
+                                status("Next", next_step)
+                                entry.update(
+                                    verified=True,
+                                    removed_staged=removed,
+                                    destination=str(cleanup_folder) if cleanup_folder else "Photos",
+                                    status=row["status"],
+                                    retained_ready=False,
+                                    next_step=next_step,
+                                )
+                            else:
+                                if row.get("stage"):
+                                    status("Files kept", row["stage"])
+                                if row["status"] != "completed":
+                                    jobs.record(status="completed")
+                                entry.update(
+                                    verified=True,
+                                    removed_staged=removed,
+                                    destination=str(cleanup_folder) if cleanup_folder else "Photos",
+                                    status=row["status"],
+                                )
                             continue
                         if row.get("stage"):
                             status("Files kept", row["stage"])

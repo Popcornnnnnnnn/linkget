@@ -11,6 +11,7 @@ else:
 
 DEFAULT_OLDER_THAN = '7d'
 DIR_FLAGS = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_DIRECTORY', 0)
+_INDEX_FAILED = object()
 
 
 def _open_dir_fd(target, *, dir_fd=None, expected_identity=None):
@@ -79,7 +80,7 @@ def _expected_identity(row, root_str):
     return None
 
 
-def _evaluate_stage(journal, index, row, raw_path, *, cutoff):
+def _evaluate_stage(journal, index, row, raw_path, *, cutoff, protected_index=None):
     try:
         active = tasks.claimed(journal)
     except OSError:
@@ -104,7 +105,9 @@ def _evaluate_stage(journal, index, row, raw_path, *, cutoff):
     if not isinstance(protected, list) or any(not isinstance(value, str) for value in protected) or root_str in protected:
         return 'kept', 'protected_stage', 'Stage is protected after replacement or mismatch.', None
     try:
-        overlaps = retention._protected(journal, index, root)
+        if protected_index is _INDEX_FAILED:
+            raise RuntimeError('Protected target index unavailable')
+        overlaps = retention._protected(journal, index, root, index_data=protected_index)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError):
         return 'kept', 'overlaps_protected_path', 'Could not verify whether stage overlaps protected folders.', None
     if overlaps:
@@ -197,6 +200,11 @@ def inspect_and_clean(*, older_than=None, apply=False, now=None):
     freed_bytes = 0
     seen_roots = set()
 
+    try:
+        protected_index = retention._protected_index()
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        protected_index = _INDEX_FAILED
+
     journal_paths = sorted(jobs.directory().glob('*.json'), key=_safe_mtime, reverse=True)
     for journal_path in journal_paths:
         task_id = journal_path.stem
@@ -228,7 +236,9 @@ def inspect_and_clean(*, older_than=None, apply=False, now=None):
                 )
                 if resolved_key in seen_roots:
                     continue
-                outcome, reason, message, info = _evaluate_stage(journal, index, row, raw_path, cutoff=cutoff)
+                outcome, reason, message, info = _evaluate_stage(
+                    journal, index, row, raw_path, cutoff=cutoff, protected_index=protected_index
+                )
                 if outcome == 'missing':
                     continue
                 seen_roots.add(resolved_key)

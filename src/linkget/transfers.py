@@ -34,6 +34,13 @@ class TransferSet:
         previous = self.validate(old) if old is not None else {}
         if old and old['scope'] != scope:
             raise ValueError('The retained media plan belongs to another post; files were kept. Use retry --redownload.')
+        invalidated_stages = [
+            row['stage']
+            for row in previous.values()
+            if row.get('error_type') == 'FormatValidationError' and isinstance(row.get('stage'), str) and row['stage']
+        ]
+        if invalidated_stages:
+            protect(invalidated_stages, self.current)
         rows = []
         for index, (kind, target) in enumerate(plan, 1):
             key = hashlib.sha256((scope + ':' + str(index) + ':' + kind + ':' + target).encode()).hexdigest()
