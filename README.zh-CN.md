@@ -6,7 +6,7 @@
 
 [![LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/) [![License: MIT](https://img.shields.io/badge/License-MIT-5E6AD2.svg)](LICENSE)
 
-**面向 macOS 的本地优先媒体、网盘、离线文章与 AI 阅读工作台**（`MIT` · `v0.5.0`），基于**三叉戟架构（Trident Architecture）**构建——无云端托管、零遥测、macOS 钥匙串 AES-GCM 会话加密，且 Apple 照片导入均经过字节级一致性校验。
+**面向 macOS 的本地优先媒体、网盘、离线文章与 AI 阅读工作台**（`MIT` · `v0.5.1`），基于**三叉戟架构（Trident Architecture）**构建——无云端托管、零遥测、macOS 钥匙串 AES-GCM 会话加密，且 Apple 照片导入均经过字节级一致性校验。
 
 ```mermaid
 flowchart TB
@@ -47,7 +47,7 @@ flowchart TB
 - **可视化扫码与零 F12 登录：** 图形化二维码登录（B站及网盘），以及**无需打开 F12** 的视频号独立浏览器登录（`weixin`）。
 - **人话级错误诊断：** 自动对凭据脱敏，将晦涩的解析器、网络与 Cookie 报错翻译为清晰的排查与修复建议。
 - **一键复制 MCP 配置：** 在「设置 → AI & MCP」复制 Claude Desktop、Cursor、Codex、T3 Code 的标准 MCP 配置 JSON。
-- **一条命令构建安装：**
+- **一条命令安装（Apple 芯片）：**
   ```sh
   linkget install-menubar
   ```

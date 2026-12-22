@@ -4,6 +4,11 @@
 
 - Nothing yet.
 
+## 0.5.1 (2026-12-22)
+
+- The release LinkGet.app is now signed with a Developer ID certificate and notarized by Apple. A copy downloaded in a browser opens without a trip to System Settings, and updates keep the same identity for macOS permissions. macOS may ask once more for access to Photos after you replace an earlier version.
+- `linkget install-menubar` downloads only an app signed by the LinkGet developer.
+
 ## 0.5.0 (2026-12-22)
 
 ### Files are kept safe

@@ -51,7 +51,7 @@ class ReleaseAppTests(unittest.TestCase):
             contents = Path(command[-1]) / "LinkGet.app" / "Contents"
             contents.mkdir(parents=True)
             (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": self.app_version}))
-        if command[0].endswith("codesign") and self.bad_signature:
+        if command[0].endswith("codesign") and (self.bad_signature or commands_onboarding.RELEASE_APP_SIGNER not in command):
             raise subprocess.CalledProcessError(1, command)
         return subprocess.CompletedProcess(command, 0, "", "")
 

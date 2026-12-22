@@ -22,6 +22,12 @@ else:
     from version import VERSION
 
 RELEASE_APP_ZIP = "LinkGet-macOS-arm64.app.zip"
+RELEASE_TEAM_ID = "R26X7B8XDT"
+# LinkGet.app signed with this team's Developer ID Application certificate, issued by Apple.
+RELEASE_APP_SIGNER = (
+    '=identifier "com.popcorn.linkget.menubar" and anchor apple generic'
+    " and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    f' and certificate leaf[subject.OU] = "{RELEASE_TEAM_ID}"')
 
 ONBOARDING_COMMANDS = frozenset({"setup", "guide", "install-menubar"})
 
@@ -90,7 +96,7 @@ def _install_release_app(dest_dir: Path) -> Path:
         unpacked = Path(work) / "app"
         subprocess.run(["/usr/bin/ditto", "-x", "-k", str(package), str(unpacked)], check=True, capture_output=True)
         app = unpacked / "LinkGet.app"
-        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True, capture_output=True)
+        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", RELEASE_APP_SIGNER, str(app)], check=True, capture_output=True)
         found = plistlib.loads((app / "Contents" / "Info.plist").read_bytes()).get("CFBundleShortVersionString")
         if found != VERSION:
             raise RuntimeError(f"The release contains app version {found}, not {VERSION}; nothing was installed.")

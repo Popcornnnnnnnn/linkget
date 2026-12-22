@@ -6,7 +6,7 @@
 
 [![LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/) [![License: MIT](https://img.shields.io/badge/License-MIT-5E6AD2.svg)](LICENSE)
 
-**A local-first macOS media, cloud, offline-article, and AI-reading workstation** (`MIT` · `v0.5.0`) built on the **Trident Architecture** — zero hosted backend, zero telemetry, macOS Keychain AES-GCM session encryption, and byte-verified Apple Photos imports.
+**A local-first macOS media, cloud, offline-article, and AI-reading workstation** (`MIT` · `v0.5.1`) built on the **Trident Architecture** — zero hosted backend, zero telemetry, macOS Keychain AES-GCM session encryption, and byte-verified Apple Photos imports.
 
 ```mermaid
 flowchart TB
