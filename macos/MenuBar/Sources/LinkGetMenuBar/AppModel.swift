@@ -649,7 +649,7 @@ final class AppModel: ObservableObject {
                     options: effectiveOptions,
                     defaultFolderPath: state.settings.defaultFolderPath
                 )
-                runDedicatedTransfer(
+                let queued = runDedicatedTransfer(
                     url: targetRaw,
                     title: "\(collection.title) (\(selected.count))",
                     site: detectedInputLink?.site ?? collection.site,
@@ -659,6 +659,7 @@ final class AppModel: ObservableObject {
                     scopeSummary: lang.isChinese ? "合集 \(selected.count) 集" : "\(selected.count) episodes",
                     proxyOverride: effectiveOptions.proxy
                 )
+                if queued { urlInput = "" }
             } catch {
                 statusBanner = error.localizedDescription
             }
@@ -703,6 +704,8 @@ final class AppModel: ObservableObject {
             scopeSummary: scopeSummary,
             proxyOverride: effectiveOptions.proxy
         )
+        // The queued task keeps the link and its options for retry.
+        urlInput = ""
         activeDiagnosis = nil
         activeDiagnosisTaskTitle = nil
         statusBanner = nil
@@ -987,6 +990,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Cloud / BT / TG Actions
 
+    @discardableResult
     private func runDedicatedTransfer(
         url: String,
         title: String,
@@ -996,13 +1000,13 @@ final class AppModel: ObservableObject {
         destinationLabel: String = "",
         scopeSummary: String = "",
         proxyOverride: String? = nil
-    ) {
+    ) -> Bool {
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             activeDiagnosis = card
             activeDiagnosisTaskTitle = title
             statusBanner = CLIRunnerError.binaryNotFound.localizedDescription
-            return
+            return false
         }
         let effectiveProxy = proxyOverride ?? state.settings.proxyOverride
         let taskItem = state.enqueueTask(
@@ -1065,6 +1069,7 @@ final class AppModel: ObservableObject {
                 self.state.failTask(taskID: taskItem.id, error: error.localizedDescription, diagnosisCode: card.code)
             }
         }
+        return true
     }
 
     func toggleCloudFileSelection(_ file: CloudFileEntry) {

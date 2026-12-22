@@ -69,6 +69,17 @@ final class PickerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("again").path))
     }
 
+    @MainActor func testSavingClearsInputAndQueueKeepsLink() async throws {
+        let (model, _) = try model(script: "exit 1")
+        model.urlInput = "https://youtu.be/demo"
+        model.startQuickSave()
+        XCTAssertEqual(model.urlInput, "")
+        try await waitFor { model.state.tasks.first?.status == .failed }
+        let task = try XCTUnwrap(model.state.tasks.first)
+        XCTAssertEqual(task.url, "https://youtu.be/demo")
+        XCTAssertTrue(task.replayArguments.contains("https://youtu.be/demo"))
+    }
+
     @MainActor func testRemoteTorrentArgumentsAndProxy() async throws {
         let (model, _) = try model(script: """
         [ "$*" = "bt inspect --json --fetch-remote -- https://example.org/a.torrent?rev=2" ] || exit 1
