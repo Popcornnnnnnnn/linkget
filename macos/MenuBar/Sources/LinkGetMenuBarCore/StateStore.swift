@@ -5,7 +5,7 @@ public struct MenuBarState: Equatable, Sendable {
     public private(set) var tasks: [DownloadTaskItem]
     public private(set) var history: [HistoryEntry]
     public private(set) var pendingClipboardLink: DetectedLink?
-    public private(set) var unreadDetectionCount: Int
+    public private(set) var hasUnreadDetection: Bool
     public var settings: MenuBarSettings
     public let maxRetainedTasks: Int
 
@@ -18,7 +18,7 @@ public struct MenuBarState: Equatable, Sendable {
         self.tasks = tasks
         self.history = history
         self.pendingClipboardLink = nil
-        self.unreadDetectionCount = 0
+        self.hasUnreadDetection = false
         self.settings = settings
         self.maxRetainedTasks = max(5, maxRetainedTasks)
     }
@@ -28,21 +28,21 @@ public struct MenuBarState: Equatable, Sendable {
     }
 
     public var menuBarBadgeCount: Int {
-        activeTaskCount + unreadDetectionCount
+        tasks.filter { $0.status == .running }.count
     }
 
     public mutating func recordClipboardDetection(_ link: DetectedLink) {
         pendingClipboardLink = link
-        unreadDetectionCount += 1
+        hasUnreadDetection = true
     }
 
     public mutating func clearPendingClipboard() {
         pendingClipboardLink = nil
-        unreadDetectionCount = 0
+        hasUnreadDetection = false
     }
 
     public mutating func markClipboardSeen() {
-        unreadDetectionCount = 0
+        hasUnreadDetection = false
     }
 
     public mutating func replaceTasks(_ items: [DownloadTaskItem]) {

@@ -355,7 +355,7 @@ final class AppModel: ObservableObject {
         if state.activeTaskCount > 0 {
             return "arrow.down.circle.fill"
         }
-        if state.unreadDetectionCount > 0 {
+        if state.hasUnreadDetection {
             return "link.badge.plus"
         }
         return "arrow.down.circle"

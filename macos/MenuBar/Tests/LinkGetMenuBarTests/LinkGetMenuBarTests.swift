@@ -3,6 +3,23 @@ import XCTest
 @testable import LinkGetMenuBarCore
 
 final class LinkGetMenuBarTests: XCTestCase {
+    func testMenuBarBadgeCountsOnlyRunningDownloads() {
+        var state = MenuBarState()
+        let link = DetectedLink(url: "https://example.org/video", kind: .genericWeb, site: "Example")
+        state.recordClipboardDetection(link)
+        XCTAssertEqual(state.menuBarBadgeCount, 0)
+
+        let statuses: [TaskStatus] = [.queued, .running, .running, .completed, .failed, .cancelled]
+        state.replaceTasks(statuses.map {
+            DownloadTaskItem(url: link.url, title: "Video", site: link.site, status: $0)
+        })
+        state.recordClipboardDetection(link)
+        XCTAssertEqual(state.menuBarBadgeCount, 2)
+        state.markClipboardSeen()
+        XCTAssertEqual(state.menuBarBadgeCount, 2)
+        XCTAssertEqual(state.pendingClipboardLink, link)
+    }
+
     // MARK: - Localization (U05)
 
     func testLocalizationCoversEveryKeyInBothChineseAndEnglish() {
