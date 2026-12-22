@@ -172,6 +172,10 @@ export const step = (action, from, to) => {
       return "linkget clean --apply removes unprotected stage";
     case "TaskAVerificationPending":
       return "managed-copy check fails; keep receipt and originals";
+    case "TaskAProtectUnsaved":
+      return "verification protects content the receipt does not cover";
+    case "TaskACleanVerifiedStage":
+      return "clean verified, unprotected stage";
     case "TaskARemoveOrig2":
       return from.recA === "verification_pending"
         ? "verification-only recovery checks copies and cleans unique original"
