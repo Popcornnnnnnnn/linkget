@@ -404,7 +404,7 @@ public struct HistoryEntry: Identifiable, Equatable, Codable, Sendable {
         self.transcriptSummary = transcriptSummary
     }
 
-    /// Photos saves are the only completed media the CLI records without a file path.
+    /// Photos saves are the only completed media left without a file path (see `parseHistoryJSON`).
     public var isInPhotos: Bool {
         status == "completed" && (outputPath ?? "").isEmpty && ["video", "photo"].contains(mediaType)
     }

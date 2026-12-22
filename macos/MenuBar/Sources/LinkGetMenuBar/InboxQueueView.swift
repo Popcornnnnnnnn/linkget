@@ -74,7 +74,7 @@ struct InboxQueueView: View {
     }
 
     private func history(_ task: DownloadTaskItem) -> HistoryEntry? {
-        model.state.history.first { $0.url == task.url }
+        model.state.historyEntry(for: task)
     }
 
     private var input: some View {
@@ -310,7 +310,7 @@ struct InboxQueueView: View {
         .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil); selectedID = task.id }
 
         if failure || task.status == .completed {
-            row.modifier(FileActions(model: model, path: failure ? nil : path, original: task.url, preview: $preview,
+            row.modifier(FileActions(model: model, path: failure ? nil : path, original: task.url, preview: $preview, inPhotos: record?.isInPhotos ?? false,
                                      retry: failure ? { model.retryTask(task) } : nil,
                                      diagnosis: failure ? { model.activeDiagnosis = card; model.activeDiagnosisTaskTitle = nil } : nil))
         } else { row }

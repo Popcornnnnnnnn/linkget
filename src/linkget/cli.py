@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 if __package__:
     from . import accounts, agent_output, article_archive, article_image, cleanup, commands_onboarding, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, onboarding_guide, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from .runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
-    from .output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
+    from .output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_text, cell_width, print_field, wrap_cells
     from .batch import run_batch
     from .engines import SITES, SAVE_TYPES, route, route_video, check_photo_source, browser_spec, command_for, restricted_bilibili_quality, prepare_bilibili, selected_quality, prepare_video, LoginRequired, needs_login, is_audio_only_site
     from .photos import originals_directory, retain_originals, verify_library_copies
@@ -39,7 +39,7 @@ if __package__:
 else:  # Homebrew launches this file directly.
     import accounts, agent_output, article_archive, article_image, cleanup, commands_onboarding, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, onboarding_guide, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
     from runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
-    from output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_width, print_field, wrap_cells
+    from output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_text, cell_width, print_field, wrap_cells
     from batch import run_batch
     from engines import SITES, SAVE_TYPES, route, route_video, check_photo_source, browser_spec, command_for, restricted_bilibili_quality, prepare_bilibili, selected_quality, prepare_video, LoginRequired, needs_login, is_audio_only_site
     from photos import originals_directory, retain_originals, verify_library_copies
@@ -3530,6 +3530,10 @@ def download(args, setup_results, records=None, media_consumer=None):
             staging.remember(stage, journal.data["items"][index - 1].get("stage_identity") if current else None)
             staging.cleanup(status, folder)
             stage = None
+        lib_meta = _extract_naming_metadata(info_data, download_info, media_dir, site, media_records)
+        title = cell_text(lib_meta.get("title") or "")
+        if title and title != site:
+            status("Title", title)
         status("Done", f"{summary} · {time.monotonic() - started:.1f}s", "32")
         if skipped:
             status("Skipped", f"{skipped} duplicate{'s' if skipped != 1 else ''}")
@@ -3543,7 +3547,6 @@ def download(args, setup_results, records=None, media_consumer=None):
             ]
         elif folder:
             lib_paths = [str(folder / p.name) for p in files]
-        lib_meta = _extract_naming_metadata(info_data, download_info, media_dir, site, media_records)
         duration_vals = []
         for rec in media_records:
             if not isinstance(rec, dict):

@@ -82,6 +82,32 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(entry("article", "completed", nil).isInPhotos)
     }
 
+    func testPhotosLibraryFilesAreNeverExposed() throws {
+        let json = Data("""
+        {"items": [{"canonical_url": "https://www.douyin.com/video/1", "media_type": "video", "status": "completed",
+          "local_paths": ["/Users/me/Pictures/Photos Library.photoslibrary/originals/C/A.mp4"]}]}
+        """.utf8)
+        let entry = try XCTUnwrap(JSONParsers.parseHistoryJSON(json).first)
+        XCTAssertNil(entry.outputPath)
+        XCTAssertTrue(entry.isInPhotos)
+    }
+
+    func testFinishedShortLinkFindsItsTitleAndLibraryEntry() {
+        let output = Data("  Source                  Douyin\n  Title                   西语 #meme 👨‍👩‍👧\n  Done                    1 video\n".utf8)
+        XCTAssertEqual(JSONParsers.completedTitle(output), "西语 #meme 👨‍👩‍👧")
+        XCTAssertNil(JSONParsers.completedTitle(Data("  Done                    1 video\n".utf8)))
+
+        var state = MenuBarState()
+        let task = state.enqueueTask(url: "https://v.douyin.com/abc/", title: "https://v.douyin.com/abc/", site: "Douyin", mode: .auto)
+        state.replaceHistory([
+            HistoryEntry(id: "1", title: "西语\n#meme", site: "Bilibili video", url: "https://www.bilibili.com/video/BV1"),
+            HistoryEntry(id: "2", title: "西语\n#meme", site: "Douyin", url: "https://www.douyin.com/video/1"),
+        ])
+        XCTAssertNil(state.historyEntry(for: task))
+        state.completeTask(taskID: task.id, title: "西语 #meme")
+        XCTAssertEqual(state.historyEntry(for: state.tasks[0])?.id, "2")
+    }
+
     func testQualityCaptions() {
         let cases = [
             ("1920×1080 · h264 · 25 fps · 2.83 Mbps · audio", "1080p", "1080p · H.264 · 25 fps"),

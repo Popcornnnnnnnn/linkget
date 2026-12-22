@@ -727,10 +727,11 @@ final class AppModel: ObservableObject {
                 }
                 guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 if result.exitCode == 0 {
-                    self.state.completeTask(taskID: taskItem.id)
+                    let title = taskItem.title == taskItem.url ? JSONParsers.completedTitle(result.stdout) : nil
+                    self.state.completeTask(taskID: taskItem.id, title: title)
                     Notifier.notify(
                         title: "LinkGet",
-                        body: taskItem.title,
+                        body: title ?? taskItem.title,
                         enabled: self.state.settings.notificationsEnabled,
                         playSound: self.state.settings.completionSoundEnabled,
                         soundName: self.state.settings.soundName
@@ -1042,10 +1043,11 @@ final class AppModel: ObservableObject {
                 }
                 guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 if result.exitCode == 0 {
-                    self.state.completeTask(taskID: taskItem.id, outputPath: JSONParsers.completedFilePath(result.stdout))
+                    let title = taskItem.title == taskItem.url ? JSONParsers.completedTitle(result.stdout) : nil
+                    self.state.completeTask(taskID: taskItem.id, outputPath: JSONParsers.completedFilePath(result.stdout), title: title)
                     Notifier.notify(
                         title: "LinkGet",
-                        body: taskItem.title,
+                        body: title ?? taskItem.title,
                         enabled: self.state.settings.notificationsEnabled,
                         playSound: self.state.settings.completionSoundEnabled,
                         soundName: self.state.settings.soundName

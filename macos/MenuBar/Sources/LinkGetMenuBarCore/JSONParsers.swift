@@ -472,7 +472,8 @@ public enum JSONParsers {
             )
             let durationSeconds = doubleValue(row["duration_seconds"] ?? metadata?["duration_seconds"] ?? metadata?["duration"])
             let filesizeBytes = int64Value(row["filesize_bytes"] ?? metadata?["filesize_bytes"])
-            let localPaths = (row["local_paths"] as? [String]) ?? []
+            // Files inside the Photos library belong to Photos: never open, drag or preview them.
+            let localPaths = ((row["local_paths"] as? [String]) ?? []).filter { !$0.contains(".photoslibrary/") }
             let explicitOutputPath = firstNonEmpty(
                 stringValue(row["output_path"]),
                 stringValue(row["local_path"]),
@@ -907,6 +908,17 @@ public enum JSONParsers {
         if let paths = report?["written_files"] as? [String], paths.count == 1 { return paths.first }
         guard let files = result["downloaded"] as? [[String: Any]], files.count == 1 else { return nil }
         return (files[0]["dest_path"] ?? files[0]["output_path"]) as? String
+    }
+
+    /// The title a save printed as its aligned "Title" (media) or "Article" status line.
+    public static func completedTitle(_ data: Data) -> String? {
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            for label in ["  Title  ", "  Article  "] where line.hasPrefix(label) {
+                let title = line.dropFirst(label.count).trimmingCharacters(in: .whitespaces)
+                if !title.isEmpty { return title }
+            }
+        }
+        return nil
     }
 
     public static func parseProgressLine(_ line: String) -> ProgressUpdate? {

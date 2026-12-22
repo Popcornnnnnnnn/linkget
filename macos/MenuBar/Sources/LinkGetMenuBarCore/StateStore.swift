@@ -148,6 +148,19 @@ public struct MenuBarState: Equatable, Sendable {
         tasks.removeAll { $0.status.isTerminal }
     }
 
+    /// The Library entry a finished task produced. Short links are recorded under their full
+    /// address, so fall back to the title the save reported.
+    public func historyEntry(for task: DownloadTaskItem) -> HistoryEntry? {
+        if let exact = history.first(where: { $0.url == task.url }) { return exact }
+        func key(_ title: String) -> String { title.filter { $0.isLetter || $0.isNumber } }
+        let title = key(task.title)
+        guard task.title != task.url, !title.isEmpty else { return nil }
+        let site = LinkDetector.localizedSiteName(task.site, lang: .en)
+        return history.first {
+            LinkDetector.localizedSiteName($0.site, lang: .en) == site && key($0.title) == title
+        }
+    }
+
     public mutating func replaceHistory(_ entries: [HistoryEntry]) {
         history = entries
     }

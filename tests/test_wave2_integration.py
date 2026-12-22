@@ -196,6 +196,19 @@ class Wave2IntegrationTests(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertEqual(json.loads(out)["source"], "clipboard")
 
+    def test_save_prints_title_on_one_line_for_the_mac_app(self):
+        def fake_douyin(url, media_dir, cookies, **kwargs):
+            (media_dir / "clip.mp4").write_bytes(b"video-data")
+            return DownloadResult(expected_count=1, metadata={"title": "Tokyo\n\x1b[2JRamen"})
+
+        with patch.object(cli, "download_douyin", side_effect=fake_douyin), \
+                patch.object(cli, "inspect_files", side_effect=uninspected):
+            code, out, err = self.run_cli(
+                "https://www.douyin.com/video/123456", "--browser", "none", "--folder", str(self.root / "dl"))
+        self.assertEqual(code, 0, out + err)
+        # JSONParsers.completedTitle reads this exact prefix.
+        self.assertRegex(out, r"(?m)^  Title   +Tokyo Ramen$")
+
     def test_library_history_search_folders_info_and_download_hook(self):
         out_dir = self.root / "dl"
 
