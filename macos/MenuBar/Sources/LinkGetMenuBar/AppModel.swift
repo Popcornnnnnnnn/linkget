@@ -894,12 +894,13 @@ final class AppModel: ObservableObject {
             guard !Task.isCancelled, self.inspectSession.requestID == id else { return }
             self.previewTask = nil
             self.previewLoading = false
-            // A failed episode list must not contradict a preview that is already on screen.
-            self.previewFailed = !success && self.visiblePreview == nil
+            self.previewFailed = !success
         }
     }
 
+    /// True once this request put a preview on screen, even if its episode list then fails.
     private func loadPreview(target: String, id: UInt64) async -> Bool {
+        var shown = false
         let override = state.settings.cliPathOverride
         let binary = await Task.detached { CLIRunner.resolveBinary(overridePath: override) }.value
         guard let binary, !Task.isCancelled, id == inspectSession.requestID else { return false }
@@ -917,21 +918,22 @@ final class AppModel: ObservableObject {
             if !summary.isCollectionHint || summary.collection != nil {
                 guard inspectSession.applyInspectResult(summary, forURL: target, requestID: id,
                                                        manualQualityPreset: options.quality) else { return false }
+                shown = true
             }
             guard summary.shouldFetchCollection(forURL: target) else { return true }
             let list = try await runner.run(executable: binary,
                                             arguments: CommandBuilder.buildCollectionListArguments(url: target),
                                             proxyOverride: proxy)
-            guard !Task.isCancelled, id == inspectSession.requestID, list.exitCode == 0 else { return false }
+            guard !Task.isCancelled, id == inspectSession.requestID, list.exitCode == 0 else { return shown }
             let collection = try JSONParsers.parseCollectionJSON(list.stdout)
-            guard !collection.episodes.isEmpty else { return false }
+            guard !collection.episodes.isEmpty else { return shown }
             if !inspectSession.isBound {
                 inspectSession.applyInspectResult(summary, forURL: target, requestID: id,
                                                   manualQualityPreset: options.quality)
             }
-            return inspectSession.mergeCollection(collection, forURL: target, requestID: id)
+            return inspectSession.mergeCollection(collection, forURL: target, requestID: id) || shown
         } catch {
-            return false
+            return shown
         }
     }
 

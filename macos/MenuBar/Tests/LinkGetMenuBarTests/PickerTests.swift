@@ -54,6 +54,21 @@ final class PickerTests: XCTestCase {
         }
     }
 
+    @MainActor func testFailedRecheckOfSameLinkIsReported() async throws {
+        let (model, root) = try model(script: """
+        [ "$1" = inspect ] && [ ! -e again ] || exit 1
+        touch again
+        echo '{"ok":true,"probe_status":"probed_metadata","metadata":{"title":"Clip"}}'
+        """)
+        model.urlInput = "https://youtu.be/demo"
+        for failed in [false, true] {
+            model.schedulePreview(id: model.inspectSession.beginInspect(), debounce: false)
+            try await waitFor { !model.previewLoading }
+            XCTAssertEqual(model.previewFailed, failed)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("again").path))
+    }
+
     @MainActor func testRemoteTorrentArgumentsAndProxy() async throws {
         let (model, _) = try model(script: """
         [ "$*" = "bt inspect --json --fetch-remote -- https://example.org/a.torrent?rev=2" ] || exit 1
