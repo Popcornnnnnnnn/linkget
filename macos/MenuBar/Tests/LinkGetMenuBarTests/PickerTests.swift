@@ -42,6 +42,18 @@ final class PickerTests: XCTestCase {
         XCTAssertNil(model.activeDiagnosis)
     }
 
+    @MainActor func testFailedEpisodeListKeepsWorkingPreview() async throws {
+        for (inspect, failed) in [("echo '{\"ok\":true,\"probe_status\":\"probed_metadata\",\"metadata\":{\"title\":\"Clip\"}}'", false),
+                                  ("exit 1", true)] {
+            let (model, _) = try model(script: "[ \"$1\" = inspect ] || exit 1\n\(inspect)")
+            model.urlInput = "https://www.bilibili.com/video/BVdemo?p=1"
+            model.schedulePreview(id: model.inspectSession.beginInspect(), debounce: false)
+            try await waitFor { !model.previewLoading }
+            XCTAssertEqual(model.inspectSummary == nil, failed)
+            XCTAssertEqual(model.previewFailed, failed)
+        }
+    }
+
     @MainActor func testRemoteTorrentArgumentsAndProxy() async throws {
         let (model, _) = try model(script: """
         [ "$*" = "bt inspect --json --fetch-remote -- https://example.org/a.torrent?rev=2" ] || exit 1

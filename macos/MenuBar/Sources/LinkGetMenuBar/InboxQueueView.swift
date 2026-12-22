@@ -20,7 +20,7 @@ struct InboxQueueView: View {
                     input
                     if let picker = model.inboxPicker {
                         CloudBtTgView(model: model, picker: picker)
-                    } else if let summary = model.inspectSummary, model.inspectedURL == model.currentNormalizedURL {
+                    } else if let summary = model.visiblePreview {
                         resolvedPreview(summary)
                     } else if model.previewLoading {
                         HStack(spacing: 20) {

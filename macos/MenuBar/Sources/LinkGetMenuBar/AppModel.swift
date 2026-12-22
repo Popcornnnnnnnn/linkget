@@ -876,7 +876,11 @@ final class AppModel: ObservableObject {
         schedulePreview(id: inspectSession.beginInspect(), debounce: false)
     }
 
-    private func schedulePreview(id: UInt64, debounce: Bool) {
+    var visiblePreview: InspectSummary? {
+        inspectedURL == currentNormalizedURL ? inspectSummary : nil
+    }
+
+    func schedulePreview(id: UInt64, debounce: Bool) {
         previewTask?.cancel()
         previewFailed = false
         previewLoading = true
@@ -890,7 +894,8 @@ final class AppModel: ObservableObject {
             guard !Task.isCancelled, self.inspectSession.requestID == id else { return }
             self.previewTask = nil
             self.previewLoading = false
-            self.previewFailed = !success
+            // A failed episode list must not contradict a preview that is already on screen.
+            self.previewFailed = !success && self.visiblePreview == nil
         }
     }
 
