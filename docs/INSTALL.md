@@ -75,7 +75,7 @@ brew install gallery-dl yt-dlp ffmpeg deno
 linkget doctor
 ```
 
-`linkget install-menubar` adds the macOS app here too. The app includes `linkget-pan`; the wheel does not.
+`linkget install-menubar` adds the macOS app here too. The app includes `linkget-pan`; the wheel does not. On an Intel Mac, use the Homebrew package to get `linkget-pan`.
 
 Uninstall with the same installer (`uv tool uninstall linkget` or `pipx uninstall linkget`). Avoid keeping both a Homebrew and a uv/pipx installation on PATH: use `which -a linkget` to see which command is running.
 

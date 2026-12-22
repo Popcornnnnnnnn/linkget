@@ -109,9 +109,16 @@ class HelperTests(unittest.TestCase):
             app.mkdir()
             ready = onboarding_guide.detect_environment(menubar_app_path=app, pan_binary_path=Path(tmp) / "none")["accounts"]
             self.assertEqual(ready["menubar"]["quick_command"], f"open {app}")
+            nothing = {"menubar_app_path": Path(tmp) / "none.app", "pan_binary_path": Path(tmp) / "none"}
             with patch.object(pan_client, "default_pan_engine_source_dir", lambda: Path(tmp)):
-                missing = onboarding_guide.detect_environment(menubar_app_path=app, pan_binary_path=Path(tmp) / "none")["accounts"]
-            self.assertEqual(missing["pan"]["quick_command"], "linkget install-menubar")
+                for machine, command, topics in (("arm64", "linkget install-menubar", ["setup_menubar"]),
+                                                 ("x86_64", "brew install Popcornnnnnnnn/tap/linkget", ["setup_pan", "setup_menubar"])):
+                    with patch.object(pan_client.platform, "machine", lambda: machine):
+                        report = onboarding_guide.run_first_run_setup(
+                            non_interactive=True, apply_preferences=False, env_kwargs=nothing)
+                    self.assertEqual(report["environment"]["accounts"]["pan"]["quick_command"], command)
+                    codes = [item["code"] for item in report["recommended_actions"]]
+                    self.assertEqual([code for code in codes if code in ("setup_pan", "setup_menubar")], topics)
 
 
 class FormulaTests(unittest.TestCase):

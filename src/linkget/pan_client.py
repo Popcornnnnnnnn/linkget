@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import platform
 import queue
 import re
 import shutil
@@ -641,8 +642,10 @@ def default_pan_binary_cache_path() -> Path:
 
 
 def helper_setup_command() -> str:
-    """The command that adds linkget-pan: only a source checkout can build it, the app includes it."""
-    return "linkget pan build" if (default_pan_engine_source_dir() / "go.mod").is_file() else "linkget install-menubar"
+    """The command that adds linkget-pan to this install. The release app includes it but needs Apple Silicon."""
+    if (default_pan_engine_source_dir() / "go.mod").is_file():
+        return "linkget pan build"
+    return "linkget install-menubar" if platform.machine() == "arm64" else "brew install Popcornnnnnnnn/tap/linkget"
 
 
 PAN_ENGINE_BUILD_TAGS = "nowebtorrent,purego_utp,nosqlite"
@@ -657,7 +660,7 @@ def build_pan_engine(
     src = Path(source_dir) if source_dir is not None else default_pan_engine_source_dir()
     if not (src / "go.mod").is_file():
         raise PanBinaryNotFoundError(
-            "This install has no pan-engine source to build. Run `linkget install-menubar`; the app includes linkget-pan.")
+            f"No pan-engine source to build in {src}. Run `{helper_setup_command()}` instead.")
     go_bin = shutil.which("go")
     if not go_bin:
         raise PanBinaryNotFoundError("go toolchain not found in PATH")

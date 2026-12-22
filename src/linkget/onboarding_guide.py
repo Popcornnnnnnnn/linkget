@@ -1968,15 +1968,19 @@ def run_first_run_setup(
                 "command": "linkget --proxy http://127.0.0.1:7890 <URL>",
             }
         )
+    accounts_info = env_info["accounts"]
+    app_adds_helper = not accounts_info["menubar"]["ready"] and accounts_info["pan"]["quick_command"] == "linkget install-menubar"
     for topic in SETUP_TOPICS:
-        if not env_info["accounts"][topic]["ready"]:
+        if topic == "pan" and app_adds_helper:
+            continue  # The menubar action below installs the same app.
+        if not accounts_info[topic]["ready"]:
             guide = SETUP_GUIDES[topic]
             recommended_actions.append(
                 {
                     "code": f"setup_{topic}",
                     "priority": "optional",
                     "title": guide.title.get(chosen),
-                    "command": env_info["accounts"][topic]["quick_command"],
+                    "command": accounts_info[topic]["quick_command"],
                 }
             )
 

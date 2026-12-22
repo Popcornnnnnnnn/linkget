@@ -70,7 +70,7 @@ def _build_menubar_bundle(build_script: Path, dest_dir: Path) -> Path:
 def _install_release_app(dest_dir: Path) -> Path:
     """Install the app built by this version's GitHub release. Homebrew and wheel installs have no app sources."""
     if platform.machine() != "arm64":
-        raise RuntimeError("The prebuilt app needs an Apple Silicon Mac. On Intel, run this command from a source checkout.")
+        raise RuntimeError("The prebuilt app needs an Apple Silicon Mac. On Intel, run `python3 src/linkget/cli.py install-menubar` in a source checkout.")
     base = f"https://github.com/{update.REPO}/releases/download/v{VERSION}/"
 
     def fetch(name: str, limit: int) -> bytes:
