@@ -98,6 +98,7 @@ func existingFile(_ path: String?) -> URL? {
 
 struct MediaCover: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var scale
     let title: String
     let kind: String
     var entry: HistoryEntry?
@@ -145,6 +146,11 @@ struct MediaCover: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay {
+            if image == nil && sources.last == .article {
+                RoundedRectangle(cornerRadius: 7).strokeBorder(.black.opacity(0.22), lineWidth: 1 / max(1, scale))
+            }
+        }
         .accessibilityHidden(true)
         .task(id: "\(sources)\(version)") {
             image = nil

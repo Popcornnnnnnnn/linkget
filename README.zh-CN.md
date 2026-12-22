@@ -20,7 +20,7 @@ flowchart TB
     subgraph CORE["本地优先核心引擎（零遥测）"]
         direction LR
         E1["媒体与文章\nyt-dlp · gallery-dl · 原生解析 · 嗅探 · Chromium"]
-        E2["Go pan-engine\n百度 · 夸克 · 123 · Mega · PikPak · BT · TG"]
+        E2["Go pan-engine\n百度网盘 · 夸克网盘 · 123云盘 · Mega · PikPak · BT · Telegram"]
         E3["AI 阅读与本地库\nWhisper 语音 · Vision OCR/二维码 · SQLite FTS5 · 钥匙串"]
     end
 
@@ -39,7 +39,7 @@ flowchart TB
 
 使用 SwiftUI 原生开发（支持 macOS 13+，`LSUIElement` 常驻菜单栏不占程序坞），轻量菜单栏弹窗搭配按需呼出的 原生工作区：
 
-用 **⌘1 收件箱、⌘2 媒体库、⌘3 账号、⌘4 设置** 切换页面。按 **⌘K** 搜索命令。粘贴链接后按回车保存，点眼睛预览画质和封面，在「范围」里选图或选集。预览可能会通过 HTTPS 加载缩略图。网盘、磁力和电报链接会直接显示文件选择器。点加号可识别剪贴板二维码、打开种子文件，或输入频道名和 `saved` 查看收藏。
+用 **⌘1 收件箱、⌘2 媒体库、⌘3 账号、⌘4 设置** 切换页面。按 **⌘K** 搜索命令。粘贴媒体链接后自动预览画质和封面，随时按回车保存，在「范围」里选图或选集。预览可能会通过 HTTPS 加载缩略图。网盘、磁力和 Telegram 链接会直接显示文件选择器。点加号可识别剪贴板二维码、打开种子文件，或输入频道名和 `saved` 查看收藏。
 
 媒体库默认按日期展示封面，也可以切到列表。按 **⌘F** 搜索，选中本地文件后按空格键快速查看。封面以小尺寸 JPEG 缓存在本机，导入照片或移走原文件后仍可显示。
 
@@ -57,14 +57,14 @@ flowchart TB
 
 所有能力均可在**暗色终端界面（Dark TUI）**（`linkget tui`）中交互操作，也可通过命令行脚本化调用（`--non-interactive --json`）：
 
-- **全能高速媒体下载：** 多连接分片下载与断点续传（`--connections`、`--fragment-threads`）、B 站避开 PCDN 限速节点（`--no-pcdn`）、画质/编码/HDR 精细控制（`--quality`、`--codec`、`--no-hdr`）、帧级精准裁剪（`--clip --clip-accurate`）、封面与字幕保存/内嵌（`--save-cover`、`--embed-cover`、`--save-subs`、`--embed-subs`）、X ≤1MB GIF 自动压制（`--gif`、`--gif-max-size`）、图集按序号筛选（`--items`），以及自定义子目录与命名模板（`--subfolder`、`--filename-template`）。
-- **微信视频号与网页媒体嗅探：** 零 F12 微信视频号登录（`linkget auth weixin --browser-login`），以及静态/动态网页媒体流嗅探（`linkget sniff URL`、`--sniff`），直接捕获视频、音频、HLS 与 DASH 流。
-- **合集列表、直播录制、弹幕与评论：** 浏览筛选并下载播放列表、频道与 B 站空间/收藏夹/多 P 合集（`linkget list URL`）；防崩溃分片 MP4 直播录播（`linkget record URL`）；B 站 ASS 弹幕与硬烧录（`--danmaku ass|burn`）；B 站/YouTube 评论导出 HTML、XLSX、CSV、Markdown（`linkget comments URL`）。
+- **全能高速媒体下载：** 多连接分片下载与断点续传（`--connections`、`--fragment-threads`）、B站避开 PCDN 限速节点（`--no-pcdn`）、画质/编码/HDR 精细控制（`--quality`、`--codec`、`--no-hdr`）、帧级精准裁剪（`--clip --clip-accurate`）、封面与字幕保存/内嵌（`--save-cover`、`--embed-cover`、`--save-subs`、`--embed-subs`）、X ≤1MB GIF 自动压制（`--gif`、`--gif-max-size`）、图集按序号筛选（`--items`），以及自定义子目录与命名模板（`--subfolder`、`--filename-template`）。
+- **视频号与网页媒体嗅探：** 零 F12 视频号登录（`linkget auth weixin --browser-login`），以及静态/动态网页媒体流嗅探（`linkget sniff URL`、`--sniff`），直接捕获视频、音频、HLS 与 DASH 流。
+- **合集列表、直播录制、弹幕与评论：** 浏览筛选并下载播放列表、频道与 B站空间/收藏夹/多 P 合集（`linkget list URL`）；防崩溃分片 MP4 直播录播（`linkget record URL`）；B站 ASS 弹幕与硬烧录（`--danmaku ass|burn`）；B站/YouTube 评论导出 HTML、XLSX、CSV、Markdown（`linkget comments URL`）。
 - **离线长文归档与 Obsidian 剪藏：** 自动离线归档 **X Articles**、**微信公众号**、**今日头条**、**知乎**及公开网页文章，输出 `article.md`、自包含 `article.html`、`content.json` 与本地 `assets/`；X Articles 还支持渲染高清长图直接导入 Apple 照片（`--photos`）。
 - **AI 内容阅读（`linkget read`）：** 后台管线提取字幕、Whisper 语音转录（ASR）、macOS Vision OCR、视频关键帧，以及附带原文定位的 `summarize` 摘要与 `translate` 翻译（[docs/READ.md](docs/READ.md)）。
 - **安全加密、Vision 二维码、SQLite FTS5 媒体库与云备份：** macOS 钥匙串 AES-GCM 会话加密（`linkget auth --encrypt-sessions`）、Apple Vision 二维码识别（`linkget qr --clipboard`）、本地 SQLite FTS5 全文检索媒体库（`linkget search`、`linkget history`、`linkget folders`、`linkget info`）及 Google Drive 备份（`linkget cloud`、`--upload-gdrive`）。
 - **Go `pan-engine`（网盘 · BT/磁力 · Telegram）：** 内置高性能 Go 传输引擎并与 `linkget` 无缝联动：
-  - **五大网盘（`linkget pan`）：** 百度网盘、夸克网盘、123 云盘、Mega、PikPak（链接识别、分享解析、登录、浏览搜索与下载）。
+  - **五大网盘（`linkget pan`）：** 百度网盘、夸克网盘、123云盘、Mega、PikPak（链接识别、分享解析、登录、浏览搜索与下载）。
   - **BT / 磁力 / 迅雷（`linkget bt`）：** 严格零上传（no-upload）解析与下载 `.torrent`、`magnet:`、`thunder://`。
   - **Telegram（`linkget tg`）：** 只读浏览频道、群组与收藏夹（Saved Messages），支持扫描与媒体导出。
 
@@ -121,7 +121,7 @@ linkget 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' --clip 0:30-1:00 --clip-ac
 linkget 'https://x.com/USER/status/ID' --gif --gif-max-size 1MB --folder ~/Downloads
 linkget 'https://soundcloud.com/artist/track' --folder ~/Music
 
-# 微信视频号（零 F12）、网页嗅探、合集、直播录制与评论导出
+# 视频号（零 F12）、网页嗅探、合集、直播录制与评论导出
 linkget auth weixin --browser-login
 linkget sniff 'https://example.com/watch' --json
 linkget list 'https://www.youtube.com/playlist?list=ID' --items 1-5 --folder ~/Downloads
@@ -170,9 +170,9 @@ linkget cloud status
 | `linkget setup [TOPIC]` / `linkget guide [TOPIC]` | 首次向导（`--lang zh\|en`）与分场景操作指南 |
 | `linkget inspect URL` / `linkget sniff URL` | 无副作用链接路由预检，或网页视频/音频/HLS/DASH 流嗅探 |
 | `linkget list URL` / `linkget record URL` | 列表/合集筛选下载，或将直播流录制为防崩溃分片 MP4 |
-| `linkget comments URL` | 拉取并导出 B 站 / YouTube 评论（HTML、XLSX、CSV、Markdown） |
+| `linkget comments URL` | 拉取并导出 B站 / YouTube 评论（HTML、XLSX、CSV、Markdown） |
 | `linkget read URL --folder DIR` | 后台 Whisper 转录、字幕、Vision OCR、关键帧、`summarize`、`translate`（[docs/READ.md](docs/READ.md)） |
-| `linkget pan` / `linkget bt` / `linkget tg` | Go `pan-engine`：百度/夸克/123/Mega/PikPak、零上传 BT/磁力/迅雷、只读 Telegram |
+| `linkget pan` / `linkget bt` / `linkget tg` | Go `pan-engine`：百度网盘/夸克网盘/123云盘/Mega/PikPak、零上传 BT/磁力/迅雷、只读 Telegram |
 | `linkget qr IMAGE\|--clipboard` | 通过 Apple Vision 识别本地图片或剪贴板中的二维码 |
 | `linkget search` / `history` / `folders` / `info` | 检索与管理本地 SQLite FTS5 媒体库 |
 | `linkget batch` / `tasks` / `retry` / `recover` | 并发批量下载、任务查询、断点续传与已校验暂存恢复 |
@@ -187,15 +187,15 @@ linkget cloud status
 | --- | --- | --- |
 | **X / Twitter** | 图片、视频、GIF（`--gif`）、**X Articles 长文** | 自动识别 `/status/ID` 与 `/article/ID` 长文（输出 Markdown/HTML 目录，或 `--photos` 渲染高清长图进 Apple 照片） |
 | **微信公众号 / 今日头条 / 知乎 / 网页** | 离线文章（`article.md`、`article.html`、`assets/`） | 适配 Obsidian 笔记库；`--no-assets` 跳过插图下载 |
-| **微信视频号** | 短视频与流媒体 | 零 F12 独立浏览器登录（`linkget auth weixin --browser-login`） |
-| **Bilibili（B 站）** | 视频（`BV`/`av`）、多 P/空间/收藏夹、专栏 Opus、音频（`au`）、弹幕、评论 | `--no-pcdn` 避开 PCDN 限速；支持扫码登录（`linkget auth bilibili --qr`）与 ASS/硬烧录弹幕 |
+| **视频号** | 短视频与流媒体 | 零 F12 独立浏览器登录（`linkget auth weixin --browser-login`） |
+| **B站** | 视频（`BV`/`av`）、多 P/空间/收藏夹、专栏 Opus、音频（`au`）、弹幕、评论 | `--no-pcdn` 避开 PCDN 限速；支持扫码登录（`linkget auth bilibili --qr`）与 ASS/硬烧录弹幕 |
 | **YouTube / YouTube Music** | 单个视频、Shorts、播放列表（`list`）、直播（`record`）、评论、音乐单曲 | `music.youtube.com` 自动提取音频；支持精准裁剪、封面与字幕内嵌 |
 | **Instagram / TikTok / 抖音** | 图片、实况照片、视频、Reels | 图集完整度核对；抖音无水印优选与实况静动图配对 |
 | **小红书 / 微博 / 快手** | 图集、图片、视频 | 小红书需保留 `xsec_token`；微博无水印优选（[审计报告](docs/WEIBO_IMAGE_AUDIT.md)）；快手优先 HEVC |
 | **Vimeo / Dailymotion / SoundCloud / Bandcamp** | 视频与音乐单曲 | 音乐单曲支持自动写入元数据标签与封面 |
 | **Reddit / LOFTER / Pixiv / Pinterest** | 图片、图集、Pin、视频 | 通过 `gallery-dl` 支持，可用 `--items` 按序号截取 |
 | **网页媒体嗅探（`sniff`）** | 直链 MP4/WebM/音频、HLS（`.m3u8`）、DASH（`.mpd`） | 静态解析 + 动态浏览器嗅探公开网页媒体流 |
-| **主流网盘（`pan`）** | 百度网盘、夸克、123 云盘、Mega、PikPak | 由原生 Go `pan-engine` 驱动 |
+| **主流网盘（`pan`）** | 百度网盘、夸克网盘、123云盘、Mega、PikPak | 由原生 Go `pan-engine` 驱动 |
 | **BT 与 Telegram（`bt`、`tg`）** | `.torrent`、`magnet:`、`thunder://`；Telegram 频道/群组/收藏夹 | 严格零上传 BT 与只读 Telegram |
 
 ## 可选生态集成

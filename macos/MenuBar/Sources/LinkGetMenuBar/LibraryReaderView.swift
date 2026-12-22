@@ -20,7 +20,8 @@ struct LibraryToolbar: View {
             } label: {
                 let filter = model.libraryFolderFilter.isEmpty ? model.librarySiteFilter : model.libraryFolderFilter
                 Text(filter.isEmpty ? model.t(.libraryAllFolders) : site(filter))
-            }.frame(maxWidth: 128)
+                .lineLimit(1)
+            }.frame(maxWidth: 128).fixedSize(horizontal: true, vertical: false)
             Menu {
                 Picker(model.t(.sortNewest), selection: $model.librarySortOrder) {
                     ForEach(LibrarySortOrder.allCases) { Text(sortLabel($0)).tag($0) }
@@ -30,16 +31,11 @@ struct LibraryToolbar: View {
                 Image(systemName: "square.grid.2x2").accessibilityLabel(model.t(.libraryViewGrid)).tag(true)
                 Image(systemName: "list.bullet").accessibilityLabel(model.t(.libraryViewList)).tag(false)
             }.labelsHidden().pickerStyle(.segmented).fixedSize()
-            HStack(spacing: 5) {
-                Image(systemName: "magnifyingglass")
-                TextField(model.t(.searchShortcut), text: $model.libraryQuery)
-                    .focused($searching).textFieldStyle(.plain)
-                    .onSubmit { Task { await model.refreshHistory(search: true) } }
-                if !model.libraryQuery.isEmpty {
-                    Button { model.libraryQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).accessibilityLabel(model.t(.clearAction))
-                }
-            }.frame(width: 120).padding(5).background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            WorkspaceField(placeholder: model.t(.searchShortcut), text: $model.libraryQuery,
+                           clearLabel: model.t(.clearAction),
+                           onSubmit: { Task { await model.refreshHistory(search: true) } })
+                .frame(width: 138)
+                .focused($searching)
                 .background(Button("") { searching = true }.keyboardShortcut("f").opacity(0).frame(width: 0, height: 0))
         }.menuStyle(.borderlessButton).font(.system(size: 12))
     }
@@ -179,10 +175,33 @@ struct LibraryReaderView: View {
                     }
                 }
                 if let text = entry.previewMarkdown { RichMarkdownArticleView(markdown: text) }
-                Button(model.t(.libraryOpenOriginal)) { model.openExternalURL(entry.url) }.buttonStyle(.link).foregroundStyle(palette.accentText)
+                InspectorLinks(model: model, entry: entry)
             }
             .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(20)
         }
+    }
+}
+
+private struct InspectorLinks: View {
+    @Environment(\.lgPalette) private var palette
+    @ObservedObject var model: AppModel
+    let entry: HistoryEntry
+    @State private var file: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let file {
+                HStack(spacing: 14) {
+                    Button(model.t(.openAction)) { NSWorkspace.shared.open(file) }
+                    Button(model.t(.revealInFinder)) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                }
+            } else {
+                Text(model.t(.fileUnavailable)).foregroundStyle(palette.textSecondary)
+            }
+            Button(model.t(.libraryOpenOriginal)) { model.openExternalURL(entry.url) }
+        }
+        .font(.system(size: 12)).buttonStyle(.link).foregroundStyle(palette.accentText)
+        .modifier(LocalFileMonitor(path: entry.outputPath, file: $file))
     }
 }
 

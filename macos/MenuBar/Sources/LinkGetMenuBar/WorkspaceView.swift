@@ -30,6 +30,7 @@ struct WorkspaceView: View {
                     }
 
                 LinearHairlineDivider(vertical: true)
+                    .background(palette.canvas)
                     .ignoresSafeArea()
 
                 VStack(spacing: 0) {
@@ -51,28 +52,30 @@ struct WorkspaceView: View {
                             Spacer()
                         }
 
-                        Button {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                model.commandPaletteQuery = ""
-                                model.isCommandPaletteOpen = true
+                        if model.workspaceSection != .library {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    model.commandPaletteQuery = ""
+                                    model.isCommandPaletteOpen = true
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                    Text("⌘K")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .monospacedDigit()
+                                }
+                                .foregroundStyle(palette.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(palette.elevated.opacity(0.85))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                Text("⌘K")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .monospacedDigit()
-                            }
-                            .foregroundStyle(palette.textSecondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(palette.elevated.opacity(0.85))
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(model.t(.commandPalette))
+                            .help(model.t(.commandPalette))
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(model.t(.commandPalette))
-                        .help(model.t(.commandPalette))
                     }
                     .padding(.horizontal, 22)
                     .frame(height: 50)

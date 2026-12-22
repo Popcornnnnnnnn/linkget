@@ -935,7 +935,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
             ),
             PlatformAccountStatus(
                 key: "telegram",
-                nameZH: "电报",
+                nameZH: "Telegram",
                 nameEN: "Telegram",
                 symbolName: "paperplane",
                 category: .content,
@@ -963,8 +963,8 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 category: .cloudDrive,
                 authKind: .qrLogin,
                 state: .disconnected,
-                detailZH: "扫码连接夸克，浏览下载分享",
-                detailEN: "QR sign-in to browse Quark shares"
+                detailZH: "扫码后可浏览和下载分享文件",
+                detailEN: "Scan to browse shared files"
             ),
             PlatformAccountStatus(
                 key: "pan123",
@@ -979,7 +979,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
             ),
             PlatformAccountStatus(
                 key: "pikpak",
-                nameZH: "皮卡网盘",
+                nameZH: "PikPak",
                 nameEN: "PikPak",
                 symbolName: "bolt.horizontal.circle",
                 category: .cloudDrive,
@@ -990,7 +990,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
             ),
             PlatformAccountStatus(
                 key: "mega",
-                nameZH: "兆盘",
+                nameZH: "Mega",
                 nameEN: "Mega",
                 symbolName: "lock.icloud",
                 category: .cloudDrive,
@@ -1003,7 +1003,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
             ),
             PlatformAccountStatus(
                 key: "gdrive",
-                nameZH: "谷歌云端硬盘",
+                nameZH: "Google Drive",
                 nameEN: "Google Drive",
                 symbolName: "externaldrive.badge.icloud",
                 category: .cloudBackup,

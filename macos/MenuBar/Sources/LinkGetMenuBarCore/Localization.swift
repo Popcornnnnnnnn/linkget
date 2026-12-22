@@ -76,7 +76,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case emptyTorrent
     case pasteSuggestion
     case episodePosition
-    case inspectPreview
+    case loadingPreview
+    case previewFailed
     case magnetMetadata
 
     // Modes
@@ -185,7 +186,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case torrentDropLabel
     case torrentPrivateShield
     case torrentNoSeedBadge
-    case tgPrivacyShieldTitle
     case tgPrivacyShieldBody
     case tgFilterAll
     case tgFilterVideo
@@ -427,7 +427,7 @@ public enum L10n {
         .fileUnavailable: "没有可用的本地文件",
         .copyLink: "复制链接",
         .openTorrent: "打开 .torrent…",
-        .scanTelegram: "扫描电报收藏或频道…",
+        .scanTelegram: "扫描 Telegram 收藏或频道…",
         .addSource: "添加来源",
         .inboxPrompt: "粘贴链接，或拖入种子和二维码",
         .showFiles: "查看文件",
@@ -446,7 +446,8 @@ public enum L10n {
         .emptyTorrent: "未获取到文件列表。请打开本地种子文件重试。",
         .pasteSuggestion: "粘贴剪贴板里的%@链接",
         .episodePosition: "·  合集第 %d 集，共 %d 集",
-        .inspectPreview: "预览链接和画质",
+        .loadingPreview: "正在加载预览…",
+        .previewFailed: "暂时无法预览，仍可保存。",
         .magnetMetadata: "联网获取文件列表",
 
         .appName: "LinkGet",
@@ -500,7 +501,7 @@ public enum L10n {
         .embedSubs: "内嵌字幕",
         .xGifUnder1MB: "X 动图 ≤1MB GIF",
         .danmakuASS: "B站弹幕 (.ass)",
-        .gdriveBackup: "备份到谷歌云端硬盘",
+        .gdriveBackup: "备份到 Google Drive",
         .subfolderLabel: "目录归档",
         .codecLabel: "编码策略",
         .qualityLabel: "清晰度",
@@ -558,8 +559,7 @@ public enum L10n {
         .torrentDropLabel: "拖入 .torrent 文件或粘贴 magnet:? 链接",
         .torrentPrivateShield: "私有种子保护已启用",
         .torrentNoSeedBadge: "严格零上传 · 不做种",
-        .tgPrivacyShieldTitle: "已屏蔽一对一私聊",
-        .tgPrivacyShieldBody: "只读取公开或已加入的频道、群组、机器人和收藏。不会访问一对一私聊。",
+        .tgPrivacyShieldBody: "只扫描频道、群组、机器人和收藏，不读取一对一私聊。",
         .tgFilterAll: "全部",
         .tgFilterVideo: "视频",
         .tgFilterAudio: "音频",
@@ -584,14 +584,14 @@ public enum L10n {
         .qrStateExpired: "二维码已过期，请刷新",
         .qrCountdownSuffix: "后过期",
         .qrSimulateConfirm: "刷新二维码",
-        .tgWizardTitle: "电报凭据配置向导",
+        .tgWizardTitle: "Telegram 凭据配置向导",
         .tgWizardSubtitle: "仅在未内置凭据时需要；凭据将加密保存在本机钥匙串。",
         .tgWizardOpenSite: "打开 my.telegram.org/apps",
         .tgWizardApiIdLabel: "App api_id（纯数字）",
         .tgWizardApiHashLabel: "App api_hash（32 位十六进制）",
         .tgWizardBuiltinHint: "提示：若已内置凭据，可直接返回点击「扫码登录」。",
         .tgWizardSaveAction: "校验并加密保存",
-        .gdriveWizardTitle: "谷歌云端硬盘备份向导",
+        .gdriveWizardTitle: "Google Drive 备份向导",
         .gdriveWizardSubtitle: "仅授权专属备份目录，自动同步下载记录，不读取网盘内其他文件。",
         .gdriveWizardOpenConsole: "打开 Google Cloud Console",
         .gdriveWizardDropClientJSON: "将下载的 client_secret.json 拖放至此处",
@@ -639,7 +639,7 @@ public enum L10n {
 
         .onboardingTitle: "欢迎使用 LinkGet",
         .onboardingStep1Title: "粘贴任意链接，一键保存到照片或文件夹",
-        .onboardingStep1Desc: "在收件箱粘贴视频、网盘或频道链接。点眼睛预览，按回车保存或查看文件。",
+        .onboardingStep1Desc: "在收件箱粘贴视频、网盘或频道链接。媒体会自动预览，按回车保存或查看文件。",
         .onboardingStep2Title: "选择默认保存位置",
         .onboardingStep2Desc: "随时可在菜单栏或设置中切换，不会修改原有图库文件。",
         .onboardingStep3Title: "按需连接平台账号（可选）",
@@ -742,7 +742,8 @@ public enum L10n {
         .emptyTorrent: "No files found. Try opening a local .torrent file.",
         .pasteSuggestion: "Paste %@ link from clipboard",
         .episodePosition: "·  Episode %d of %d",
-        .inspectPreview: "Preview link and formats",
+        .loadingPreview: "Loading preview…",
+        .previewFailed: "Preview unavailable. You can still save.",
         .magnetMetadata: "Fetch Metadata",
 
         .appName: "LinkGet",
@@ -854,8 +855,7 @@ public enum L10n {
         .torrentDropLabel: "Drop a .torrent file or paste a magnet:? URI",
         .torrentPrivateShield: "Private Torrent Shield Active",
         .torrentNoSeedBadge: "Strict No-Seed · 0 Upload",
-        .tgPrivacyShieldTitle: "1:1 Private DM Privacy Shield Active",
-        .tgPrivacyShieldBody: "LinkGet only reads public/joined channels, groups, bots, and Saved Messages. Private 1:1 DMs are refused.",
+        .tgPrivacyShieldBody: "Only channels, groups, bots and Saved Messages are scanned. Private chats are blocked.",
         .tgFilterAll: "All",
         .tgFilterVideo: "Video",
         .tgFilterAudio: "Audio",
@@ -935,7 +935,7 @@ public enum L10n {
 
         .onboardingTitle: "Welcome to LinkGet",
         .onboardingStep1Title: "Paste Any Link, Save to Photos or Folder",
-        .onboardingStep1Desc: "Paste a video, share or channel link in Inbox. Click the eye to preview, or press Return to save or list files.",
+        .onboardingStep1Desc: "Paste a video, share or channel link in Inbox. Media previews automatically. Press Return to save or list files.",
         .onboardingStep2Title: "Default Save Destination",
         .onboardingStep2Desc: "Switch anytime from the menu bar or Settings without touching existing libraries.",
         .onboardingStep3Title: "Optional Accounts & Shortcuts",

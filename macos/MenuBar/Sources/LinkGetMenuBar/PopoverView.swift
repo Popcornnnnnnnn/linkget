@@ -441,7 +441,7 @@ struct PopoverView: View {
                         onDismissPopover?()
                         dismiss()
                         model.openWorkspace(section: .inbox)
-                        Task { await model.runInspect() }
+                        model.runInspect()
                     }
                 }
             } label: {

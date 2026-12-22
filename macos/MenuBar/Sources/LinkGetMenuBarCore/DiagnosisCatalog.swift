@@ -50,8 +50,8 @@ public struct DiagnosisCard: Identifiable, Equatable, Codable, Sendable {
         case .openProxySettings: return zh ? "打开代理设置" : "Open Proxy Settings"
         case .loginWeixin: return zh ? "微信扫码授权" : "Sign in with WeChat"
         case .loginBilibiliQR: return zh ? "扫码登录 B站" : "Sign in to Bilibili"
-        case .openTelegramWizard: return zh ? "配置电报" : "Set Up Telegram"
-        case .openGDriveWizard: return zh ? "配置谷歌云端硬盘" : "Set Up Google Drive"
+        case .openTelegramWizard: return zh ? "配置 Telegram" : "Set Up Telegram"
+        case .openGDriveWizard: return zh ? "配置 Google Drive" : "Set Up Google Drive"
         case .openAccounts: return zh ? "前往账号设置" : "Open Accounts"
         case .runDoctor: return zh ? "运行环境体检" : "Run Diagnostics"
         case .buildPanEngine: return zh ? "安装 / 修复网盘组件" : "Install Cloud Engine"
@@ -305,8 +305,8 @@ public enum ErrorDiagnoser {
         case "telegram_flood_wait":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "电报请求过于频繁" : "Telegram FloodWait Cooldown",
-                plainReason: zh ? "电报服务器要求短暂暂停请求以避免账号限流。" : "Telegram servers requested a temporary cooldown to protect your account.",
+                title: zh ? "Telegram 请求过于频繁" : "Telegram FloodWait Cooldown",
+                plainReason: zh ? "Telegram 服务器要求短暂暂停请求以避免账号限流。" : "Telegram servers requested a temporary cooldown to protect your account.",
                 steps: zh
                     ? ["请稍等片刻再继续扫描或下载。", "适当降低并发通道数（lanes）。"]
                     : ["Wait briefly before scanning or downloading again.", "Use fewer parallel download lanes if needed."],
@@ -317,10 +317,10 @@ public enum ErrorDiagnoser {
         case "telegram_api_credentials_missing":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "需要配置电报 API 凭据" : "Telegram API Credentials Missing",
-                plainReason: zh ? "当前网盘组件未内置电报凭据，需要填入您自己的 api_id 与 api_hash。" : "No built-in Telegram credentials were found; configure your own api_id and api_hash.",
+                title: zh ? "需要配置 Telegram API 凭据" : "Telegram API Credentials Missing",
+                plainReason: zh ? "当前网盘组件未内置 Telegram 凭据，需要填入您自己的 api_id 与 api_hash。" : "No built-in Telegram credentials were found; configure your own api_id and api_hash.",
                 steps: zh
-                    ? ["点击「配置电报」。", "前往 my.telegram.org/apps 创建桌面应用。", "粘贴 api_id 与 32 位 api_hash 并加密保存。"]
+                    ? ["点击「配置 Telegram」。", "前往 my.telegram.org/apps 创建桌面应用。", "粘贴 api_id 与 32 位 api_hash 并加密保存。"]
                     : ["Click Set Up Telegram to launch the guided setup.", "Create a Desktop app at my.telegram.org/apps.", "Paste your api_id and 32-char api_hash to store encrypted."],
                 suggestedCommand: "linkget tg setup",
                 docsURL: "https://my.telegram.org/apps",
@@ -381,7 +381,7 @@ public enum ErrorDiagnoser {
                 title: zh ? "Google OAuth 应用尚未将你加入测试用户" : "Google OAuth Test User Not Added",
                 plainReason: zh ? "处于 Testing 状态的 Google OAuth 应用必须将你的 Gmail 账号添加到 Test Users 列表。" : "Google OAuth apps in Testing mode block sign-in until your Gmail is listed under Test Users.",
                 steps: zh
-                    ? ["打开 Google Cloud Console -> OAuth 同意屏幕 -> Test users。", "添加你当前登录的 Google 邮箱并保存。", "重新运行谷歌云端硬盘备份向导授权。"]
+                    ? ["打开 Google Cloud Console -> OAuth 同意屏幕 -> Test users。", "添加你当前登录的 Google 邮箱并保存。", "重新运行 Google Drive 备份向导授权。"]
                     : ["Open Google Cloud Console -> OAuth consent screen -> Test users.", "Add your Gmail address and save.", "Retry authorization in the Google Drive Wizard."],
                 suggestedCommand: "linkget guide gdrive",
                 docsURL: "https://console.cloud.google.com/",
@@ -391,10 +391,10 @@ public enum ErrorDiagnoser {
         case "gdrive_auth_missing_or_expired":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "谷歌云端硬盘尚未完成 OAuth 授权" : "Google Drive Authorization Missing or Expired",
+                title: zh ? "Google Drive 尚未完成 OAuth 授权" : "Google Drive Authorization Missing or Expired",
                 plainReason: zh ? "未配置 Google 备份凭据或访问授权已过期。" : "Missing Google backup configuration or expired authorization.",
                 steps: zh
-                    ? ["点击「配置谷歌云端硬盘」打开备份向导。", "拖入下载的桌面端 client_secret.json 并完成授权。"]
+                    ? ["点击「配置 Google Drive」打开备份向导。", "拖入下载的桌面端 client_secret.json 并完成授权。"]
                     : ["Click Set Up Google Drive to open the backup wizard.", "Drop your Desktop OAuth client_secret.json and authorize."],
                 suggestedCommand: "linkget cloud status --json",
                 docsURL: "https://console.cloud.google.com/",

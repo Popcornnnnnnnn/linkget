@@ -55,7 +55,7 @@ public enum MCPToolCatalog {
         MCPToolDescriptor(name: "record_live", group: .media, readOnly: false, summaryZH: "崩溃安全分片 MP4 录制直播流", summaryEN: "Record live streams to crash-safe fragmented MP4"),
 
         // Articles & Comments (3)
-        MCPToolDescriptor(name: "fetch_comments", group: .articles, readOnly: false, summaryZH: "拉取并导出 B站 / 油管评论（HTML/XLSX/CSV/MD）", summaryEN: "Fetch & export Bilibili / YouTube comments"),
+        MCPToolDescriptor(name: "fetch_comments", group: .articles, readOnly: false, summaryZH: "拉取并导出 B站 / YouTube 评论（HTML/XLSX/CSV/MD）", summaryEN: "Fetch & export Bilibili / YouTube comments"),
         MCPToolDescriptor(name: "search_library", group: .articles, readOnly: true, summaryZH: "秒级全文检索已保存的视频、文章与 AI 摘要", summaryEN: "Instant full-text search across saved videos, articles & summaries"),
         MCPToolDescriptor(name: "get_history", group: .articles, readOnly: true, summaryZH: "按平台、收藏夹与状态查询历史下载记录", summaryEN: "Query recent parsed and downloaded library items"),
 
@@ -66,7 +66,7 @@ public enum MCPToolCatalog {
         MCPToolDescriptor(name: "scan_qr", group: .aiRead, readOnly: true, summaryZH: "Apple Vision 识别本地图片或剪贴板二维码", summaryEN: "Apple Vision QR decoder for image files & clipboard"),
 
         // Cloud / BT / TG (3)
-        MCPToolDescriptor(name: "pan_providers", group: .cloud, readOnly: true, summaryZH: "查询五大网盘、BT 与电报引擎能力", summaryEN: "List cloud drive, BT/Magnet & Telegram providers"),
+        MCPToolDescriptor(name: "pan_providers", group: .cloud, readOnly: true, summaryZH: "查询五大网盘、BT 与 Telegram 引擎能力", summaryEN: "List cloud drive, BT/Magnet & Telegram providers"),
         MCPToolDescriptor(name: "pan_detect", group: .cloud, readOnly: true, summaryZH: "识别网盘链接、提取码、磁力与迅雷链接", summaryEN: "Detect cloud shares, passcodes, magnet & thunder URIs"),
         MCPToolDescriptor(name: "pan_parse_share", group: .cloud, readOnly: true, summaryZH: "解析网盘文件树、.torrent 种子与只读 TG 频道", summaryEN: "Parse cloud share trees, .torrent & read-only TG links"),
 
@@ -204,7 +204,7 @@ public enum HelpCatalog {
             id: "help-telegram",
             categoryZH: "隐私安全",
             categoryEN: "Privacy",
-            titleZH: "电报频道与收藏",
+            titleZH: "Telegram 频道与收藏",
             titleEN: "Telegram Channel Scanner & 1:1 DM Privacy Shield",
             summaryZH: "在收件箱粘贴 t.me 链接，或点加号后输入频道名或 saved。可按类型筛选，不读取一对一私聊。",
             summaryEN: "Paste a t.me link in Inbox, or choose Telegram from + and enter a channel name or saved. Private DMs are blocked.",

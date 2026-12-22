@@ -21,6 +21,47 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(LinkDetector.inboxPicker(for: "https://t.me.example.org/"))
     }
 
+    func testAutoPreviewOnlyAcceptsOneCompleteMediaLink() {
+        for url in ["https://youtu.be/abc", "https://www.bilibili.com/video/BVdemo?p=2",
+                    "https://weixin.qq.com/sph/abc", "https://vimeo.com/42", "https://example.org/v.mp4?q=1"] {
+            XCTAssertEqual(InspectSessionState.previewURL(in: " \(url)\n"), url)
+        }
+        for input in ["", "https://", "https://youtube.com/", "https://youtube.com", "https://youtube.com/watch", "https://youtube.com/watch?v=", "saved", "@studio",
+                      "https://pan.baidu.com/s/abc", "https://mega.nz/file/abc", "https://t.me/channel/1",
+                      "magnet:?xt=urn:btih:0123456789abcdef", "https://example.org/albums/a.torrent",
+                      "/tmp/a.torrent", "thunder://QUFhWlo=", "https://example.org/page",
+                      "https://youtu.be/abc https://youtu.be/def", "Watch https://youtu.be/abc",
+                      "https://user:pass@youtube.com/watch?v=abc"] {
+            XCTAssertNil(InspectSessionState.previewURL(in: input), input)
+        }
+    }
+
+    func testAutoPreviewDeduplicatesAndRejectsStaleResultsEvenAfterReturningToURL() throws {
+        var session = InspectSessionState()
+        let url = "https://youtu.be/abc"
+        let summary = InspectSummary(url: url, site: "YouTube", title: "Demo")
+        session.setURL(url)  // shared input alone must not start an inspection
+        XCTAssertNil(session.inspectedURL)
+        let old = try XCTUnwrap(session.beginAutomaticPreview(for: url))
+        session.setURL(" \(url)\n")
+        XCTAssertNil(session.beginAutomaticPreview(for: url))
+        XCTAssertEqual(session.requestID, old)
+        XCTAssertFalse(session.isBound)
+        XCTAssertTrue(try session.buildSaveArguments(options: QuickSaveOptions()).contains(url))
+        session.setURL("https://youtu.be/def")
+        session.setURL(url)
+        XCTAssertFalse(session.applyInspectResult(summary, forURL: url, requestID: old))
+        let new = try XCTUnwrap(session.beginAutomaticPreview(for: url))
+        XCTAssertTrue(session.applyInspectResult(summary, forURL: url, requestID: new))
+        XCTAssertNil(session.beginAutomaticPreview(for: url))
+    }
+
+    func testInternationalBrandNamesRemainIntact() {
+        for site in ["Telegram", "Google Drive", "Mega", "PikPak", "YouTube", "Instagram", "X", "Vimeo", "TikTok"] {
+            XCTAssertEqual(LinkDetector.localizedSiteName(site.lowercased(), lang: .zh), site)
+        }
+    }
+
     func testSiteNamesMatchAccountCatalog() {
         for platform in PlatformAccountStatus.defaultCatalog() {
             for lang in [ResolvedLanguage.zh, .en] {

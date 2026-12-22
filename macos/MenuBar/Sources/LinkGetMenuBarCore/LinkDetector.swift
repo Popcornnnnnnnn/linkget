@@ -56,7 +56,7 @@ public struct DetectedLink: Equatable, Codable, Sendable {
         case .magnet: return zh ? "磁力链接" : "Magnet"
         case .thunder: return zh ? "迅雷链接" : "Thunder"
         case .panShare: return zh ? "网盘分享" : "Cloud Share"
-        case .telegram: return zh ? "电报频道" : "Telegram"
+        case .telegram: return zh ? "Telegram 频道" : "Telegram"
         case .torrentFile: return zh ? "BT 种子" : "Torrent"
         case .genericWeb: return zh ? "网页链接" : "Web Page"
         }
@@ -111,17 +111,26 @@ public enum LinkDetector {
         case "thunder": return zh ? "迅雷链接" : "Thunder"
         case "bittorrent": return zh ? "BT 种子" : "BitTorrent"
         case "x article": return zh ? "X 长文" : "X Article"
-        case "google drive", "gdrive": return zh ? "谷歌云端硬盘" : "Google Drive"
-        case "telegram": return zh ? "电报" : "Telegram"
-        case "youtube": return zh ? "油管" : "YouTube"
-        case "instagram": return zh ? "照片墙" : "Instagram"
+        case "google drive", "gdrive": return "Google Drive"
+        case "telegram": return "Telegram"
+        case "youtube": return "YouTube"
+        case "youtube music": return "YouTube Music"
+        case "bilibili audio": return zh ? "B站音频" : "Bilibili Audio"
+        case "twitter", "x/twitter", "x": return "X"
+        case "vimeo": return "Vimeo"
+        case "soundcloud": return "SoundCloud"
+        case "bandcamp": return "Bandcamp"
+        case "reddit": return "Reddit"
+        case "dailymotion": return "Dailymotion"
+        case "lofter": return "LOFTER"
+        case "instagram": return "Instagram"
         case "web": return zh ? "网页" : "Web"
-        case "tiktok": return zh ? "抖音国际版" : "TikTok"
-        case "pinterest": return zh ? "拼趣" : "Pinterest"
-        case "twitch": return zh ? "图奇" : "Twitch"
-        case "pixiv": return zh ? "P站" : "Pixiv"
-        case "mega": return zh ? "兆盘" : "Mega"
-        case "pikpak": return zh ? "皮卡网盘" : "PikPak"
+        case "tiktok": return "TikTok"
+        case "pinterest": return "Pinterest"
+        case "twitch": return "Twitch"
+        case "pixiv": return "Pixiv"
+        case "mega": return "Mega"
+        case "pikpak": return "PikPak"
         default: return site
         }
     }
@@ -170,6 +179,15 @@ public enum LinkDetector {
         ("toutiao.com", "Toutiao"),
         ("kuaishou.com", "Kuaishou"),
         ("pixiv.net", "Pixiv"),
+        ("vimeo.com", "Vimeo"),
+        ("soundcloud.com", "SoundCloud"),
+        ("bandcamp.com", "Bandcamp"),
+        ("lofter.com", "LOFTER"),
+        ("reddit.com", "Reddit"),
+        ("redd.it", "Reddit"),
+        ("dailymotion.com", "Dailymotion"),
+        ("dai.ly", "Dailymotion"),
+        ("pornhub.com", "Pornhub"),
     ]
 
     private static let panHosts: [(suffix: String, label: String)] = [

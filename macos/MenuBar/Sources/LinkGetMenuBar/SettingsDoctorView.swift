@@ -343,7 +343,7 @@ struct SettingsDoctorView: View {
                                             .font(.system(size: 12, weight: .medium))
                                             .foregroundStyle(palette.textPrimary)
                                         Text(model.lang.isChinese
-                                             ? "重新安装或修复网盘、磁力和电报组件"
+                                             ? "重新安装或修复网盘、磁力和 Telegram 组件"
                                              : "Install or repair the local Cloud, Magnet & Telegram transfer engine")
                                             .font(.system(size: 11))
                                             .foregroundStyle(palette.textSecondary)

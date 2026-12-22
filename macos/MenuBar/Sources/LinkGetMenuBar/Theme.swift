@@ -535,6 +535,34 @@ struct LinearTextField: View {
     }
 }
 
+struct WorkspaceField: View {
+    @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var scale
+    let placeholder: String
+    @Binding var text: String
+    var search = true
+    var clearLabel: String?
+    var onSubmit: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if search { Image(systemName: "magnifyingglass").accessibilityHidden(true) }
+            LinearTextField(placeholder: placeholder, text: $text, font: .system(size: 11.5), onSubmit: onSubmit)
+                .accessibilityLabel(placeholder)
+            if let clearLabel, !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).accessibilityLabel(clearLabel)
+            }
+        }
+        .font(.system(size: 11)).foregroundStyle(palette.textSecondary)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(palette.isDark ? palette.canvas : palette.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
+            .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? 1 / max(1, scale) : 1))
+    }
+}
+
 struct LinearSecureField: View {
     @Environment(\.lgPalette) private var palette
     let placeholder: String

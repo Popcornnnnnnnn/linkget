@@ -71,8 +71,9 @@ struct CloudBtTgView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(model.t(.passcodeBadge))
-                TextField(model.t(.cloudPasscodePlaceholder), text: $model.cloudPasscode)
-                    .frame(width: 120).onSubmit { model.inspectPicker() }
+                WorkspaceField(placeholder: model.t(.cloudPasscodePlaceholder), text: $model.cloudPasscode,
+                               search: false, onSubmit: model.inspectPicker)
+                    .frame(width: 120)
                 Spacer()
             }
 
@@ -94,26 +95,8 @@ struct CloudBtTgView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 6)
 
-                            // Crisp recessed search box inside file-tree header (>= 5.0:1 placeholder contrast)
-                            HStack(spacing: 6) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(palette.textSecondary)
-                                LinearTextField(
-                                    placeholder: model.t(.cloudSearchFilesPlaceholder),
-                                    text: $model.cloudFileSearch,
-                                    font: .system(size: 11.5)
-                                )
-                                .frame(width: 115)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(palette.isDark ? palette.canvas : palette.elevated)
-                            .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
-                                    .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-                            )
+                            WorkspaceField(placeholder: model.t(.cloudSearchFilesPlaceholder), text: $model.cloudFileSearch)
+                                .frame(width: 154)
 
                             Button("\(model.t(.downloadSelected)) (\(model.selectedCloudFileIndices.count))") {
                                 model.downloadSelectedCloudFiles()
@@ -225,44 +208,43 @@ struct CloudBtTgView: View {
 
     private var torrentBrowser: some View {
         VStack(alignment: .leading, spacing: 14) {
-            LinearSurfaceCard(elevated: false, highlighted: isTorrentDropTarget, padding: 14) {
-                HStack(spacing: 12) {
-                    Image(systemName: "bolt.ring.closed")
-                        .font(.system(size: 18))
-                        .foregroundStyle(palette.accentText)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.t(.torrentDropLabel))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(palette.textPrimary)
-                        Text("magnet:? · .torrent · thunder://")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(palette.textTertiary)
+            if model.torrentResult == nil {
+                LinearSurfaceCard(elevated: false, highlighted: isTorrentDropTarget, padding: 14) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "bolt.ring.closed")
+                            .font(.system(size: 18))
+                            .foregroundStyle(palette.accentText)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.t(.torrentDropLabel))
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(palette.textPrimary)
+                            Text("magnet:? · .torrent · thunder://")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(palette.textTertiary)
+                        }
+                        Spacer()
+                        LinearPillBadge(
+                            text: model.t(.torrentNoSeedBadge),
+                            symbol: "hand.raised.fill",
+                            tint: palette.greenText,
+                            background: palette.greenSoft
+                        )
                     }
-                    Spacer()
-                    LinearPillBadge(
-                        text: model.t(.torrentNoSeedBadge),
-                        symbol: "hand.raised.fill",
-                        tint: palette.greenText,
-                        background: palette.greenSoft
-                    )
                 }
-            }
-            .onDrop(of: [UTType.fileURL, UTType.plainText], isTargeted: $isTorrentDropTarget) { providers in
-                model.handleDrop(providers: providers)
+                .onDrop(of: [UTType.fileURL, UTType.plainText], isTargeted: $isTorrentDropTarget) { providers in
+                    model.handleDrop(providers: providers, inWorkspace: true)
+                }
             }
 
             if let torrent = model.torrentResult {
                 LinearSurfaceCard(elevated: false, padding: 12) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(torrent.name)
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(palette.textPrimary)
-                                Text("infohash: \(torrent.infoHash)")
-                                    .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(palette.textTertiary)
-                            }
+                            Text(torrent.name)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(palette.textPrimary)
+                                .lineLimit(2)
+                                .help("\(torrent.name)\ninfohash: \(torrent.infoHash)")
                             Spacer()
                             if torrent.isPrivate {
                                 LinearPillBadge(
@@ -274,7 +256,7 @@ struct CloudBtTgView: View {
                             }
                             if torrent.noSeedEnforced {
                                 LinearPillBadge(
-                                    text: "0 B/s UP",
+                                    text: model.t(.torrentNoSeedBadge),
                                     symbol: "arrow.up.slash",
                                     tint: palette.greenText,
                                     background: palette.greenSoft
@@ -285,8 +267,7 @@ struct CloudBtTgView: View {
                         LinearHairlineDivider()
 
                         VStack(spacing: 4) {
-                            TextField(model.t(.cloudSearchFilesPlaceholder), text: $model.cloudFileSearch)
-                                .textFieldStyle(.roundedBorder)
+                            WorkspaceField(placeholder: model.t(.cloudSearchFilesPlaceholder), text: $model.cloudFileSearch)
                             if torrent.files.isEmpty { Text(model.t(.emptyTorrent)).foregroundStyle(palette.textSecondary) }
                             ForEach(torrent.files.filter { model.cloudFileSearch.isEmpty || $0.path.localizedCaseInsensitiveContains(model.cloudFileSearch) }) { file in
                                 let selIdx = file.selectIndex
@@ -343,54 +324,30 @@ struct CloudBtTgView: View {
     // MARK: - 3. Telegram Channel Media Scanner (+ 1:1 Private DM Privacy Shield)
 
     private var telegramScanner: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(palette.greenText)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.t(.tgPrivacyShieldTitle))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(palette.textPrimary)
-                    Text(model.t(.tgPrivacyShieldBody))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(palette.textSecondary)
-                }
-                Spacer()
-            }
-            .padding(12)
-            .background(palette.greenSoft)
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                    .strokeBorder(palette.green.opacity(0.32), lineWidth: hairline)
-            )
-
+        VStack(alignment: .leading, spacing: 12) {
+            Label(model.t(.tgPrivacyShieldBody), systemImage: "checkmark.shield")
+                .font(.system(size: 11.5)).foregroundStyle(palette.textSecondary)
             LinearSurfaceCard(elevated: false, padding: 12) {
-                HStack(spacing: 8) {
-                    TextField(model.t(.cloudSearchFilesPlaceholder), text: $model.tgKeywordFilter)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        WorkspaceField(placeholder: model.t(.cloudSearchFilesPlaceholder), text: $model.tgKeywordFilter)
+                        LinearSegmentedControl(
+                            options: TelegramMediaFilter.allCases.map { f in
+                                LinearSegmentedOption(value: f, title: tgFilterLabel(f))
+                            },
+                            selection: $model.tgMediaFilter,
+                            compact: true
+                        )
+                    }
 
-                    LinearSegmentedControl(
-                        options: TelegramMediaFilter.allCases.map { f in
-                            LinearSegmentedOption(value: f, title: tgFilterLabel(f))
-                        },
-                        selection: $model.tgMediaFilter,
-                        compact: true
-                    )
+                    if let scan = model.tgScanResult {
+                        let items = scan.items.filter { item in
+                            let query = model.tgKeywordFilter
+                            return (model.tgMediaFilter == .all || item.kind.lowercased() == model.tgMediaFilter.rawValue)
+                                && (query.isEmpty || item.fileName.localizedCaseInsensitiveContains(query)
+                                    || item.caption.localizedCaseInsensitiveContains(query))
+                        }
 
-                }
-            }
-
-            if let scan = model.tgScanResult {
-                let items = scan.items.filter { item in
-                    let query = model.tgKeywordFilter
-                    return (model.tgMediaFilter == .all || item.kind.lowercased() == model.tgMediaFilter.rawValue)
-                        && (query.isEmpty || item.fileName.localizedCaseInsensitiveContains(query)
-                            || item.caption.localizedCaseInsensitiveContains(query))
-                }
-
-                LinearSurfaceCard(elevated: false, padding: 12) {
-                    VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text(scan.dialogTitle)
                                 .font(.system(size: 13, weight: .semibold))

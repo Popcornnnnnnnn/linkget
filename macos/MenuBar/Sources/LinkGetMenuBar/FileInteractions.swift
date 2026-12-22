@@ -42,14 +42,23 @@ struct FileActions: ViewModifier {
             Button(model.t(.libraryOpenOriginal)) { model.openExternalURL(sourceLink) }
                 .disabled(!["https", "http"].contains(URL(string: sourceLink)?.scheme?.lowercased() ?? ""))
         }
-        .task(id: path) { await refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await refresh() }
-        }
+        .modifier(LocalFileMonitor(path: path, file: $file))
+    }
+}
+
+struct LocalFileMonitor: ViewModifier {
+    let path: String?
+    @Binding var file: URL?
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: path) { await refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                Task { await refresh() }
+            }
     }
 
     @MainActor private func refresh() async {
-        guard !model.isHeadlessCapture else { return }
         let value = await Task.detached { [path] in existingFile(path) }.value
         if !Task.isCancelled { file = value }
     }

@@ -50,7 +50,9 @@ final class AppModel: ObservableObject {
     @Published var showAdvancedOptions: Bool = false
     @Published var isDropTargeted: Bool = false
     @Published var inspectSession = InspectSessionState()
-    @Published var inspectError: String? = nil
+    @Published var previewLoading = false
+    @Published var previewFailed = false
+    private var previewTask: Task<Void, Never>?
     @Published var activeDiagnosis: DiagnosisCard?
     @Published var activeDiagnosisTaskTitle: String?
     @Published var statusBanner: String?
@@ -319,8 +321,15 @@ final class AppModel: ObservableObject {
     }
 
     private func handleURLInputDidChange() {
+        let previous = inspectSession.currentURL
         inspectSession.setURL(urlInput)
-        inspectError = nil
+        if previous != inspectSession.currentURL || (previewTask != nil && InspectSessionState.previewURL(in: urlInput) == nil) {
+            previewTask?.cancel()
+            previewTask = nil
+            previewLoading = false
+            previewFailed = false
+            if previous == inspectSession.currentURL { inspectSession.clearInspection() }
+        }
         guard !isSeedingSample else { return }
         if detectedInputLink != nil { telegramMode = false }
         let picker = inboxPicker
@@ -338,9 +347,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func clearBoundInspection() {
-        inspectSession.clearInspection()
-        inspectError = nil
+    func enterInboxText(_ text: String) {
+        urlInput = text
+        guard !isHeadlessCapture, let id = inspectSession.beginAutomaticPreview(for: text) else { return }
+        schedulePreview(id: id, debounce: true)
     }
 
     var badgeCount: Int {
@@ -478,9 +488,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func applyPendingClipboardLink() {
+    func applyPendingClipboardLink(inWorkspace: Bool = false) {
         guard let pending = state.pendingClipboardLink else { return }
-        urlInput = pending.url
+        if inWorkspace { enterInboxText(pending.url) } else { urlInput = pending.url }
         if let code = pending.passcode {
             cloudPasscode = code
         }
@@ -490,7 +500,11 @@ final class AppModel: ObservableObject {
     func pasteFromClipboard() {
         let text = NSPasteboard.general.string(forType: .string) ?? ""
         if let detected = LinkDetector.detect(in: text) {
-            urlInput = detected.url
+            if InspectSessionState.previewURL(in: text) != nil {
+                enterInboxText(detected.url)
+            } else {
+                urlInput = detected.url
+            }
             if let code = detected.passcode {
                 cloudPasscode = code
             }
@@ -521,7 +535,8 @@ final class AppModel: ObservableObject {
 
     // MARK: - Drag & Drop (.torrent, QR PNG/JPG, URLs)
 
-    func handleDrop(providers: [NSItemProvider]) -> Bool {
+    func handleDrop(providers: [NSItemProvider], inWorkspace: Bool = false) -> Bool {
+        let previewSingleDrop = inWorkspace && providers.count == 1
         var accepted = false
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
@@ -553,7 +568,11 @@ final class AppModel: ObservableObject {
                     }
                     guard let url = resolvedURL else { return }
                     Task { @MainActor [weak self] in
-                        self?.urlInput = url.absoluteString
+                        if previewSingleDrop {
+                            self?.enterInboxText(url.absoluteString)
+                        } else {
+                            self?.urlInput = url.absoluteString
+                        }
                     }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
@@ -569,7 +588,9 @@ final class AppModel: ObservableObject {
                     }
                     guard let text else { return }
                     Task { @MainActor [weak self] in
-                        if let detected = LinkDetector.detect(in: text) {
+                        if previewSingleDrop {
+                            self?.enterInboxText(text)
+                        } else if let detected = LinkDetector.detect(in: text) {
                             self?.urlInput = detected.url
                         } else {
                             self?.urlInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -793,113 +814,67 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func runInspect(openWorkspaceOnComplete: Bool = false) async {
-        inspectSession.setURL(urlInput)
-        let targetRaw = currentNormalizedURL
-        guard !targetRaw.isEmpty else { return }
-        if openWorkspaceOnComplete {
-            openWorkspace(section: .inbox)
-        }
+    func runInspect() {
+        guard !isHeadlessCapture, !currentNormalizedURL.isEmpty else { return }
         if inboxPicker != nil {
             inspectPicker()
             return
         }
-        inspectError = nil
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
-            activeDiagnosisTaskTitle = nil
-            return
+        guard !previewLoading else { return }
+        schedulePreview(id: inspectSession.beginInspect(), debounce: false)
+    }
+
+    private func schedulePreview(id: UInt64, debounce: Bool) {
+        previewTask?.cancel()
+        previewFailed = false
+        previewLoading = true
+        let target = inspectSession.currentURL
+        previewTask = Task { [weak self] in
+            if debounce {
+                do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            }
+            guard let self, !Task.isCancelled, self.inspectSession.requestID == id else { return }
+            let success = await self.loadPreview(target: target, id: id)
+            guard !Task.isCancelled, self.inspectSession.requestID == id else { return }
+            self.previewTask = nil
+            self.previewLoading = false
+            self.previewFailed = !success
         }
-        activeDiagnosis = nil
-        activeDiagnosisTaskTitle = nil
-        let reqID = inspectSession.beginInspect()
+    }
+
+    private func loadPreview(target: String, id: UInt64) async -> Bool {
+        let override = state.settings.cliPathOverride
+        let binary = await Task.detached { CLIRunner.resolveBinary(overridePath: override) }.value
+        guard let binary, !Task.isCancelled, id == inspectSession.requestID else { return false }
+        let proxy = state.settings.proxyOverride
         do {
-            let args = try CommandBuilder.buildInspectArguments(url: targetRaw)
-            isBusy = true
-            defer { isBusy = false }
-            let result = try await runner.run(
-                executable: executable,
-                arguments: args,
-                proxyOverride: state.settings.proxyOverride
-            )
-            guard reqID == inspectSession.requestID, currentNormalizedURL == targetRaw else { return }
+            let result = try await runner.run(executable: binary,
+                                              arguments: CommandBuilder.buildInspectArguments(url: target),
+                                              proxyOverride: proxy)
+            guard !Task.isCancelled, id == inspectSession.requestID else { return false }
+            let summary = try JSONParsers.parseInspectJSON(result.stdout)
+            guard result.exitCode == 0 || summary.isCollectionHint,
+                  !["failed", "login_required", "missing_tool"].contains(summary.probeStatus) else { return false }
 
-            let parsedSummary = try? JSONParsers.parseInspectJSON(result.stdout)
-            let isRejectedCollection = parsedSummary?.isCollectionHint == true
-
-            if result.exitCode != 0 && !isRejectedCollection {
-                let rawErr = result.stderr.isEmpty ? "Inspect exited with code \(result.exitCode)" : result.stderr
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: rawErr, url: targetRaw, lang: lang)
-                activeDiagnosisTaskTitle = nil
-                return
+            // A rejected playlist has no usable preview until list succeeds.
+            if !summary.isCollectionHint || summary.collection != nil {
+                guard inspectSession.applyInspectResult(summary, forURL: target, requestID: id,
+                                                       manualQualityPreset: options.quality) else { return false }
             }
-
-            guard let summary = parsedSummary else {
-                let rawErr = result.stderr.isEmpty ? "Invalid inspect response" : result.stderr
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: rawErr, url: targetRaw, lang: lang)
-                activeDiagnosisTaskTitle = nil
-                return
+            guard summary.shouldFetchCollection(forURL: target) else { return true }
+            let list = try await runner.run(executable: binary,
+                                            arguments: CommandBuilder.buildCollectionListArguments(url: target),
+                                            proxyOverride: proxy)
+            guard !Task.isCancelled, id == inspectSession.requestID, list.exitCode == 0 else { return false }
+            let collection = try JSONParsers.parseCollectionJSON(list.stdout)
+            guard !collection.episodes.isEmpty else { return false }
+            if !inspectSession.isBound {
+                inspectSession.applyInspectResult(summary, forURL: target, requestID: id,
+                                                  manualQualityPreset: options.quality)
             }
-
-            // Apply initial inspect summary through the tested InspectSessionState
-            let applied = inspectSession.applyInspectResult(
-                summary,
-                forURL: targetRaw,
-                requestID: reqID,
-                manualQualityPreset: options.quality
-            )
-            guard applied else { return }
-
-            // Automatically query `linkget list --json` for collections / playlists / multi-P URLs
-            if summary.shouldFetchCollection(forURL: targetRaw) {
-                do {
-                    let listArgs = try CommandBuilder.buildCollectionListArguments(url: targetRaw)
-                    let listResult = try await runner.run(
-                        executable: executable,
-                        arguments: listArgs,
-                        proxyOverride: state.settings.proxyOverride
-                    )
-                    guard reqID == inspectSession.requestID, currentNormalizedURL == targetRaw else { return }
-
-                    if listResult.exitCode == 0,
-                       let collection = try? JSONParsers.parseCollectionJSON(listResult.stdout),
-                       !collection.episodes.isEmpty {
-                        _ = inspectSession.mergeCollection(collection, forURL: targetRaw, requestID: reqID)
-                        inspectError = nil
-                    } else {
-                        let rawErr = listResult.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let detail = rawErr.isEmpty
-                            ? (lang.isChinese ? "未能加载合集分集列表，请检查链接或账号权限。" : "Could not load collection episodes. Check the link or sign-in status.")
-                            : LinkDetector.redactSensitive(rawErr)
-                        inspectError = detail
-                        if isRejectedCollection {
-                            activeDiagnosis = ErrorDiagnoser.diagnose(rawError: rawErr.isEmpty ? detail : rawErr, url: targetRaw, lang: lang)
-                            activeDiagnosisTaskTitle = nil
-                            return
-                        }
-                    }
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard reqID == inspectSession.requestID, currentNormalizedURL == targetRaw else { return }
-                    let detail = LinkDetector.redactSensitive(error.localizedDescription)
-                    inspectError = detail
-                    if isRejectedCollection {
-                        activeDiagnosis = ErrorDiagnoser.diagnose(rawError: detail, url: targetRaw, lang: lang)
-                        activeDiagnosisTaskTitle = nil
-                        return
-                    }
-                }
-            }
-
-            activeDiagnosis = nil
-            activeDiagnosisTaskTitle = nil
-        } catch is CancellationError {
-            return
+            return inspectSession.mergeCollection(collection, forURL: target, requestID: id)
         } catch {
-            guard reqID == inspectSession.requestID else { return }
-            activeDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetRaw, lang: lang)
-            activeDiagnosisTaskTitle = nil
+            return false
         }
     }
 
@@ -1397,7 +1372,7 @@ final class AppModel: ObservableObject {
         }
         isBusy = true
         authActivityBanner = lang.isChinese
-            ? "请在弹出的页面登录皮卡网盘，然后返回 LinkGet…"
+            ? "请在弹出的页面登录 PikPak，然后返回 LinkGet…"
             : "Opening PikPak account sign-in; complete authorization and return to LinkGet…"
         defer {
             isBusy = false
@@ -2290,6 +2265,7 @@ final class AppModel: ObservableObject {
         qrCountdownTimer?.invalidate()
         qrTask?.cancel()
         hotkeyManager.unregister()
+        previewTask?.cancel()
         runner.cancelAll()
         NSApplication.shared.terminate(nil)
     }
@@ -2309,7 +2285,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    static func makeSample(lang: ResolvedLanguage, theme: AppThemeMode) -> AppModel {
+    static func makeSample(lang: ResolvedLanguage, theme: AppThemeMode, articleFile: URL? = nil) -> AppModel {
         let model = AppModel(isHeadlessCapture: true)
         model.isSeedingSample = true
         defer { model.isSeedingSample = false }
@@ -2456,7 +2432,7 @@ final class AppModel: ObservableObject {
                 speedText: "",
                 etaText: "",
                 sizeText: "4.2 MB",
-                outputPath: "~/Downloads/LinkGet/x-article.md",
+                outputPath: articleFile?.path,
                 replayArguments: ["--article", "--photos", "--", "https://x.com/systems_weekly/status/1899123456"],
                 destinationLabel: zh ? "Apple 照片" : "Apple Photos",
                 scopeSummary: zh ? "文章" : "Article"
@@ -2469,6 +2445,8 @@ final class AppModel: ObservableObject {
             : "# Three principles\\n\\nA change to a cloud account can lock you out of years of notes. Local files stay within reach.\\n\\n- Save first, then sync.\\n- Choose open formats.\\n- Keep search available offline."
         let articleSummary = zh ? "原文件保存在本机，断网也能查阅。" : "Save originals locally for offline reading."
 
+        let localPaths = articleFile.map { [$0.path] } ?? []
+        let pathsJSON = (try? JSONEncoder().encode(localPaths)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let historyFixture = """
         {
           "schema_version": "1",
@@ -2485,7 +2463,7 @@ final class AppModel: ObservableObject {
               "author": "\(zh ? "工程手记" : "@systems_weekly")",
               "status": "completed",
               "folder_name": "\(zh ? "技术研究" : "Engineering")",
-              "local_paths": ["~/Downloads/LinkGet/articles/local-first-notes.md"],
+              "local_paths": \(pathsJSON),
               "filesize_bytes": 4390000,
               "quality_summary": "\(zh ? "离线图文" : "Article")",
               "downloaded_at": "2026-12-20 22:14",
@@ -2500,10 +2478,10 @@ final class AppModel: ObservableObject {
               "site": "\(sampleSite)",
               "media_type": "read",
               "effective_title": "\(zh ? "高性能并发与低功耗调度" : "Concurrency and Power")",
-              "author": "Apple Developer",
+              "author": "\(zh ? "开发者讲堂" : "Developer Sessions")",
               "status": "completed",
               "folder_name": "\(zh ? "技术研究" : "Engineering")",
-              "local_paths": ["~/Downloads/LinkGet/reads/concurrency-notes.md"],
+              "local_paths": [],
               "duration_seconds": 1845,
               "filesize_bytes": 18400000,
               "quality_summary": "\(zh ? "含转写" : "Transcript")",
@@ -2521,7 +2499,7 @@ final class AppModel: ObservableObject {
               "author": "\(zh ? "光影工坊" : "Cinema Craft")",
               "status": "completed",
               "folder_name": "\(zh ? "影像素材" : "Media Archive")",
-              "local_paths": ["~/Downloads/LinkGet/cinema-4k.mp4"],
+              "local_paths": [],
               "duration_seconds": 612,
               "filesize_bytes": 342100000,
               "quality_summary": "4K HDR",
@@ -2549,7 +2527,7 @@ final class AppModel: ObservableObject {
               "author": "\(zh ? "终端前沿" : "Terminal Weekly")",
               "status": "completed",
               "folder_name": "\(zh ? "技术研究" : "Engineering")",
-              "local_paths": ["~/Downloads/LinkGet/wechat/edge-ai.md"],
+              "local_paths": [],
               "filesize_bytes": 2890000,
               "quality_summary": "\(zh ? "离线包" : "Offline Bundle")",
               "downloaded_at": "2026-12-10 11:22",

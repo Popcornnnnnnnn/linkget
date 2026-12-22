@@ -22,6 +22,12 @@ struct InboxQueueView: View {
                         CloudBtTgView(model: model, picker: picker)
                     } else if let summary = model.inspectSummary, model.inspectedURL == model.currentNormalizedURL {
                         resolvedPreview(summary)
+                    } else if model.previewLoading {
+                        HStack(spacing: 20) {
+                            RoundedRectangle(cornerRadius: 7).fill(palette.elevated)
+                                .frame(width: 246, height: 157)
+                            Text(model.t(.loadingPreview)).foregroundStyle(palette.textSecondary)
+                        }.font(.system(size: 12))
                     } else {
                         HStack(spacing: 16) {
                             qualityMenu([])
@@ -34,7 +40,13 @@ struct InboxQueueView: View {
                        !model.state.tasks.contains(where: { $0.status == .failed && $0.title == model.activeDiagnosisTaskTitle && $0.diagnosisCode == diag.code }) {
                         diagnosis(diag)
                     }
-                    if let error = model.inspectError { Text(error).foregroundStyle(palette.redText) }
+                    if model.previewFailed {
+                        HStack(spacing: 8) {
+                            Text(model.t(.previewFailed)).foregroundStyle(palette.textSecondary)
+                            Button(model.t(.retryAction)) { model.runInspect() }
+                                .buttonStyle(.link).foregroundStyle(palette.accentText)
+                        }.font(.system(size: 12))
+                    }
 
                     VStack(spacing: 0) {
                         LinearHairlineDivider()
@@ -53,7 +65,7 @@ struct InboxQueueView: View {
                        path: selectedPath, preview: $preview, scroll: scroll)
         }
         .foregroundStyle(palette.textPrimary)
-        .onDrop(of: [UTType.fileURL, .url, .plainText], isTargeted: $model.isDropTargeted) { model.handleDrop(providers: $0) }
+        .onDrop(of: [UTType.fileURL, .url, .plainText], isTargeted: $model.isDropTargeted) { model.handleDrop(providers: $0, inWorkspace: true) }
     }
 
     private var selectedPath: String? {
@@ -87,7 +99,7 @@ struct InboxQueueView: View {
                 .accessibilityLabel(model.t(.addSource))
 
                 LinearTextField(placeholder: model.t(model.telegramMode ? .tgScanPlaceholder : .inboxPrompt),
-                                text: $model.urlInput, font: .system(size: 13), onSubmit: submit)
+                                text: Binding(get: { model.urlInput }, set: model.enterInboxText), font: .system(size: 13), onSubmit: submit)
                     .focused($isURLFocused)
                     .accessibilityLabel(model.t(.inputPlaceholder))
                     .onChange(of: model.urlInput) { _ in rangePicker = nil }
@@ -101,10 +113,6 @@ struct InboxQueueView: View {
                 }
                 if model.isBusy {
                     ProgressView().controlSize(.small)
-                } else if model.inboxPicker == nil && !model.currentNormalizedURL.isEmpty {
-                    Button { Task { await model.runInspect() } } label: { Image(systemName: "eye") }
-                        .buttonStyle(.plain).foregroundStyle(palette.textSecondary)
-                        .help(model.t(.inspectPreview)).accessibilityLabel(model.t(.inspectPreview))
                 }
                 Button(action: submit) {
                     HStack(spacing: 5) {
@@ -118,7 +126,7 @@ struct InboxQueueView: View {
             .background(palette.elevated, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(isURLFocused || model.isDropTargeted ? palette.accentRing : .clear))
             if let pending = model.state.pendingClipboardLink, pending.url != model.urlInput {
-                Button { model.applyPendingClipboardLink() } label: {
+                Button { model.applyPendingClipboardLink(inWorkspace: true) } label: {
                     let site = pending.localizedSiteName(lang: model.lang)
                     Label(String(format: model.t(.pasteSuggestion), site), systemImage: "doc.on.clipboard")
                 }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(palette.textSecondary)
@@ -147,7 +155,7 @@ struct InboxQueueView: View {
                        demo: model.isHeadlessCapture ? 0 : nil)
                 .frame(width: 246, height: 157)
             VStack(alignment: .leading, spacing: 6) {
-                Text(summary.title).font(.system(size: 16, weight: .semibold)).lineLimit(2)
+                Text(summary.title.isEmpty ? LinkDetector.compactDisplayToken(for: model.currentNormalizedURL) : summary.title).font(.system(size: 16, weight: .semibold)).lineLimit(2)
                 HStack(spacing: 5) {
                     Text(LinkDetector.localizedSiteName(summary.site, lang: model.lang))
                     if let collection = summary.collection, let index = collection.currentIndex {
@@ -155,7 +163,7 @@ struct InboxQueueView: View {
                     } else if !summary.author.isEmpty { Text("·  " + summary.author) }
                 }.foregroundStyle(palette.textSecondary).padding(.bottom, 4)
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                    if model.inspectorTab == .formats && !summary.formats.isEmpty {
+                    if model.inspectorTab == .formats {
                         GridRow { caption(model.t(.pictureQuality)); qualityMenu(summary.formats) }
                     }
                     if !summary.galleryItems.isEmpty || !(summary.collection?.episodes.isEmpty ?? true) {
@@ -296,7 +304,7 @@ struct InboxQueueView: View {
             }
         }
         .buttonStyle(.link).tint(palette.accentText).font(.system(size: 12))
-        .padding(.vertical, 12).padding(.horizontal, 4)
+        .padding(.vertical, 12)
         .background(task.id == selectedID ? palette.selectedCardFill : .clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil); selectedID = task.id }

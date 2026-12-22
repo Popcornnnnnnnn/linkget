@@ -99,6 +99,12 @@ enum ScreenCaptureRunner {
         let inboxModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
         inboxModel.workspaceSection = .inbox
         saveWorkspace("04-workspace-inbox.png", model: inboxModel)
+        inboxModel.inspectSession.clearInspection()
+        inboxModel.previewLoading = true
+        saveWorkspace("04-workspace-inbox-loading.png", model: inboxModel)
+        inboxModel.previewLoading = false
+        inboxModel.previewFailed = true
+        saveWorkspace("04-workspace-inbox-retry.png", model: inboxModel)
 
         // 05. Workspace Inbox Empty
         let inboxEmpty = AppModel.makeEmptySample(lang: config.lang, theme: config.defaultTheme, engineReady: true)
@@ -106,7 +112,14 @@ enum ScreenCaptureRunner {
         saveWorkspace("05-workspace-inbox-empty.png", model: inboxEmpty)
 
         // 06. Workspace Library (driven by real history --json fixture)
-        let libraryModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        let article = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".md")
+        let libraryModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme, articleFile: article)
+        do {
+            try (libraryModel.selectedHistoryEntry?.previewMarkdown ?? "").write(to: article, atomically: true, encoding: .utf8)
+        } catch {
+            fputs("Failed to create sample article: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
         libraryModel.workspaceSection = .library
         saveWorkspace("06-workspace-library.png", model: libraryModel)
 
@@ -126,7 +139,9 @@ enum ScreenCaptureRunner {
             saveWorkspace("08-workspace-\(picker.rawValue).png", model: model)
         }
         libraryModel.libraryGridMode = false
+        libraryModel.selectedHistoryID = "102"
         saveWorkspace("06-workspace-list.png", model: libraryModel)
+        try? FileManager.default.removeItem(at: article)
 
         // 09. Workspace Accounts (3 compact sections + connected mix)
         let accountsModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
