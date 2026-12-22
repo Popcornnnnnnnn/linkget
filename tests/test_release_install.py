@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
 import subprocess
@@ -12,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from linkget import cli, commands_onboarding, engine_update
+from linkget import cli, commands_onboarding, engine_update, onboarding_guide, pan_client
 from linkget.version import VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,7 @@ class ReleaseAppTests(unittest.TestCase):
         self.dest = self.root / "Applications"
         self.archive = b"zipped app"
         self.app_version = VERSION
+        self.bad_signature = False
         self.fetched = []
         for target, name, value in (
                 (commands_onboarding, "_default_menubar_build_script", lambda: self.root / "missing" / "build.py"),
@@ -49,6 +51,8 @@ class ReleaseAppTests(unittest.TestCase):
             contents = Path(command[-1]) / "LinkGet.app" / "Contents"
             contents.mkdir(parents=True)
             (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": self.app_version}))
+        if command[0].endswith("codesign") and self.bad_signature:
+            raise subprocess.CalledProcessError(1, command)
         return subprocess.CompletedProcess(command, 0, "", "")
 
     def install(self, *options):
@@ -65,12 +69,12 @@ class ReleaseAppTests(unittest.TestCase):
         base = f"https://github.com/Popcornnnnnnnn/linkget/releases/download/v{VERSION}/"
         self.assertEqual(self.fetched, [base + "SHA256SUMS.txt", base + "LinkGet-macOS-arm64.app.zip"])
 
-    def test_rejects_a_changed_archive_another_version_and_intel(self):
-        for change in ({"archive": b"changed"}, {"app_version": "0.0.1"}):
+    def test_rejects_a_changed_archive_bad_signature_other_version_and_intel(self):
+        for change in ({"archive": b"changed"}, {"app_version": "0.0.1"}, {"bad_signature": True}):
             with self.subTest(change=change), patch.multiple(self, **change):
                 code, report = self.install()
                 self.assertEqual(code, 1, report)
-                self.assertFalse((self.dest / "LinkGet.app").exists())
+                self.assertEqual(list(self.dest.glob("*")) + list(self.dest.glob(".*")), [])
         with patch.object(commands_onboarding.platform, "machine", lambda: "x86_64"):
             code, report = self.install()
         self.assertEqual(code, 1, report)
@@ -85,6 +89,29 @@ class ReleaseAppTests(unittest.TestCase):
         code, report = self.install()
         self.assertEqual((code, self.fetched), (1, []))
         self.assertEqual((existing / "mine").read_text(), "keep")
+
+
+class HelperTests(unittest.TestCase):
+    def test_scripts_run_as_homebrew_runs_them_find_the_helper_on_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = Path(tmp).resolve() / "linkget-pan"
+            helper.write_text("#!/bin/sh\n")
+            helper.chmod(0o755)
+            code = "import sys; sys.path.insert(0, sys.argv[1]); import pan_client; print(pan_client.locate_pan_binary())"
+            env = {**os.environ, "PATH": str(helper.parent)}
+            env.pop("LINKGET_PAN_BIN", None)
+            found = subprocess.run([sys.executable, "-c", code, str(ROOT / "src" / "linkget")], env=env, capture_output=True, text=True)
+            self.assertEqual(found.stdout.strip(), str(helper), found.stderr)
+
+    def test_setup_points_to_what_this_install_can_do(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "LinkGet.app"
+            app.mkdir()
+            ready = onboarding_guide.detect_environment(menubar_app_path=app, pan_binary_path=Path(tmp) / "none")["accounts"]
+            self.assertEqual(ready["menubar"]["quick_command"], f"open {app}")
+            with patch.object(pan_client, "default_pan_engine_source_dir", lambda: Path(tmp)):
+                missing = onboarding_guide.detect_environment(menubar_app_path=app, pan_binary_path=Path(tmp) / "none")["accounts"]
+            self.assertEqual(missing["pan"]["quick_command"], "linkget install-menubar")
 
 
 class FormulaTests(unittest.TestCase):

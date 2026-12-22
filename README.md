@@ -47,7 +47,7 @@ Library opens as a dated cover grid. Search with **⌘F**, switch to the list, o
 - **Visual QR & zero-F12 login:** Guided visual QR sign-in (Bilibili & cloud drives) and zero-F12 isolated browser login for WeChat Channels (`weixin`).
 - **Human-readable error diagnosis:** Translates raw extractor, network, and cookie failures into plain-language recovery steps with credentials redacted.
 - **1-click MCP config copy:** Copy ready-to-paste JSON for Claude Desktop, Cursor, Codex, or T3 Code from **Settings → AI & MCP**.
-- **One-command build & bundle:**
+- **One-command install (Apple Silicon):**
   ```sh
   linkget install-menubar
   ```
@@ -100,7 +100,7 @@ Requires macOS and [Homebrew](https://brew.sh/) (installs Python, `gallery-dl`, 
 
 ```sh
 brew install Popcornnnnnnnn/tap/linkget
-linkget install-menubar   # install the macOS Menu Bar App (recommended)
+linkget install-menubar   # add the macOS app (Apple Silicon)
 linkget setup             # optional guided first-run setup (zh/en)
 ```
 
@@ -110,7 +110,7 @@ See [docs/INSTALL.md](docs/INSTALL.md) for wheel installation, upgrades, and uni
 
 ```sh
 # Launch the macOS Menu Bar App or Dark TUI
-linkget install-menubar
+open ~/Applications/LinkGet.app
 linkget tui
 
 # Media downloads (Apple Photos, Live Photos, video quality/codec, accurate clip, audio)

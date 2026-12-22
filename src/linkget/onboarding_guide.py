@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,7 @@ if __package__:
         failures,
         gdrive_backup,
         isolated_browser,
+        pan_client,
         proxy_net,
         secure_store,
         weixin_channels,
@@ -36,6 +38,7 @@ else:
     import failures  # type: ignore[no-redef]
     import gdrive_backup  # type: ignore[no-redef]
     import isolated_browser  # type: ignore[no-redef]
+    import pan_client  # type: ignore[no-redef]
     import proxy_net  # type: ignore[no-redef]
     import secure_store  # type: ignore[no-redef]
     import weixin_channels  # type: ignore[no-redef]
@@ -765,8 +768,8 @@ SETUP_GUIDES: dict[str, SetupGuide] = {
                 en="Keep the trailing `#key` fragment on Mega.nz links — LinkGet decrypts them locally with zero login.",
             ),
             LocalizedText(
-                zh="首次使用若提示未编译传输引擎，运行一次 `linkget pan build` 即可自动完成本地构建。",
-                en="If prompted that the Go transfer engine isn't built yet, run `linkget pan build` once.",
+                zh="Homebrew 已自带传输引擎。若提示缺少引擎，运行 `linkget install-menubar` 安装内置引擎的 App；源码用户运行 `linkget pan build`。",
+                en="Homebrew installs the transfer engine. If it is missing, run `linkget install-menubar` to add the app, which includes it; in a source checkout, run `linkget pan build`.",
             ),
         ),
         steps=(
@@ -777,8 +780,8 @@ SETUP_GUIDES: dict[str, SetupGuide] = {
                     en="Ensure the local transfer engine is ready",
                 ),
                 detail=LocalizedText(
-                    zh="运行 `linkget pan providers` 查看各网盘支持状态；若尚未编译本地引擎，运行 `linkget pan build`。",
-                    en="Run `linkget pan providers` to check readiness; run `linkget pan build` if the local Go engine hasn't been compiled yet.",
+                    zh="运行 `linkget pan providers` 查看各网盘支持状态；网盘传输需要本地引擎 `linkget-pan`。",
+                    en="Run `linkget pan providers` to check readiness; transfers need the local `linkget-pan` engine.",
                 ),
                 command="linkget pan providers",
             ),
@@ -1485,9 +1488,10 @@ def detect_pan_engine_telegram_builtin(
         if default_bin.is_file():
             resolved_bin = default_bin
         else:
-            on_path = shutil.which("linkget-pan")
-            if on_path:
-                resolved_bin = Path(on_path)
+            try:
+                resolved_bin = pan_client.locate_pan_binary(auto_build=False)
+            except pan_client.PanBinaryNotFoundError:
+                pass
 
     if resolved_bin is None:
         return {
@@ -1823,13 +1827,13 @@ def detect_environment(
             "ready": bool(tg_builtin["binary_found"]),
             "binary_found": bool(tg_builtin["binary_found"]),
             "go_available": tools["go"]["installed"],
-            "quick_command": "linkget pan login baidu" if tg_builtin["binary_found"] else "linkget pan build",
+            "quick_command": "linkget pan login baidu" if tg_builtin["binary_found"] else pan_client.helper_setup_command(),
         },
         "menubar": {
             "ready": menubar_target.exists(),
             "installed_path": str(menubar_target) if menubar_target.exists() else None,
             "swift_available": tools["swift"]["installed"],
-            "quick_command": SETUP_GUIDES["menubar"].quick_command,
+            "quick_command": f"open {shlex.quote(str(menubar_target))}" if menubar_target.exists() else SETUP_GUIDES["menubar"].quick_command,
         },
     }
 
@@ -2145,11 +2149,11 @@ def run_feature_wizard(
         return base
 
     if canonical == "pan":
-        base["next_command"] = "linkget pan login baidu" if readiness["binary_found"] else "linkget pan build"
+        base["next_command"] = readiness["quick_command"]
         return base
 
     if canonical == "menubar":
-        base["next_command"] = guide.quick_command
+        base["next_command"] = readiness["quick_command"]
         return base
 
     return base
@@ -2916,7 +2920,7 @@ def explain_error_for_human(
     ):
         tool_label = missing_tool or "ffmpeg"
         if tool_label == "linkget-pan":
-            install_cmd = "linkget pan build"
+            install_cmd = pan_client.helper_setup_command()
         elif tool_label in {"swift", "swiftc"}:
             install_cmd = "xcode-select --install"
         elif tool_label == "ffprobe":

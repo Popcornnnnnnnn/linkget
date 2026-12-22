@@ -1,7 +1,7 @@
 """Clean-room HLS/DASH fragment reliability helpers, m3u8 parser, and tail-stall watchdog."""
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 import http.client

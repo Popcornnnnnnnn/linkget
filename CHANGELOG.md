@@ -24,7 +24,7 @@
 
 - Add WeChat Channels, live recording, playlists, a web media sniffer, danmaku and comments, quality selection, a searchable library, Google Drive backup, a terminal interface and guided setup (#50).
 - Expand `linkget mcp` to 20 tools (#50).
-- Store saved logins and tokens encrypted with a key in the macOS Keychain (#50).
+- Encrypt cloud drive and Telegram logins with a key in the macOS Keychain. Website login copies stay in files only your user can read; `linkget auth --encrypt-sessions` encrypts those too (#50).
 - Save media from the post an X status quotes, and show measured download progress in the terminal and Raycast (#46).
 
 ### Faster and more reliable

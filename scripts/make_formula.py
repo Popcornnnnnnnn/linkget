@@ -78,7 +78,6 @@ args.output.write_text('''class Linkget < Formula
 
   test do
     assert_match "%s", shell_output("#{bin}/linkget --version")
-    assert_predicate bin/"linkget-pan", :executable?
     assert_match "release", shell_output("#{bin}/linkget install-menubar --dest #{testpath}/apps --dry-run --json")
     system formula_opt_bin("python@3.14")/"python3.14", "-c", "import cryptography"
     assert_match "upgrade", shell_output("#{bin}/linkget upgrade --help")
@@ -86,6 +85,7 @@ args.output.write_text('''class Linkget < Formula
     assert_match "--folder [FOLDER]", shell_output("#{bin}/linkget help")
     assert_match "Public access", shell_output("LINKGET_HOME=#{testpath}/data #{bin}/linkget auth")
     with_env("LINKGET_HOME" => "#{testpath}/data") do
+      assert_match "\\"binary_ready\\": true", shell_output("#{bin}/linkget pan providers --json")
       assert_match "Photos", shell_output("#{bin}/linkget config")
       assert_match "Saved", shell_output("#{bin}/linkget config --folder")
       assert_match "Current folder", shell_output("#{bin}/linkget config")

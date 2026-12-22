@@ -100,7 +100,7 @@ flowchart TB
 
 ```sh
 brew install Popcornnnnnnnn/tap/linkget
-linkget install-menubar   # 安装 macOS 菜单栏应用（推荐）
+linkget install-menubar   # 安装 macOS 应用（Apple 芯片）
 linkget setup             # 可选：中英双语首次向导（--lang zh|en）
 ```
 
@@ -110,7 +110,7 @@ linkget setup             # 可选：中英双语首次向导（--lang zh|en）
 
 ```sh
 # 启动 macOS 菜单栏应用或暗色 TUI
-linkget install-menubar
+open ~/Applications/LinkGet.app
 linkget tui
 
 # 媒体下载（Apple 照片、实况照片、画质/编码、精准裁剪、GIF、音频）
