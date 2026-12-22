@@ -49,6 +49,14 @@ def _protected(journal,index,root):
         if destination:protected.append(Path(destination).resolve())
         for number,row in enumerate(other.data['items'],1):
             if row.get('destination_folder'):protected.append(Path(row['destination_folder']).resolve())
+            dest_files=row.get('destination_files')
+            if dest_files is not None:
+                if not isinstance(dest_files,list):
+                    raise ValueError('Invalid destination_files metadata')
+                for dest in dest_files:
+                    if not isinstance(dest,dict) or not isinstance(dest.get('path'),str):
+                        raise ValueError('Invalid destination_files entry')
+                    protected.append(Path(dest['path']).resolve())
             if other.identifier==journal.identifier and number==index:continue
             protected.extend(Path(path).resolve() for path in staging.paths(row))
     return any(root==path or root in path.parents or path in root.parents for path in protected)

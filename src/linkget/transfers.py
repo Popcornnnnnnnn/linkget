@@ -179,10 +179,15 @@ def invalidate(files):
         return
     TransferSet.validate(data)
     data = copy.deepcopy(data)
-    rejected = {str(Path(path).resolve()) for path in files}
+    rejected = {str(ownership.canonical(path)) for path in files} | {str(Path(path).resolve()) for path in files}
+    stages = []
     for row in data['items']:
         if row.get('path') in rejected:
             row.update(state='failed', error_type='FormatValidationError')
+            if row.get('stage'):
+                stages.append(row['stage'])
+    if stages:
+        protect(stages, current)
     journal.update(index, media_progress=data)
 
 

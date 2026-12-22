@@ -2883,7 +2883,9 @@ def download(args, setup_results, records=None, media_consumer=None):
             if accounts.copy_saved(domain, candidate):
                 cookie_path = candidate
         stage = Path(tempfile.mkdtemp(prefix="linkget-"))
-        jobs.record(stage=str(stage.resolve()), stage_identity=staging.identity(stage))
+        stage_id = staging.identity(stage)
+        created_media_dirs = []
+        jobs.record(stage=str(stage.resolve()), stage_identity=stage_id)
         tried_saved = cookie_path is not None
         tried_browser = used_browser or domain in setup_results
         browser_item = provided_item
@@ -2898,6 +2900,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                 download_info = DownloadResult()
                 media_dir = stage / ("media" if attempt == 0 else f"signed-in-media-{attempt}")
                 media_dir.mkdir()
+                created_media_dirs.append(media_dir)
                 if not getattr(_batch, "state", None) and not runtime.quiet_status():
                     print()
                 log_path = stage / 'download.log'
@@ -3046,8 +3049,12 @@ def download(args, setup_results, records=None, media_consumer=None):
                     if x_article_detected:
                         if photo_mode:
                             raise ValueError("This link contains an X Article. Use --as article to archive it.")
-                        if stage is not None and stage.name.startswith("linkget-") and not stage.is_symlink():
-                            shutil.rmtree(stage, ignore_errors=True)
+                        if stage is not None and staging.discard_empty(
+                            stage,
+                            stage_id,
+                            log_writer.proof if log_writer is not None else None,
+                            created_media_dirs,
+                        ):
                             jobs.record(stage=None, stage_identity=None)
                             stage = None
                         read_article_consumer = getattr(args, "read_article_consumer", None)

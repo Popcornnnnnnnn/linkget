@@ -96,6 +96,53 @@ def remove_verified(records, root, *, protect_shared=False, removed_paths=None, 
     return removed
 
 
+def _ready_matches_receipt(row, receipt_files):
+    """Return True only when the current ready set is proven to match the verified receipt."""
+    ready = row.get("ready")
+    if not isinstance(ready, dict):
+        return False
+    stage_raw = row.get("stage")
+    if not isinstance(stage_raw, str) or not stage_raw:
+        return False
+    stage = Path(stage_raw)
+    if not stage.name.startswith("linkget-") or stage.is_symlink() or not stage.is_dir():
+        return False
+    protected_stages = row.get("protected_stages", [])
+    if not isinstance(protected_stages, list) or any(not isinstance(value, str) for value in protected_stages):
+        return False
+    resolved_stage = stage.resolve()
+    if any(value == stage_raw or Path(value).resolve() == resolved_stage for value in protected_stages):
+        return False
+    try:
+        ready_files = jobs.verified_files(ready.get("files"), stage)
+        prepared_records = ready.get("prepared", [])
+        if not isinstance(prepared_records, list):
+            return False
+        prepared_lists = [jobs.verified_files(pair, stage) for pair in prepared_records]
+    except (OSError, ValueError, RuntimeError, TypeError):
+        return False
+    receipt_hashes = {receipt_files.proof(path).sha256 for path in receipt_files}
+    if not prepared_lists:
+        ready_hashes = {ready_files.proof(path).sha256 for path in ready_files}
+        return bool(ready_hashes) and ready_hashes == receipt_hashes
+    live_pairs = ready.get("live_pairs")
+    if not isinstance(live_pairs, list) or len(live_pairs) != len(prepared_lists):
+        return False
+    ready_names = {path.name for path in ready_files}
+    replacements = {}
+    for names, pair_files in zip(live_pairs, prepared_lists):
+        if (not isinstance(names, (list, tuple)) or len(names) != 2 or len(pair_files) != 2
+                or any(not isinstance(name, str) or name not in ready_names for name in names)):
+            return False
+        for name, pair_path in zip(names, pair_files):
+            replacements[name] = pair_files.proof(pair_path).sha256
+    expected_hashes = {
+        replacements.get(path.name, ready_files.proof(path).sha256)
+        for path in ready_files
+    }
+    return bool(expected_hashes) and expected_hashes == receipt_hashes
+
+
 def restore(journal, args, status, save_folder, import_photos, claimed=False, indices=None,
             audio_folder_resolver=None, records=None, on_failure=None):
     failures = 0
@@ -118,10 +165,11 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                     if args.verify:
                         ready_ev = (row.get("ready") or {}).get("evidence", {})
                         media = ready_ev.get("files", [])
-                        if (getattr(args, "audio", False) or ready_ev.get("audio_mode") is True
-                                or (bool(media) and all(record.get("kind") == "audio" for record in media))):
-                            raise ValueError("--verify applies to Photos imports only, not audio files.")
                         receipt = row.get("receipt")
+                        if (getattr(args, "audio", False)
+                                or (not receipt and (ready_ev.get("audio_mode") is True
+                                                     or (bool(media) and all(record.get("kind") == "audio" for record in media))))):
+                            raise ValueError("--verify applies to Photos imports only, not audio files.")
                         if not receipt or not receipt.get("identifiers"):
                             raise ValueError("No Photos import identifiers; use recover without --verify to save again.")
                         files = jobs.verified_files(receipt["files"], originals_directory())
@@ -133,13 +181,12 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                         jobs.record(destination_files=[])
                         transfers.record_outputs(managed.proofs.values())
                         ready = row.get("ready")
-                        stage = Path(row.get("stage") or "")
-                        if ready:
-                            if not stage.name.startswith("linkget-") or stage.is_symlink() or not stage.is_dir():
-                                raise ValueError("The staging folder changed; retained files have been kept.")
-                            jobs.verified_files(ready["files"], stage)
-                            for pair in ready.get("prepared", []):
-                                jobs.verified_files(pair, stage)
+                        keep_newer_ready = bool(ready) and not _ready_matches_receipt(row, files)
+                        keep_partial_download = (
+                            not ready
+                            and row.get("status") != "completed"
+                            and row.get("media_progress") is not None
+                        )
                         with originals_lock():
                             current_receipt = receipt
                             def prune_removed_original(path):
@@ -152,16 +199,37 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                                 protect_shared=True,
                                 on_removed=prune_removed_original,
                             )
-                        if ready:
-                            remove_verified(ready["files"], stage)
-                            for pair in ready.get("prepared", []):
-                                remove_verified(pair, stage)
                         kept = sum(path.exists() for path in set(staged))
                         retention = f" · {kept} kept" if kept else ""
                         status("Verified", f"Item {index} · Photos originals match · {removed} staged copies removed{retention}")
+                        cleanup_folder = args.folder
+                        if keep_newer_ready or keep_partial_download:
+                            if current_receipt and not any(
+                                Path(resource["path"]).exists() for resource in current_receipt.get("staged", [])
+                            ):
+                                jobs.record(receipt=None)
+                            item_option = f" --item {index}" if len(journal.data["items"]) > 1 else ""
+                            if keep_newer_ready:
+                                recover_cmd = f"linkget recover {journal.identifier}{item_option}"
+                                next_step = f"{recover_cmd} (or {recover_cmd} --folder PATH)"
+                                status("Kept", f"Item {index} · newer download kept; item not completed", "33")
+                            else:
+                                next_step = f"linkget retry {journal.identifier}"
+                                status("Kept", f"Item {index} · newer partial download kept; item not completed", "33")
+                            if row.get("stage"):
+                                status("Files kept", row["stage"])
+                            status("Next", next_step)
+                            entry.update(
+                                verified=True,
+                                removed_staged=removed,
+                                destination=str(cleanup_folder) if cleanup_folder else "Photos",
+                                status=row["status"],
+                                retained_ready=keep_newer_ready,
+                                next_step=next_step,
+                            )
+                            continue
                         if row.get("stage"):
                             status("Files kept", row["stage"])
-                        cleanup_folder = args.folder
                         entry.update(verified=True, removed_staged=removed,
                                      destination=str(cleanup_folder) if cleanup_folder else "Photos")
                     else:
@@ -243,11 +311,8 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                                 saved, skipped = import_photos(files, args.date_now)
                         transfers.verify(files)
                         transfers.verify_outputs()
-                        # All output saves passed; remove only the exact checked downloads.
-                        if not staging.contains(stage, target_folder):
-                            remove_verified(ready["files"], stage)
-                            for pair in ready.get("prepared", []):
-                                remove_verified(pair, stage)
+                        if target_folder is not None:
+                            jobs.record(destination_folder=str(target_folder.resolve()))
                         cleanup_folder = target_folder
                         dest_files = [item.get("path") for item in journal.data["items"][index - 1].get("destination_files", []) if item.get("path")]
                         entry.update(verified=False, destination=str(target_folder) if target_folder is not None else "Photos",

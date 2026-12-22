@@ -30,6 +30,17 @@ read as new permission to trust or delete its current pathname.
    hash-only receipts may authorize a checked copy, but cannot acquire deletion
    authority during recovery. Explicit `--redownload` protects old stages before
    discarding their plan, including when no ordinary retry was attempted first.
+   Format-probe invalidation (`transfers.invalidate`) also protects the stage
+   holding rejected downloads so a later ordinary retry cannot delete them.
+6. Recovery never deletes stage files directly; all stage cleanup routes through
+   `staging.cleanup`, which enforces cross-task destination (including recorded
+   `destination_files`), Photos receipt, and `protected_stages` checks.
+   `recover --verify` cleans only the verified receipt's retained originals;
+   unless the current `ready` set is proven by SHA-256 to match that receipt
+   and its stage is not in `protected_stages`, `ready` and the stage remain
+   intact and the item stays unfinished for recovery. X Article promotion only
+   removes a temporary stage when it contains solely its own log and empty
+   media directories.
 
 `FileProof` is immutable. `created=False` remains false when serialized or passed
 through `FileList`; reading a file successfully cannot promote it to true. The

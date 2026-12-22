@@ -122,6 +122,81 @@ def remember_earlier(status):
             status("Files kept", f"Earlier temporary files: {error}", "33")
 
 
+def _protected_targets(journal, index, folder=None):
+    protected = [jobs.directory().parent.resolve()]
+    if folder is not None:
+        protected.append(Path(folder).resolve())
+    for other in jobs.all_journals():
+        if other.data.get("options", {}).get("folder"):
+            protected.append(Path(other.data["options"]["folder"]).resolve())
+        for number, item in enumerate(other.data["items"], 1):
+            if item.get("destination_folder"):
+                protected.append(Path(item["destination_folder"]).resolve())
+            dest_files = item.get("destination_files")
+            if dest_files is not None:
+                if not isinstance(dest_files, list):
+                    raise ValueError("Invalid destination_files metadata")
+                for dest in dest_files:
+                    if not isinstance(dest, dict) or not isinstance(dest.get("path"), str):
+                        raise ValueError("Invalid destination_files entry")
+                    protected.append(Path(dest["path"]).resolve())
+            if other.identifier == journal.identifier and number == index:
+                continue
+            protected.extend(Path(path).resolve() for path in paths(item))
+    return protected
+
+
+def discard_empty(path, expected_identity, log_proof=None, created_dirs=()):
+    """Remove a stage only if it still holds solely our log and empty media dirs."""
+    try:
+        root = _root(path)
+        if expected_identity is None or identity(root) != expected_identity:
+            return False
+        current = jobs.current()
+        if current is not None:
+            journal, index = current
+            row = journal.data["items"][index - 1]
+            protected_stages = row.get("protected_stages", [])
+            if (not isinstance(protected_stages, list)
+                    or any(not isinstance(value, str) for value in protected_stages)
+                    or str(root) in protected_stages):
+                return False
+            protected = _protected_targets(journal, index)
+            if any(target == root or root in target.parents for target in protected):
+                return False
+        allowed_dirs = {}
+        for directory in created_dirs:
+            directory = Path(directory)
+            if directory.exists() and not directory.is_symlink() and directory.is_dir():
+                allowed_dirs[ownership.canonical(directory)] = identity(directory)
+        log_path = log_proof.path if (isinstance(log_proof, ownership.FileProof) and log_proof.created) else None
+        for entry in root.iterdir():
+            if entry.is_symlink():
+                return False
+            canon = ownership.canonical(entry)
+            if log_path is not None and canon == log_path:
+                log_proof.verify(fresh=True)
+            elif entry.is_dir() and canon in allowed_dirs and identity(entry) == allowed_dirs[canon]:
+                if any(entry.iterdir()):
+                    return False
+            else:
+                return False
+        if identity(root) != expected_identity:
+            return False
+        if log_path is not None and log_proof.path.exists():
+            log_proof.remove()
+        for directory, dir_id in allowed_dirs.items():
+            if identity(directory) != dir_id:
+                return False
+            directory.rmdir()
+        if identity(root) != expected_identity:
+            return False
+        root.rmdir()
+        return True
+    except (OSError, ValueError, RuntimeError, TypeError):
+        return False
+
+
 def cleanup(status, folder=None, *, photos_verified=False):
     """Called only after complete media have passed destination verification."""
     current = jobs.current()
@@ -142,20 +217,9 @@ def cleanup(status, folder=None, *, photos_verified=False):
         status("Files kept", detail, "33")
         return
     stage_paths = paths(row)
-    protected = [jobs.directory().parent.resolve()]
-    if folder is not None:
-        protected.append(Path(folder).resolve())
     # Keep any other task's sources and any destination nested inside a stage.
     try:
-        for other in jobs.all_journals():
-            if other.data.get("options", {}).get("folder"):
-                protected.append(Path(other.data["options"]["folder"]).resolve())
-            for number, item in enumerate(other.data["items"], 1):
-                if item.get("destination_folder"):
-                    protected.append(Path(item["destination_folder"]).resolve())
-                if other.identifier == journal.identifier and number == index:
-                    continue
-                protected.extend(Path(path).resolve() for path in paths(item))
+        protected = _protected_targets(journal, index, folder)
     except (OSError, ValueError, RuntimeError, TypeError):
         status("Files kept", "Could not check other task receipts before cleanup", "33")
         return
@@ -183,13 +247,6 @@ def cleanup(status, folder=None, *, photos_verified=False):
                 raise ValueError("The temporary folder has no matching ownership record")
             files, directories, identities = _inventory(root)
             allowed_directories = set(record["directories"])
-            # Recovery can create new paired exports. Their checked media are
-            # removed before this call, leaving known empty output directories.
-            for pair in (row.get("ready") or {}).get("prepared", []):
-                for item in pair:
-                    target = Path(item["path"]).resolve()
-                    if root in target.parents:
-                        allowed_directories.update(str(parent) for parent in target.relative_to(root).parents if str(parent) != ".")
             recorded_ids = record.get('file_identities')
             if not isinstance(recorded_ids, dict):
                 raise ValueError('The temporary folder has no file identity record; files are kept')
