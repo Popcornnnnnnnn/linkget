@@ -9,7 +9,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
 
 ## Coverage and Sync Record
 
-- `sync_commit`: `2f66ede75ce23a5e5623f23431c1ffd067167923`
+- `sync_commit`: `97a8387af667691982d7091b880717f186b657dd`
 - **Covered files and symbols:**
   - `src/linkget/photos.py`: `originals_lock`, `referenced_originals`, `retain_originals`, `prune_receipt`
   - `src/linkget/jobs.py`: `Journal.update` (`pending_receipt`, `receipt`)
@@ -26,7 +26,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
   - `src/linkget/read_formats.py`: `write_text`
 - **Check for code drift since last sync:**
   ```sh
-  git diff 2f66ede75ce23a5e5623f23431c1ffd067167923..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/commands_wave2.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
+  git diff 97a8387af667691982d7091b880717f186b657dd..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/cli.py src/linkget/commands_wave2.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
   ```
 
 If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecycle.tla` and confirm it accurately models `HEAD` (including a mutation check) before moving `sync_commit` forward.
@@ -47,7 +47,7 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 - **Assumptions:** `fcntl.flock` on `.originals.lock`, `.lock`, and `.worker.lock` provides mutual exclusion on local POSIX filesystems; atomic rename/link (`os.replace` / `os.link`) is indivisible; `FileProof.verify()` detects in-place tampering.
 - **Out of scope:** Network/extractor retries, cookie/session recovery flows, AppleScript/Photos internal database locking, and ffmpeg/whisper subprocess internals.
 
-## Verified Status at `2f66ede75ce23a5e5623f23431c1ffd067167923`
+## Verified Status at `97a8387af667691982d7091b880717f186b657dd`
 
 - The download stage is separate from retained Photos originals. After import returns, `CaptureCover` reads the staged file before `CleanupStage`. This also covers a verified import where Task B still needs the shared original. Recovery-only verification does not run the download tail.
 - TLC generated 143 states, 83 distinct, with none left on the queue. The chart shows 32 states and 56 arrows. It hides terminal `Done` loops and collapses steps within one label. All seven invariants and `NoDeadlock` hold.
