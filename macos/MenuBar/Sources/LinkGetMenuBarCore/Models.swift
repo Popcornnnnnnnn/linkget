@@ -82,10 +82,17 @@ public enum SubfolderMode: String, CaseIterable, Codable, Sendable, Identifiable
 public enum WorkspaceSection: String, CaseIterable, Codable, Sendable, Identifiable {
     case inbox
     case library
-    case cloud
     case accounts
-    case mcp
     case settings
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let key = try container.decode(String.self)
+        guard let route = WorkspaceRoute(key) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown workspace section")
+        }
+        self = route.section
+    }
 
     public var id: String { rawValue }
 
@@ -93,9 +100,7 @@ public enum WorkspaceSection: String, CaseIterable, Codable, Sendable, Identifia
         switch self {
         case .inbox: return "tray.and.arrow.down"
         case .library: return "books.vertical"
-        case .cloud: return "externaldrive.connected.to.line.below"
         case .accounts: return "person.crop.circle.badge.checkmark"
-        case .mcp: return "cpu"
         case .settings: return "slider.horizontal.3"
         }
     }
@@ -104,15 +109,29 @@ public enum WorkspaceSection: String, CaseIterable, Codable, Sendable, Identifia
         switch self {
         case .inbox: return L10n.text(.navInbox, lang: lang)
         case .library: return L10n.text(.navLibrary, lang: lang)
-        case .cloud: return L10n.text(.navCloud, lang: lang)
         case .accounts: return L10n.text(.navAccounts, lang: lang)
-        case .mcp: return L10n.text(.navMCP, lang: lang)
         case .settings: return L10n.text(.navSettings, lang: lang)
         }
     }
 }
 
-public enum CloudSubTab: String, CaseIterable, Codable, Sendable, Identifiable {
+public struct WorkspaceRoute: Equatable, Sendable {
+    public let section: WorkspaceSection
+    public let showMCP: Bool
+
+    public init?(_ key: String) {
+        showMCP = key == "mcp"
+        switch key {
+        case "cloud": section = .inbox
+        case "mcp": section = .settings
+        default:
+            guard let value = WorkspaceSection(rawValue: key) else { return nil }
+            section = value
+        }
+    }
+}
+
+public enum InboxPicker: String, CaseIterable, Codable, Sendable, Identifiable {
     case pan
     case torrent
     case telegram
@@ -345,6 +364,7 @@ public struct HistoryEntry: Identifiable, Equatable, Codable, Sendable {
     public let filesizeBytes: Int64?
     public let outputPath: String?
     public let createdAt: String
+    public let coverPath: String?
     public let previewMarkdown: String?
     public let transcriptSummary: String?
 
@@ -362,6 +382,7 @@ public struct HistoryEntry: Identifiable, Equatable, Codable, Sendable {
         filesizeBytes: Int64? = nil,
         outputPath: String? = nil,
         createdAt: String = "",
+        coverPath: String? = nil,
         previewMarkdown: String? = nil,
         transcriptSummary: String? = nil
     ) {
@@ -378,8 +399,14 @@ public struct HistoryEntry: Identifiable, Equatable, Codable, Sendable {
         self.filesizeBytes = filesizeBytes
         self.outputPath = outputPath
         self.createdAt = createdAt
+        self.coverPath = coverPath
         self.previewMarkdown = previewMarkdown
         self.transcriptSummary = transcriptSummary
+    }
+
+    /// Photos saves are the only completed media left without a file path (see `parseHistoryJSON`).
+    public var isInPhotos: Bool {
+        status == "completed" && (outputPath ?? "").isEmpty && ["video", "photo"].contains(mediaType)
     }
 }
 
@@ -493,6 +520,7 @@ public struct InspectSummary: Equatable, Codable, Sendable {
     public let author: String
     public let durationText: String
     public let kind: String
+    public let thumbnailURL: String?
     public let probeStatus: String
     public let formats: [FormatEntry]
     public let galleryItems: [GalleryMediaItem]
@@ -505,6 +533,7 @@ public struct InspectSummary: Equatable, Codable, Sendable {
         author: String = "",
         durationText: String = "",
         kind: String = "",
+        thumbnailURL: String? = nil,
         probeStatus: String = "",
         formats: [FormatEntry] = [],
         galleryItems: [GalleryMediaItem] = [],
@@ -516,6 +545,7 @@ public struct InspectSummary: Equatable, Codable, Sendable {
         self.author = author
         self.durationText = durationText
         self.kind = kind
+        self.thumbnailURL = thumbnailURL
         self.probeStatus = probeStatus
         self.formats = formats
         self.galleryItems = galleryItems
@@ -566,6 +596,7 @@ public struct InspectSummary: Equatable, Codable, Sendable {
             author: author,
             durationText: durationText,
             kind: kind.isEmpty ? "collection" : kind,
+            thumbnailURL: thumbnailURL,
             probeStatus: probeStatus,
             formats: formats,
             galleryItems: galleryItems,
@@ -651,6 +682,22 @@ public struct CloudTreeResult: Equatable, Codable, Sendable {
 
     public var selectableIndices: Set<Int> {
         Set(files.compactMap { $0.isSelectable ? $0.selectIndex : nil })
+    }
+
+    public func visibleFiles(query: String, expanded: Set<String>) -> [CloudFileEntry] {
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !keyword.isEmpty {
+            return files.filter { $0.name.localizedCaseInsensitiveContains(keyword) || $0.path.localizedCaseInsensitiveContains(keyword) }
+        }
+        let closed = Set(files.filter { $0.isDir && !expanded.contains($0.path) }.map { $0.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) })
+        return files.filter { file in
+            var parent = ""
+            for part in file.path.split(separator: "/").dropLast() {
+                parent += (parent.isEmpty ? "" : "/") + part
+                if closed.contains(parent) { return false }
+            }
+            return true
+        }
     }
 
     public static func togglingSelection(_ file: CloudFileEntry, in current: Set<Int>) -> Set<Int> {
@@ -871,7 +918,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
         [
             PlatformAccountStatus(
                 key: "weixin",
-                nameZH: "微信视频号",
+                nameZH: "视频号",
                 nameEN: "WeChat Channels",
                 symbolName: "play.rectangle.on.rectangle",
                 category: .content,
@@ -921,8 +968,8 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
                 category: .cloudDrive,
                 authKind: .qrLogin,
                 state: .disconnected,
-                detailZH: "扫码连接夸克，浏览下载分享",
-                detailEN: "QR sign-in to browse Quark shares"
+                detailZH: "扫码后可浏览和下载分享文件",
+                detailEN: "Scan to browse shared files"
             ),
             PlatformAccountStatus(
                 key: "pan123",
@@ -1284,5 +1331,71 @@ public enum ByteFormatting {
         }
         parts.append(start == prev ? "\(start)" : "\(start)-\(prev)")
         return parts.joined(separator: ",")
+    }
+}
+
+/// Turns the CLI's quality evidence ("1920×1080 · h264 · 25 fps · 2.83 Mbps · audio") into a caption.
+public enum QualityFormatting {
+    public static func caption(_ raw: String, detailed: Bool, lang: ResolvedLanguage) -> String {
+        let groups = raw.components(separatedBy: "; ").filter { !$0.isEmpty && $0 != "No media" }
+        let counted = groups.map(splitCount)
+        let total = counted.reduce(0) { $0 + $1.count }
+        if total > 1 { return lang.isChinese ? "\(total) 个文件" : "\(total) files" }
+        guard let parts = counted.first?.parts, let first = parts.first else { return "" }
+
+        let isVideo = parts.contains { $0.hasSuffix(" fps") || $0 == "audio" || $0 == "no audio" }
+        var visible: [String] = []
+        if let size = dimensions(first) {
+            visible.append(isVideo ? resolution(size) : first)
+        } else if first != "Dimensions unavailable" {
+            visible.append(codecName(first))
+        }
+        for part in parts.dropFirst() {
+            if part == "audio" || part.hasSuffix(" Mbps") { continue }
+            if part == "no audio" {
+                if detailed { visible.append(lang.isChinese ? "无声" : "No audio") }
+            } else if detailed || part.contains(":") {
+                visible.append(codecName(part))
+            }
+        }
+        return visible.joined(separator: " · ")
+    }
+
+    private static func splitCount(_ group: String) -> (parts: [String], count: Int) {
+        var text = group
+        var count = 1
+        if let range = group.range(of: #" \(\d+ files\)$"#, options: .regularExpression) {
+            count = Int(group[range].filter(\.isNumber)) ?? 1
+            text = String(group[..<range.lowerBound])
+        }
+        return (text.components(separatedBy: " · "), count)
+    }
+
+    private static func dimensions(_ text: String) -> (width: Int, height: Int)? {
+        let sides = text.split(separator: "×").map { Int($0) }
+        guard sides.count == 2, let width = sides[0], let height = sides[1], width > 0, height > 0 else { return nil }
+        return (width, height)
+    }
+
+    /// Letterboxed video keeps the tier of its long side: 1920×804 is still 1080p.
+    private static func resolution(_ size: (width: Int, height: Int)) -> String {
+        let long = max(size.width, size.height)
+        if long >= 7680 { return "8K" }
+        if long >= 3840 { return "4K" }
+        return "\(max(min(size.width, size.height), long * 9 / 16))p"
+    }
+
+    private static func codecName(_ codec: String) -> String {
+        switch codec.lowercased() {
+        case "h264", "avc1": return "H.264"
+        case "hevc", "h265": return "HEVC"
+        case "mjpeg", "jpeg", "jpg": return "JPEG"
+        case "av1", "vp8", "vp9", "aac", "mp3", "flac", "alac", "png", "gif", "bmp", "tiff", "heic", "avif":
+            return codec.uppercased()
+        case "webp": return "WebP"
+        case "opus": return "Opus"
+        case "vorbis": return "Vorbis"
+        default: return codec
+        }
     }
 }

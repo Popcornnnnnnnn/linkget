@@ -227,7 +227,7 @@ class BatchPanel:
             self.complete(index, 130)
         elif color == "31" or label == "Stopped":
             row["error"] = cell_text(value)
-        elif label not in {"Destination", "Quality", "Media count", "Cleanup", "Progress"} and value != "Working...":
+        elif label not in {"Destination", "Title", "Quality", "Media count", "Cleanup", "Progress"} and value != "Working...":
             row["warning"] = label if label == "Files kept" else cell_text(value)
             self.notices.append((index, label, value, color, stream))
         if color == "31" or label in {"Stopped", "Cancelled"}:

@@ -148,6 +148,20 @@ public struct MenuBarState: Equatable, Sendable {
         tasks.removeAll { $0.status.isTerminal }
     }
 
+    /// The Library entry a finished task produced. Short links are recorded under their full
+    /// address, so fall back to the title the save reported, if only one entry has it.
+    public func historyEntry(for task: DownloadTaskItem) -> HistoryEntry? {
+        if let exact = history.first(where: { $0.url == task.url }) { return exact }
+        func key(_ title: String) -> String { title.filter { $0.isLetter || $0.isNumber } }
+        let title = key(task.title)
+        guard task.title != task.url, !title.isEmpty else { return nil }
+        let site = LinkDetector.localizedSiteName(task.site, lang: .en)
+        let matches = history.filter {
+            LinkDetector.localizedSiteName($0.site, lang: .en) == site && key($0.title) == title
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
     public mutating func replaceHistory(_ entries: [HistoryEntry]) {
         history = entries
     }
@@ -212,13 +226,43 @@ public struct InspectSessionState: Equatable, Sendable {
 
     public mutating func setURL(_ rawURL: String) {
         let normalized = LinkDetector.detect(in: rawURL)?.url ?? rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        currentURL = normalized
-        if let bound = inspectedURL, bound != normalized {
+        if normalized != currentURL {
+            currentURL = normalized
             clearInspection()
         }
     }
 
+    /// Only accept a complete single link entered in Inbox. Shared popover and
+    /// programmatic updates use setURL alone and never schedule network work.
+    public mutating func beginAutomaticPreview(for input: String) -> UInt64? {
+        guard !previewRequested, !isBound, Self.previewURL(in: input) == currentURL else { return nil }
+        return beginInspect()
+    }
+
+    public static func previewURL(in input: String) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let link = LinkDetector.detect(in: trimmed), link.url == trimmed,
+              trimmed.components(separatedBy: "://").count == 2,
+              let url = URLComponents(string: trimmed), url.user == nil, url.password == nil,
+              !url.path.split(separator: "/").isEmpty || url.queryItems?.contains(where: { $0.value?.isEmpty == false }) == true else { return nil }
+        if link.site == "YouTube", ["/watch", "/playlist"].contains(url.path) {
+            guard url.queryItems?.contains(where: { ["v", "list"].contains($0.name) && $0.value?.isEmpty == false }) == true else { return nil }
+        }
+        switch link.kind {
+        case .socialMedia, .weixinChannels:
+            return link.url
+        case .genericWeb:
+            let ext = (url.path as NSString).pathExtension.lowercased()
+            return ["mp4", "mov", "mkv", "webm", "m3u8", "m4a", "mp3", "flac", "wav", "jpg", "jpeg", "png", "webp", "gif"].contains(ext) ? link.url : nil
+        default:
+            return nil
+        }
+    }
+
+    private var previewRequested = false
+
     public mutating func clearInspection() {
+        previewRequested = false
         requestID &+= 1
         inspectedURL = nil
         summary = nil
@@ -231,6 +275,7 @@ public struct InspectSessionState: Equatable, Sendable {
     }
 
     public mutating func beginInspect() -> UInt64 {
+        previewRequested = true
         requestID &+= 1
         return requestID
     }

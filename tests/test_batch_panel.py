@@ -198,7 +198,7 @@ class TerminalBatchTests(unittest.TestCase):
         self.assertEqual(re.findall(r"^\s+(\d+)\s+.*✓ Done", frame, re.M), ["1", "2", "3", "4"])
         self.assertIn("中文图文作品", frame)
         self.assertIn("4 completed · 0 failed", frame)
-        for label in ("Working...", "Destination", "Cleanup", "Quality", "Media count", "Progress"):
+        for label in ("Working...", "Destination", "Cleanup", "Title", "Quality", "Media count", "Progress"):
             self.assertNotIn(label, out)
 
     @patch.object(cli.sys, "platform", "darwin")

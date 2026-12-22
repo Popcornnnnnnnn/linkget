@@ -31,6 +31,7 @@ struct PaletteItem: Identifiable {
 @MainActor
 final class AppModel: ObservableObject {
     // Navigation & dual-form coordination
+    @Published var showMCP = false
     @Published var workspaceSection: WorkspaceSection = .inbox
     @Published var isCommandPaletteOpen: Bool = false
     @Published var commandPaletteQuery: String = ""
@@ -49,7 +50,9 @@ final class AppModel: ObservableObject {
     @Published var showAdvancedOptions: Bool = false
     @Published var isDropTargeted: Bool = false
     @Published var inspectSession = InspectSessionState()
-    @Published var inspectError: String? = nil
+    @Published var previewLoading = false
+    @Published var previewFailed = false
+    private var previewTask: Task<Void, Never>?
     @Published var activeDiagnosis: DiagnosisCard?
     @Published var activeDiagnosisTaskTitle: String?
     @Published var statusBanner: String?
@@ -84,15 +87,19 @@ final class AppModel: ObservableObject {
     }
 
     // U15 Library & Reader
-    @Published var libraryQuery: String = ""
+    @Published var libraryQuery: String = "" {
+        didSet { if oldValue != libraryQuery { searchResults = nil } }
+    }
+    @Published private var searchResults: [HistoryEntry]?
     @Published var librarySiteFilter: String = ""
     @Published var libraryFolderFilter: String = ""
     @Published var librarySortOrder: LibrarySortOrder = .newest
-    @Published var libraryGridMode: Bool = false
+    @Published var libraryGridMode: Bool = true
     @Published var selectedHistoryID: String?
 
     // U14 Cloud / BT / TG
-    @Published var cloudSubTab: CloudSubTab = .pan
+    @Published var telegramMode = false
+    var inboxPicker: InboxPicker? { LinkDetector.inboxPicker(for: urlInput, telegramMode: telegramMode) }
     @Published var cloudInputURL: String = "" {
         didSet {
             guard !isSeedingSample, oldValue != cloudInputURL else { return }
@@ -102,11 +109,7 @@ final class AppModel: ObservableObject {
     @Published var cloudPasscode: String = "" {
         didSet {
             guard !isSeedingSample, oldValue != cloudPasscode else { return }
-            cloudRequestID &+= 1
-            cloudTree = nil
-            selectedCloudFileIndices = []
-            cloudError = nil
-            cloudDiagnosis = nil
+            invalidateCloudAndTorrentResults()
         }
     }
     @Published var cloudFileSearch: String = ""
@@ -127,7 +130,7 @@ final class AppModel: ObservableObject {
             invalidateTelegramResults()
         }
     }
-    @Published var tgKeywordFilter: String = ""
+    @Published var tgKeywordFilter = ""
     @Published var tgScanResult: TelegramScanResult?
     @Published var selectedTgIndices: Set<Int> = []
     @Published var cloudError: String?
@@ -172,9 +175,10 @@ final class AppModel: ObservableObject {
     private var gdriveAuthTask: Task<Void, Never>?
     private var qrLineContinuation: AsyncStream<String>.Continuation?
     private var qrRequestID: UInt64 = 0
+    private var historyRequestID: UInt64 = 0
     private var doctorRequestID: UInt64 = 0
-    private var cloudRequestID: UInt64 = 0
-    private var tgRequestID: UInt64 = 0
+    @Published private var pickerTask: Task<Void, Never>?
+    var isInboxBusy: Bool { isBusy || pickerTask != nil }
     private var lastCLIPathOverride: String = ""
     private var pendingAuthRetryTaskID: String?
     private var isSeedingSample: Bool = false
@@ -220,7 +224,7 @@ final class AppModel: ObservableObject {
     }
 
     private func invalidateCloudAndTorrentResults() {
-        cloudRequestID &+= 1
+        cancelPicker()
         cloudTree = nil
         selectedCloudFileIndices = []
         expandedCloudFolders = []
@@ -231,7 +235,7 @@ final class AppModel: ObservableObject {
     }
 
     private func invalidateTelegramResults() {
-        tgRequestID &+= 1
+        cancelPicker()
         tgScanResult = nil
         selectedTgIndices = []
         cloudError = nil
@@ -311,13 +315,36 @@ final class AppModel: ObservableObject {
     }
 
     private func handleURLInputDidChange() {
+        let previous = inspectSession.currentURL
         inspectSession.setURL(urlInput)
-        inspectError = nil
+        if previous != inspectSession.currentURL || (previewTask != nil && InspectSessionState.previewURL(in: urlInput) == nil) {
+            previewTask?.cancel()
+            previewTask = nil
+            previewLoading = false
+            previewFailed = false
+            if previous == inspectSession.currentURL { inspectSession.clearInspection() }
+        }
+        guard !isSeedingSample else { return }
+        if detectedInputLink != nil { telegramMode = false }
+        let picker = inboxPicker
+        let target = currentNormalizedURL
+        let share = picker == .pan || picker == .torrent ? target : ""
+        if cloudInputURL != share {
+            cloudInputURL = share
+            cloudFileSearch = ""
+        }
+        cloudPasscode = detectedInputLink?.passcode ?? ""
+        let telegram = picker == .telegram ? LinkDetector.telegramTarget(target) : ""
+        if tgTargetInput != telegram {
+            tgTargetInput = telegram
+            tgKeywordFilter = ""
+        }
     }
 
-    func clearBoundInspection() {
-        inspectSession.clearInspection()
-        inspectError = nil
+    func enterInboxText(_ text: String) {
+        urlInput = text
+        guard !isHeadlessCapture, let id = inspectSession.beginAutomaticPreview(for: text) else { return }
+        schedulePreview(id: id, debounce: true)
     }
 
     var badgeCount: Int {
@@ -343,7 +370,9 @@ final class AppModel: ObservableObject {
     }
 
     var filteredLibraryEntries: [HistoryEntry] {
-        let base = state.filteredHistory(query: libraryQuery, site: librarySiteFilter, folder: libraryFolderFilter)
+        var library = state
+        if let searchResults { library.replaceHistory(searchResults) }
+        let base = library.filteredHistory(query: searchResults == nil ? libraryQuery : "", site: librarySiteFilter, folder: libraryFolderFilter)
         switch librarySortOrder {
         case .newest:
             return base
@@ -355,11 +384,11 @@ final class AppModel: ObservableObject {
     }
 
     var availableLibrarySites: [String] {
-        Array(Set(state.history.map(\.site).filter { !$0.isEmpty })).sorted()
+        Array(Set((searchResults ?? state.history).map(\.site).filter { !$0.isEmpty })).sorted()
     }
 
     var availableLibraryFolders: [String] {
-        Array(Set(state.history.map(\.folder).filter { !$0.isEmpty })).sorted()
+        Array(Set((searchResults ?? state.history).map(\.folder).filter { !$0.isEmpty })).sorted()
     }
 
     // MARK: - Lifecycle & Settings
@@ -371,9 +400,15 @@ final class AppModel: ObservableObject {
 
     func openWorkspace(section: WorkspaceSection? = nil) {
         if let section {
+            showMCP = false
             workspaceSection = section
         }
         onOpenWorkspaceWindow?()
+    }
+
+    func openWorkspace(route: WorkspaceRoute) {
+        openWorkspace(section: route.section)
+        showMCP = route.showMCP
     }
 
     func refreshCLIResolution() {
@@ -447,9 +482,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func applyPendingClipboardLink() {
+    func applyPendingClipboardLink(inWorkspace: Bool = false) {
         guard let pending = state.pendingClipboardLink else { return }
-        urlInput = pending.url
+        if inWorkspace { enterInboxText(pending.url) } else { urlInput = pending.url }
         if let code = pending.passcode {
             cloudPasscode = code
         }
@@ -459,11 +494,15 @@ final class AppModel: ObservableObject {
     func pasteFromClipboard() {
         let text = NSPasteboard.general.string(forType: .string) ?? ""
         if let detected = LinkDetector.detect(in: text) {
-            urlInput = detected.url
+            if InspectSessionState.previewURL(in: text) != nil {
+                enterInboxText(detected.url)
+            } else {
+                urlInput = detected.url
+            }
             if let code = detected.passcode {
                 cloudPasscode = code
             }
-            statusBanner = "\(detected.site)"
+            statusBanner = detected.localizedSiteName(lang: lang)
         } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             urlInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -490,7 +529,8 @@ final class AppModel: ObservableObject {
 
     // MARK: - Drag & Drop (.torrent, QR PNG/JPG, URLs)
 
-    func handleDrop(providers: [NSItemProvider]) -> Bool {
+    func handleDrop(providers: [NSItemProvider], inWorkspace: Bool = false) -> Bool {
+        let previewSingleDrop = inWorkspace && providers.count == 1
         var accepted = false
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
@@ -522,7 +562,11 @@ final class AppModel: ObservableObject {
                     }
                     guard let url = resolvedURL else { return }
                     Task { @MainActor [weak self] in
-                        self?.urlInput = url.absoluteString
+                        if previewSingleDrop {
+                            self?.enterInboxText(url.absoluteString)
+                        } else {
+                            self?.urlInput = url.absoluteString
+                        }
                     }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
@@ -538,7 +582,9 @@ final class AppModel: ObservableObject {
                     }
                     guard let text else { return }
                     Task { @MainActor [weak self] in
-                        if let detected = LinkDetector.detect(in: text) {
+                        if previewSingleDrop {
+                            self?.enterInboxText(text)
+                        } else if let detected = LinkDetector.detect(in: text) {
                             self?.urlInput = detected.url
                         } else {
                             self?.urlInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -554,9 +600,8 @@ final class AppModel: ObservableObject {
         let ext = fileURL.pathExtension.lowercased()
         if ext == "torrent" {
             urlInput = fileURL.path
-            cloudInputURL = fileURL.path
-            cloudSubTab = .torrent
-            await inspectTorrent(target: fileURL.path)
+            openWorkspace(section: .inbox)
+            inspectPicker()
             return
         }
         if ["png", "jpg", "jpeg", "webp", "heic"].contains(ext) {
@@ -574,14 +619,10 @@ final class AppModel: ObservableObject {
         let targetRaw = currentNormalizedURL
         guard !targetRaw.isEmpty, canStartQuickSave else { return }
 
-        if let detected = detectedInputLink {
-            if detected.kind == .torrentFile {
-                cloudInputURL = detected.url
-                cloudSubTab = .torrent
-                openWorkspace(section: .cloud)
-                Task { await inspectTorrent(target: detected.url) }
-                return
-            }
+        if inboxPicker != nil {
+            openWorkspace(section: .inbox)
+            if detectedInputLink?.kind == .torrentFile { inspectPicker() }
+            return
         }
 
         var effectiveOptions = options
@@ -608,7 +649,7 @@ final class AppModel: ObservableObject {
                     options: effectiveOptions,
                     defaultFolderPath: state.settings.defaultFolderPath
                 )
-                runDedicatedTransfer(
+                let queued = runDedicatedTransfer(
                     url: targetRaw,
                     title: "\(collection.title) (\(selected.count))",
                     site: detectedInputLink?.site ?? collection.site,
@@ -618,6 +659,7 @@ final class AppModel: ObservableObject {
                     scopeSummary: lang.isChinese ? "合集 \(selected.count) 集" : "\(selected.count) episodes",
                     proxyOverride: effectiveOptions.proxy
                 )
+                if queued { urlInput = "" }
             } catch {
                 statusBanner = error.localizedDescription
             }
@@ -662,6 +704,8 @@ final class AppModel: ObservableObject {
             scopeSummary: scopeSummary,
             proxyOverride: effectiveOptions.proxy
         )
+        // The queued task keeps the link and its options for retry.
+        urlInput = ""
         activeDiagnosis = nil
         activeDiagnosisTaskTitle = nil
         statusBanner = nil
@@ -683,10 +727,11 @@ final class AppModel: ObservableObject {
                 }
                 guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 if result.exitCode == 0 {
-                    self.state.completeTask(taskID: taskItem.id)
+                    let title = taskItem.title == taskItem.url ? JSONParsers.completedTitle(result.stdout) : nil
+                    self.state.completeTask(taskID: taskItem.id, title: title)
                     Notifier.notify(
                         title: "LinkGet",
-                        body: taskItem.title,
+                        body: title ?? taskItem.title,
                         enabled: self.state.settings.notificationsEnabled,
                         playSound: self.state.settings.completionSoundEnabled,
                         soundName: self.state.settings.soundName
@@ -757,107 +802,142 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func runInspect(openWorkspaceOnComplete: Bool = false) async {
-        inspectSession.setURL(urlInput)
-        let targetRaw = currentNormalizedURL
-        guard !targetRaw.isEmpty else { return }
-        if openWorkspaceOnComplete {
-            openWorkspace(section: .inbox)
-        }
-        inspectError = nil
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
-            activeDiagnosisTaskTitle = nil
-            return
-        }
-        let reqID = inspectSession.beginInspect()
-        do {
-            let args = try CommandBuilder.buildInspectArguments(url: targetRaw)
-            isBusy = true
-            defer { isBusy = false }
-            let result = try await runner.run(
-                executable: executable,
-                arguments: args,
-                proxyOverride: state.settings.proxyOverride
-            )
-            guard reqID == inspectSession.requestID, currentNormalizedURL == targetRaw else { return }
+    private func cancelPicker() {
+        pickerTask?.cancel()
+        pickerTask = nil
+    }
 
-            let parsedSummary = try? JSONParsers.parseInspectJSON(result.stdout)
-            let isRejectedCollection = parsedSummary?.isCollectionHint == true
-
-            if result.exitCode != 0 && !isRejectedCollection {
-                let rawErr = result.stderr.isEmpty ? "Inspect exited with code \(result.exitCode)" : result.stderr
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: rawErr, url: targetRaw, lang: lang)
-                activeDiagnosisTaskTitle = nil
+    func inspectPicker() {
+        guard !isInboxBusy, let picker = inboxPicker else { return }
+        let target = (picker == .telegram ? tgTargetInput : cloudInputURL).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        let passcode = cloudPasscode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let proxy = state.settings.proxyOverride
+        let override = state.settings.cliPathOverride
+        let filter = tgMediaFilter
+        cloudError = nil
+        cloudDiagnosis = nil
+        pickerTask = Task {
+            // Invalidation releases the old task immediately. Its completion
+            // must never unlock a newer picker or publish an old diagnosis.
+            defer { if !Task.isCancelled { pickerTask = nil } }
+            let binary = await Task.detached { CLIRunner.resolveBinary(overridePath: override) }.value
+            guard !Task.isCancelled else { return }
+            guard let binary else {
+                cloudDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
                 return
             }
-
-            guard let summary = parsedSummary else {
-                let rawErr = result.stderr.isEmpty ? "Invalid inspect response" : result.stderr
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: rawErr, url: targetRaw, lang: lang)
-                activeDiagnosisTaskTitle = nil
-                return
-            }
-
-            // Apply initial inspect summary through the tested InspectSessionState
-            let applied = inspectSession.applyInspectResult(
-                summary,
-                forURL: targetRaw,
-                requestID: reqID,
-                manualQualityPreset: options.quality
-            )
-            guard applied else { return }
-
-            // Automatically query `linkget list --json` for collections / playlists / multi-P URLs
-            if summary.shouldFetchCollection(forURL: targetRaw) {
-                do {
-                    let listArgs = try CommandBuilder.buildCollectionListArguments(url: targetRaw)
-                    let listResult = try await runner.run(
-                        executable: executable,
-                        arguments: listArgs,
-                        proxyOverride: state.settings.proxyOverride
-                    )
-                    guard reqID == inspectSession.requestID, currentNormalizedURL == targetRaw else { return }
-
-                    if listResult.exitCode == 0,
-                       let collection = try? JSONParsers.parseCollectionJSON(listResult.stdout),
-                       !collection.episodes.isEmpty {
-                        _ = inspectSession.mergeCollection(collection, forURL: targetRaw, requestID: reqID)
-                        inspectError = nil
-                    } else {
-                        let rawErr = listResult.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let detail = rawErr.isEmpty
-                            ? (lang.isChinese ? "未能加载合集分集列表，请检查链接或账号权限。" : "Could not load collection episodes. Check the link or sign-in status.")
-                            : LinkDetector.redactSensitive(rawErr)
-                        inspectError = detail
-                        if isRejectedCollection {
-                            activeDiagnosis = ErrorDiagnoser.diagnose(rawError: rawErr.isEmpty ? detail : rawErr, url: targetRaw, lang: lang)
-                            activeDiagnosisTaskTitle = nil
-                            return
-                        }
-                    }
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard reqID == inspectSession.requestID, currentNormalizedURL == targetRaw else { return }
-                    let detail = LinkDetector.redactSensitive(error.localizedDescription)
-                    inspectError = detail
-                    if isRejectedCollection {
-                        activeDiagnosis = ErrorDiagnoser.diagnose(rawError: detail, url: targetRaw, lang: lang)
-                        activeDiagnosisTaskTitle = nil
-                        return
-                    }
+            do {
+                let args: [String]
+                switch picker {
+                case .pan:
+                    args = try CommandBuilder.buildPanListArguments(url: target, passcode: passcode)
+                case .torrent:
+                    let kind = LinkDetector.detect(in: target)?.kind
+                    let remote = ["http", "https"].contains(URLComponents(string: target)?.scheme?.lowercased() ?? "")
+                    args = try CommandBuilder.buildTorrentInspectArguments(
+                        target: target, fetchRemote: remote || kind == .magnet || kind == .thunder)
+                case .telegram:
+                    args = try CommandBuilder.buildTelegramScanArguments(target: target, mediaType: filter, proxy: proxy)
                 }
+                let result = try await runner.run(executable: binary, arguments: args, proxyOverride: proxy,
+                                                  interruptOnCancel: true)
+                guard !Task.isCancelled else { return }
+                guard result.exitCode == 0 else {
+                    let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                    cloudDiagnosis = ErrorDiagnoser.diagnose(rawError: message, url: target, lang: lang)
+                    if picker == .pan { handlePotentialSessionExpiry(rawError: message, url: target) }
+                    return
+                }
+                switch picker {
+                case .pan:
+                    let tree = try JSONParsers.parsePanListJSON(result.stdout, sourceURL: target, sourcePasscode: passcode)
+                    cloudTree = tree
+                    selectedCloudFileIndices = tree.selectableIndices
+                case .torrent:
+                    let torrent = try JSONParsers.parseTorrentInspectJSON(result.stdout)
+                    torrentResult = torrent
+                    selectedTorrentIndices = Set(torrent.files.compactMap(\.selectIndex))
+                case .telegram:
+                    let scan = try JSONParsers.parseTelegramScanJSON(result.stdout)
+                    tgScanResult = scan
+                    selectedTgIndices = Set(scan.items.map(\.index))
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                cloudDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: target, lang: lang)
             }
+        }
+    }
 
-            activeDiagnosis = nil
-            activeDiagnosisTaskTitle = nil
-        } catch is CancellationError {
+    func runInspect() {
+        guard !isHeadlessCapture, !currentNormalizedURL.isEmpty else { return }
+        if inboxPicker != nil {
+            inspectPicker()
             return
+        }
+        guard !previewLoading else { return }
+        schedulePreview(id: inspectSession.beginInspect(), debounce: false)
+    }
+
+    var visiblePreview: InspectSummary? {
+        inspectedURL == currentNormalizedURL ? inspectSummary : nil
+    }
+
+    func schedulePreview(id: UInt64, debounce: Bool) {
+        previewTask?.cancel()
+        previewFailed = false
+        previewLoading = true
+        let target = inspectSession.currentURL
+        previewTask = Task { [weak self] in
+            if debounce {
+                do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            }
+            guard let self, !Task.isCancelled, self.inspectSession.requestID == id else { return }
+            let success = await self.loadPreview(target: target, id: id)
+            guard !Task.isCancelled, self.inspectSession.requestID == id else { return }
+            self.previewTask = nil
+            self.previewLoading = false
+            self.previewFailed = !success
+        }
+    }
+
+    /// True once this request put a preview on screen, even if its episode list then fails.
+    private func loadPreview(target: String, id: UInt64) async -> Bool {
+        var shown = false
+        let override = state.settings.cliPathOverride
+        let binary = await Task.detached { CLIRunner.resolveBinary(overridePath: override) }.value
+        guard let binary, !Task.isCancelled, id == inspectSession.requestID else { return false }
+        let proxy = state.settings.proxyOverride
+        do {
+            let result = try await runner.run(executable: binary,
+                                              arguments: CommandBuilder.buildInspectArguments(url: target),
+                                              proxyOverride: proxy)
+            guard !Task.isCancelled, id == inspectSession.requestID else { return false }
+            let summary = try JSONParsers.parseInspectJSON(result.stdout)
+            guard result.exitCode == 0 || summary.isCollectionHint,
+                  !["failed", "login_required", "missing_tool"].contains(summary.probeStatus) else { return false }
+
+            // A rejected playlist has no usable preview until list succeeds.
+            if !summary.isCollectionHint || summary.collection != nil {
+                guard inspectSession.applyInspectResult(summary, forURL: target, requestID: id,
+                                                       manualQualityPreset: options.quality) else { return false }
+                shown = true
+            }
+            guard summary.shouldFetchCollection(forURL: target) else { return true }
+            let list = try await runner.run(executable: binary,
+                                            arguments: CommandBuilder.buildCollectionListArguments(url: target),
+                                            proxyOverride: proxy)
+            guard !Task.isCancelled, id == inspectSession.requestID, list.exitCode == 0 else { return shown }
+            let collection = try JSONParsers.parseCollectionJSON(list.stdout)
+            guard !collection.episodes.isEmpty else { return shown }
+            if !inspectSession.isBound {
+                inspectSession.applyInspectResult(summary, forURL: target, requestID: id,
+                                                  manualQualityPreset: options.quality)
+            }
+            return inspectSession.mergeCollection(collection, forURL: target, requestID: id) || shown
         } catch {
-            guard reqID == inspectSession.requestID else { return }
-            activeDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetRaw, lang: lang)
-            activeDiagnosisTaskTitle = nil
+            return shown
         }
     }
 
@@ -911,147 +991,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Cloud / BT / TG Actions
 
-    func parseCloudShare() async {
-        let targetURL = cloudInputURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetPasscode = cloudPasscode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !targetURL.isEmpty else { return }
-        cloudError = nil
-        cloudDiagnosis = nil
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
-            cloudDiagnosis = card
-            activeDiagnosis = card
-            return
-        }
-        cloudRequestID &+= 1
-        let reqID = cloudRequestID
-        do {
-            let args = try CommandBuilder.buildPanListArguments(
-                url: targetURL,
-                passcode: targetPasscode,
-                keyword: cloudFileSearch
-            )
-            isBusy = true
-            defer { isBusy = false }
-            let result = try await runner.run(executable: executable, arguments: args, proxyOverride: state.settings.proxyOverride)
-            guard reqID == cloudRequestID else { return }
-            guard result.exitCode == 0 else {
-                let rawErr = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
-                let card = ErrorDiagnoser.diagnose(rawError: rawErr, url: targetURL, lang: lang)
-                cloudDiagnosis = card
-                cloudError = card.plainReason
-                activeDiagnosis = card
-                handlePotentialSessionExpiry(rawError: rawErr, url: targetURL)
-                return
-            }
-            let parsed = try JSONParsers.parsePanListJSON(result.stdout, sourceURL: targetURL, sourcePasscode: targetPasscode)
-            guard reqID == cloudRequestID else { return }
-            cloudTree = parsed
-            selectedCloudFileIndices = parsed.selectableIndices
-            cloudError = nil
-            cloudDiagnosis = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard reqID == cloudRequestID else { return }
-            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetURL, lang: lang)
-            cloudDiagnosis = card
-            cloudError = LinkDetector.redactSensitive(error.localizedDescription)
-            activeDiagnosis = card
-        }
-    }
-
-    func inspectTorrent(target: String) async {
-        let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanTarget.isEmpty else { return }
-        cloudError = nil
-        cloudDiagnosis = nil
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
-            cloudDiagnosis = card
-            return
-        }
-        cloudRequestID &+= 1
-        let reqID = cloudRequestID
-        do {
-            let args = try CommandBuilder.buildTorrentInspectArguments(target: cleanTarget)
-            isBusy = true
-            defer { isBusy = false }
-            let result = try await runner.run(executable: executable, arguments: args)
-            guard reqID == cloudRequestID else { return }
-            guard result.exitCode == 0 else {
-                let rawErr = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
-                let card = ErrorDiagnoser.diagnose(rawError: rawErr, url: cleanTarget, lang: lang)
-                cloudDiagnosis = card
-                cloudError = card.plainReason
-                activeDiagnosis = card
-                return
-            }
-            let parsed = try JSONParsers.parseTorrentInspectJSON(result.stdout)
-            guard reqID == cloudRequestID else { return }
-            torrentResult = parsed
-            selectedTorrentIndices = Set(parsed.files.compactMap(\.selectIndex))
-            cloudError = nil
-            cloudDiagnosis = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard reqID == cloudRequestID else { return }
-            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: cleanTarget, lang: lang)
-            cloudDiagnosis = card
-            cloudError = LinkDetector.redactSensitive(error.localizedDescription)
-            activeDiagnosis = card
-        }
-    }
-
-    func scanTelegramChannel() async {
-        let target = tgTargetInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { return }
-        cloudError = nil
-        cloudDiagnosis = nil
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
-            cloudDiagnosis = card
-            return
-        }
-        tgRequestID &+= 1
-        let reqID = tgRequestID
-        do {
-            let args = try CommandBuilder.buildTelegramScanArguments(
-                target: target,
-                mediaType: tgMediaFilter,
-                keyword: tgKeywordFilter,
-                proxy: state.settings.proxyOverride
-            )
-            isBusy = true
-            defer { isBusy = false }
-            let result = try await runner.run(executable: executable, arguments: args, proxyOverride: state.settings.proxyOverride)
-            guard reqID == tgRequestID else { return }
-            guard result.exitCode == 0 else {
-                let rawErr = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
-                let card = ErrorDiagnoser.diagnose(rawError: rawErr, url: target, lang: lang)
-                cloudDiagnosis = card
-                cloudError = card.plainReason
-                activeDiagnosis = card
-                return
-            }
-            let parsed = try JSONParsers.parseTelegramScanJSON(result.stdout)
-            guard reqID == tgRequestID else { return }
-            tgScanResult = parsed
-            selectedTgIndices = Set(parsed.items.map(\.index))
-            cloudError = nil
-            cloudDiagnosis = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard reqID == tgRequestID else { return }
-            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: target, lang: lang)
-            cloudDiagnosis = card
-            cloudError = LinkDetector.redactSensitive(error.localizedDescription)
-            activeDiagnosis = card
-        }
-    }
-
+    @discardableResult
     private func runDedicatedTransfer(
         url: String,
         title: String,
@@ -1061,14 +1001,13 @@ final class AppModel: ObservableObject {
         destinationLabel: String = "",
         scopeSummary: String = "",
         proxyOverride: String? = nil
-    ) {
+    ) -> Bool {
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             activeDiagnosis = card
             activeDiagnosisTaskTitle = title
-            cloudDiagnosis = card
             statusBanner = CLIRunnerError.binaryNotFound.localizedDescription
-            return
+            return false
         }
         let effectiveProxy = proxyOverride ?? state.settings.proxyOverride
         let taskItem = state.enqueueTask(
@@ -1104,10 +1043,11 @@ final class AppModel: ObservableObject {
                 }
                 guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 if result.exitCode == 0 {
-                    self.state.completeTask(taskID: taskItem.id)
+                    let title = taskItem.title == taskItem.url ? JSONParsers.completedTitle(result.stdout) : nil
+                    self.state.completeTask(taskID: taskItem.id, outputPath: JSONParsers.completedFilePath(result.stdout), title: title)
                     Notifier.notify(
                         title: "LinkGet",
-                        body: taskItem.title,
+                        body: title ?? taskItem.title,
                         enabled: self.state.settings.notificationsEnabled,
                         playSound: self.state.settings.completionSoundEnabled,
                         soundName: self.state.settings.soundName
@@ -1118,8 +1058,6 @@ final class AppModel: ObservableObject {
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: url, lang: self.lang)
                     self.activeDiagnosis = card
                     self.activeDiagnosisTaskTitle = taskItem.title
-                    self.cloudDiagnosis = card
-                    self.cloudError = card.plainReason
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
                     self.handlePotentialSessionExpiry(rawError: message, url: url)
                 }
@@ -1130,11 +1068,10 @@ final class AppModel: ObservableObject {
                 let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: url, lang: self.lang)
                 self.activeDiagnosis = card
                 self.activeDiagnosisTaskTitle = taskItem.title
-                self.cloudDiagnosis = card
-                self.cloudError = LinkDetector.redactSensitive(error.localizedDescription)
                 self.state.failTask(taskID: taskItem.id, error: error.localizedDescription, diagnosisCode: card.code)
             }
         }
+        return true
     }
 
     func toggleCloudFileSelection(_ file: CloudFileEntry) {
@@ -1339,7 +1276,7 @@ final class AppModel: ObservableObject {
         do {
             let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildWeixinBrowserLoginArguments())
             if result.exitCode == 0 {
-                updateAccount(key: "weixin", state: .connected, label: lang.isChinese ? "微信视频号 · 已授权" : "WeChat · Active")
+                updateAccount(key: "weixin", state: .connected, label: lang.isChinese ? "视频号 · 已授权" : "WeChat · Active")
                 statusBanner = t(.accountConnected)
                 await refreshAccountsStatus()
                 retryPendingAuthTaskIfAny()
@@ -1358,7 +1295,7 @@ final class AppModel: ObservableObject {
         }
         isBusy = true
         authActivityBanner = lang.isChinese
-            ? "正在打开 PikPak 登录授权，请在弹出的页面完成登录后返回 LinkGet…"
+            ? "请在弹出的页面登录 PikPak，然后返回 LinkGet…"
             : "Opening PikPak account sign-in; complete authorization and return to LinkGet…"
         defer {
             isBusy = false
@@ -1927,9 +1864,10 @@ final class AppModel: ObservableObject {
 
     func revealInFinder(path: String?) {
         guard let path, !path.isEmpty else { return }
-        let fileURL = URL(fileURLWithPath: path)
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+        Task {
+            if let file = await Task.detached(operation: { existingFile(path) }).value {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            }
         }
     }
 
@@ -1961,7 +1899,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func chooseDestinationFolder() {
+    @discardableResult
+    func chooseDestinationFolder() -> Bool {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -1970,7 +1909,9 @@ final class AppModel: ObservableObject {
             options.folderPath = url.path
             state.settings.defaultFolderPath = url.path
             saveSettings()
+            return true
         }
+        return false
     }
 
     func chooseGDriveClientJSON() {
@@ -1983,22 +1924,27 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func refreshHistory() async {
+    func refreshHistory(search: Bool = false) async {
+        guard !isHeadlessCapture else { return }
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
         do {
+            historyRequestID &+= 1
+            let request = historyRequestID
+            let query = search ? libraryQuery : ""
             let args = try CommandBuilder.buildHistoryArguments(
-                query: libraryQuery,
-                site: librarySiteFilter,
-                folder: libraryFolderFilter,
+                query: query,
                 limit: 80
             )
             let result = try await runner.run(executable: executable, arguments: args)
             if result.exitCode == 0 {
-                let entries = try JSONParsers.parseHistoryJSON(result.stdout)
-                state.replaceHistory(entries)
-                if selectedHistoryID == nil || !entries.contains(where: { $0.id == selectedHistoryID }) {
-                    selectedHistoryID = entries.first?.id
+                let entries = try await Task.detached { try JSONParsers.parseHistoryJSON(result.stdout) }.value
+                guard request == historyRequestID else { return }
+                if query.isEmpty {
+                    state.replaceHistory(entries)
+                } else if query == libraryQuery {
+                    searchResults = entries
                 }
+                selectedHistoryID = selectedHistoryEntry?.id
             }
         } catch {
             // Retain existing local list on transient errors
@@ -2071,7 +2017,7 @@ final class AppModel: ObservableObject {
     func commandPaletteItems(matching query: String) -> [PaletteItem] {
         var items: [PaletteItem] = []
 
-        // Navigation (compact single-line rows with ⌘1-⌘6 shortcuts)
+        // Navigation (compact single-line rows with ⌘1-⌘4 shortcuts)
         for (idx, section) in WorkspaceSection.allCases.enumerated() {
             items.append(PaletteItem(
                 id: "nav-\(section.rawValue)",
@@ -2087,6 +2033,15 @@ final class AppModel: ObservableObject {
             ))
         }
 
+        items.append(PaletteItem(
+            id: "nav-mcp", group: .paletteGroupActions, title: t(.navMCP),
+            subtitle: t(.navSettings), symbol: "cpu", shortcut: nil,
+            action: { [weak self] in
+                if let route = WorkspaceRoute("mcp") { self?.openWorkspace(route: route) }
+                self?.isCommandPaletteOpen = false
+            }
+        ))
+
         // Quick Actions
         items.append(PaletteItem(
             id: "act-qr",
@@ -2096,6 +2051,7 @@ final class AppModel: ObservableObject {
             symbol: "qrcode.viewfinder",
             shortcut: nil,
             action: { [weak self] in
+                self?.openWorkspace(section: .inbox)
                 self?.isCommandPaletteOpen = false
                 Task { await self?.scanClipboardQR() }
             }
@@ -2206,10 +2162,13 @@ final class AppModel: ObservableObject {
                 id: "hist-\(entry.id)",
                 group: .paletteGroupHistory,
                 title: entry.title,
-                subtitle: "\(entry.site) · \(entry.folder.isEmpty ? entry.mediaType : entry.folder)",
+                subtitle: [entry.site, entry.folder].filter { !$0.isEmpty }.map { LinkDetector.localizedSiteName($0, lang: lang) }.joined(separator: " · "),
                 symbol: "clock.arrow.circlepath",
                 shortcut: nil,
                 action: { [weak self] in
+                    self?.libraryQuery = ""
+                    self?.libraryFolderFilter = ""
+                    self?.librarySiteFilter = ""
                     self?.selectedHistoryID = entry.id
                     self?.openWorkspace(section: .library)
                     self?.isCommandPaletteOpen = false
@@ -2229,13 +2188,28 @@ final class AppModel: ObservableObject {
         qrCountdownTimer?.invalidate()
         qrTask?.cancel()
         hotkeyManager.unregister()
+        previewTask?.cancel()
+        cancelPicker()
         runner.cancelAll()
         NSApplication.shared.terminate(nil)
     }
 
     // MARK: - Realistic Deterministic Sample Fixtures (Driven by Real CLI JSON Parsers)
 
-    static func makeSample(lang: ResolvedLanguage, theme: AppThemeMode) -> AppModel {
+    func seedPicker(_ picker: InboxPicker) {
+        guard isHeadlessCapture else { return }
+        isSeedingSample = true
+        defer { isSeedingSample = false }
+        state.clearPendingClipboard()
+        state.clearFinishedTasks()
+        switch picker {
+        case .pan: urlInput = cloudInputURL
+        case .torrent: urlInput = "magnet:?xt=urn:btih:" + (torrentResult?.infoHash ?? "")
+        case .telegram: urlInput = tgTargetInput
+        }
+    }
+
+    static func makeSample(lang: ResolvedLanguage, theme: AppThemeMode, articleFile: URL? = nil) -> AppModel {
         let model = AppModel(isHeadlessCapture: true)
         model.isSeedingSample = true
         defer { model.isSeedingSample = false }
@@ -2251,7 +2225,7 @@ final class AppModel: ObservableObject {
 
         let samplePrimaryURL = zh
             ? "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"
-            : "https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PLcraft2026&index=2"
+            : "https://youtu.be/LocalCraft2?list=PLcraft&index=2"
         let sampleSite = zh ? "Bilibili" : "YouTube"
         model.urlInput = samplePrimaryURL
         if zh {
@@ -2345,7 +2319,7 @@ final class AppModel: ObservableObject {
             DownloadTaskItem(
                 id: "t-run-1",
                 url: samplePrimaryURL,
-                title: zh ? "02. 本地优先状态同步与持久化实践 (4K HDR)" : "02. Local-First State & Persistence (4K HDR)",
+                title: zh ? "02. 本地数据同步与持久化" : "02. Local State & Sync",
                 site: sampleSite,
                 mode: .video,
                 status: .running,
@@ -2358,25 +2332,9 @@ final class AppModel: ObservableObject {
                 scopeSummary: "4K UHD"
             ),
             DownloadTaskItem(
-                id: "t-done-1",
-                url: "https://x.com/systems_weekly/status/1899123456",
-                title: zh ? "X 长文归档：为什么本地优先软件更能穿越周期" : "X Article: Why Local-First Software Endures",
-                site: "X",
-                mode: .article,
-                status: .completed,
-                progress: 1.0,
-                speedText: "",
-                etaText: "",
-                sizeText: "4.2 MB",
-                outputPath: "~/Downloads/LinkGet/x-article.md",
-                replayArguments: ["--article", "--photos", "--", "https://x.com/systems_weekly/status/1899123456"],
-                destinationLabel: zh ? "Apple 照片" : "Apple Photos",
-                scopeSummary: zh ? "文章" : "Article"
-            ),
-            DownloadTaskItem(
                 id: "t-fail-1",
                 url: zh ? "https://weixin.qq.com/sph/AbCdEf987654" : "https://www.instagram.com/p/C9localFirstDemo/",
-                title: zh ? "微信视频号：独立开发者访谈实录" : "Instagram Carousel: Studio Setup & Shots",
+                title: zh ? "独立开发者访谈实录" : "Inside the Studio",
                 site: zh ? "WeChat Channels" : "Instagram",
                 mode: zh ? .video : .photo,
                 status: .failed,
@@ -2387,35 +2345,51 @@ final class AppModel: ObservableObject {
                 destinationLabel: zh ? "Apple 照片" : "Apple Photos",
                 scopeSummary: zh ? "最高画质" : "Best"
             ),
+            DownloadTaskItem(
+                id: "t-done-1",
+                url: zh ? "https://mp.weixin.qq.com/s/local_notes" : "https://x.com/systems_weekly/status/19001234",
+                title: zh ? "本地优先架构笔记" : "Local-First Notes",
+                site: zh ? "WeChat" : "X",
+                mode: .article,
+                status: .completed,
+                progress: 1.0,
+                speedText: "",
+                etaText: "",
+                sizeText: "4.2 MB",
+                outputPath: articleFile?.path,
+                replayArguments: ["--article", "--photos", "--", "https://x.com/systems_weekly/status/1899123456"],
+                destinationLabel: zh ? "Apple 照片" : "Apple Photos",
+                scopeSummary: zh ? "文章" : "Article"
+            ),
         ])
 
         // 2. Real Python `history --json` fixture (realistic editorial/tech content, zero self-referential copy)
         let articleMD = zh
-            ? "# 本地优先软件的三个原则\\n\\n当个人资料只存在云端订阅里时，账号变动可能让积累失效。**本地优先架构**让文件始终留在你自己的硬盘上。\\n\\n- **零延迟检索**：本地全文索引毫秒级响应，断网同样可用\\n- **开放格式**：标准 Markdown 与原画质媒体，零平台绑定"
-            : "# Local-First Software Principles\\n\\nWhen archives live behind a cloud login, policy shifts can lock out years of notes. **Local-first tooling** keeps files on your disk.\\n\\n- **Instant offline search**: full-text queries stay fast without internet\\n- **Open formats**: plain Markdown & original media with zero lock-in"
-        let articleSummary = zh
-            ? "要点提炼：原文件优先落盘，配合标准 Markdown 与本地全文索引，断网也可高效检索复盘。"
-            : "Takeaway: persist originals on disk with portable Markdown and instant offline search."
+            ? "# 三个原则\\n\\n资料只存在云端时，账号变动就可能让人失去多年的笔记。把文件留在自己的硬盘上，就能随时打开。\\n\\n- 先写入本机，再同步到云端。\\n- 优先使用开放格式。\\n- 断网时也能搜索全文。"
+            : "# Three principles\\n\\nA change to a cloud account can lock you out of years of notes. Local files stay within reach.\\n\\n- Save first, then sync.\\n- Choose open formats.\\n- Keep search available offline."
+        let articleSummary = zh ? "原文件保存在本机，断网也能查阅。" : "Save originals locally for offline reading."
 
+        let localPaths = articleFile.map { [$0.path] } ?? []
+        let pathsJSON = (try? JSONEncoder().encode(localPaths)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         let historyFixture = """
         {
           "schema_version": "1",
           "ok": true,
           "command": "history",
-          "count": 4,
+          "count": 6,
           "items": [
             {
               "id": 101,
-              "canonical_url": "https://x.com/systems_weekly/status/19001234",
-              "site": "X",
+              "canonical_url": "\(zh ? "https://mp.weixin.qq.com/s/local_notes" : "https://x.com/systems_weekly/status/19001234")",
+              "site": "\(zh ? "WeChat" : "X")",
               "media_type": "article",
-              "effective_title": "\(zh ? "本地优先软件架构笔记：离线存储、开放格式与数据所有权" : "Local-First Software Notes: Offline Storage & Data Ownership")",
-              "author": "@systems_weekly",
+              "effective_title": "\(zh ? "本地优先架构笔记" : "Local-First Notes")",
+              "author": "\(zh ? "工程手记" : "@systems_weekly")",
               "status": "completed",
               "folder_name": "\(zh ? "技术研究" : "Engineering")",
-              "local_paths": ["~/Downloads/LinkGet/articles/local-first-notes.md"],
+              "local_paths": \(pathsJSON),
               "filesize_bytes": 4390000,
-              "quality_summary": "\(zh ? "离线图文 · 6 图" : "Offline Article · 6 Images")",
+              "quality_summary": "\(zh ? "离线图文" : "Article")",
               "downloaded_at": "2026-12-20 22:14",
               "metadata": {
                 "preview_markdown": "\(articleMD)",
@@ -2424,17 +2398,17 @@ final class AppModel: ObservableObject {
             },
             {
               "id": 102,
-              "canonical_url": "https://www.youtube.com/watch?v=swift_concurrency_2026",
-              "site": "YouTube",
+              "canonical_url": "\(zh ? "https://www.bilibili.com/video/BV1swift2026" : "https://www.youtube.com/watch?v=swift_concurrency_2026")",
+              "site": "\(sampleSite)",
               "media_type": "read",
-              "effective_title": "\(zh ? "【AI 阅读】WWDC 演讲：高性能并发与低功耗后台调度" : "[AI Read] WWDC Talk: High-Performance Concurrency & Power")",
-              "author": "Apple Developer",
+              "effective_title": "\(zh ? "高性能并发与低功耗调度" : "Concurrency and Power")",
+              "author": "\(zh ? "开发者讲堂" : "Developer Sessions")",
               "status": "completed",
               "folder_name": "\(zh ? "技术研究" : "Engineering")",
-              "local_paths": ["~/Downloads/LinkGet/reads/concurrency-notes.md"],
+              "local_paths": [],
               "duration_seconds": 1845,
               "filesize_bytes": 18400000,
-              "quality_summary": "\(zh ? "转写 · 12 帧" : "Transcript · 12 Frames")",
+              "quality_summary": "\(zh ? "含转写" : "Transcript")",
               "downloaded_at": "2026-12-20 19:40",
               "metadata": {
                 "transcript_summary": "\(zh ? "[00:02:14] 避免在主线程阻塞读取子进程管道。\\n[00:11:30] 使用结构化并发配合任务取消处理器及时回收子进程。\\n[00:24:05] 降低后台定时器频率以减少电池唤醒。" : "[00:02:14] Avoid blocking the main thread on pipe reads.\\n[00:11:30] Pair structured concurrency with cancellation handlers.\\n[00:24:05] Coalesce background timers to minimize wakeups.")"
@@ -2442,34 +2416,46 @@ final class AppModel: ObservableObject {
             },
             {
               "id": 103,
-              "canonical_url": "https://www.bilibili.com/video/BV1craft2026",
-              "site": "Bilibili",
+              "canonical_url": "\(zh ? "https://www.bilibili.com/video/BV1craft2026" : "https://vimeo.com/12026100")",
+              "site": "\(zh ? "Bilibili" : "Vimeo")",
               "media_type": "video",
-              "effective_title": "\(zh ? "胶片调色与杜比视界工作流实拍 4K 60fps" : "Film Grading & Dolby Vision Workflow 4K 60fps")",
+              "effective_title": "\(zh ? "胶片调色与杜比视界实拍" : "Film Grading in HDR")",
               "author": "\(zh ? "光影工坊" : "Cinema Craft")",
               "status": "completed",
               "folder_name": "\(zh ? "影像素材" : "Media Archive")",
-              "local_paths": ["~/Downloads/LinkGet/cinema-4k.mp4"],
+              "local_paths": [],
               "duration_seconds": 612,
               "filesize_bytes": 342100000,
-              "quality_summary": "4K HEVC · HDR",
+              "quality_summary": "4K HDR",
               "downloaded_at": "2026-12-19 16:05",
               "metadata": {}
             },
             {
-              "id": 104,
-              "canonical_url": "https://mp.weixin.qq.com/s/edge_ai_2026",
-              "site": "WeChat",
+              "id": 104, "canonical_url": "\(samplePrimaryURL)", "site": "\(sampleSite)",
+              "media_type": "video", "effective_title": "\(zh ? "本地优先桌面应用实战" : "Building Local Apps")",
+              "author": "\(inspectAuthor)", "quality_summary": "4K HDR", "duration_seconds": 1122,
+              "downloaded_at": "2026-12-12 15:00", "filesize_bytes": 412800000
+            },
+            {
+              "id": 106, "canonical_url": "\(zh ? "https://weixin.qq.com/sph/IndieDemo" : "https://www.instagram.com/p/IndieDemo/")",
+              "site": "\(zh ? "WeChat Channels" : "Instagram")",
+              "media_type": "video", "effective_title": "\(zh ? "独立开发者访谈实录" : "An Indie Developer’s Day")",
+              "duration_seconds": 2530, "downloaded_at": "2026-12-11 14:00"
+            },
+            {
+              "id": 107,
+              "canonical_url": "\(zh ? "https://mp.weixin.qq.com/s/edge_ai_2026" : "https://x.com/terminalweekly/article/20261210")",
+              "site": "\(zh ? "WeChat" : "X")",
               "media_type": "article",
-              "effective_title": "\(zh ? "端侧语音转写与多模态摘要的工程落地复盘" : "Shipping On-Device Whisper ASR & Multimodal Summaries")",
+              "effective_title": "\(zh ? "端侧语音转写复盘" : "Offline Transcription")",
               "author": "\(zh ? "终端前沿" : "Terminal Weekly")",
               "status": "completed",
               "folder_name": "\(zh ? "技术研究" : "Engineering")",
-              "local_paths": ["~/Downloads/LinkGet/wechat/edge-ai.md"],
+              "local_paths": [],
               "filesize_bytes": 2890000,
               "quality_summary": "\(zh ? "离线包" : "Offline Bundle")",
-              "downloaded_at": "2026-12-18 11:22",
-              "metadata": {}
+              "downloaded_at": "2026-12-10 11:22",
+              "metadata": {"summary":"\(zh ? "先在手机上转写，再校对时间轴。" : "Transcribe on device, then check timing.")"}
             }
           ]
         }
@@ -2481,22 +2467,23 @@ final class AppModel: ObservableObject {
         }
 
         // 3. Real Python `pan ls --json` fixture (0-based Go indices, omits `url` in JSON -> preserved via `sourceURL`)
-        model.cloudInputURL = "https://pan.baidu.com/s/1LinearDesignDemo"
-        model.cloudPasscode = "lg26"
+        model.cloudInputURL = zh ? "https://pan.baidu.com/s/1LinearDesignDemo" : "https://mega.nz/folder/StudioDemo"
+        model.cloudPasscode = zh ? "lg26" : ""
+        let sampleFolder = zh ? "/正片" : "/Film"
         let panFixture = """
         {
           "schema_version": "1",
           "ok": true,
           "command": "pan ls",
-          "provider": "baidu",
+          "provider": "\(zh ? "baidu" : "mega")",
           "share_id": "1LinearDesignDemo",
-          "title": "\(zh ? "2026 纪录片母带与无损配乐包" : "2026 Documentary Masters & Lossless Audio")",
+          "title": "\(zh ? "2026 纪录片母带与无损配乐包" : "Documentary Masters")",
           "count": 4,
           "items": [
-            {"index": 0, "select_index": 1, "name": "01-Keynote-4K-Master.mp4", "path": "/Videos/01-Keynote-4K-Master.mp4", "is_dir": false, "size": 1480000000, "modified_at": "2026-12-19"},
-            {"index": 1, "select_index": 2, "name": "02-Production-Notes.pdf", "path": "/Docs/02-Production-Notes.pdf", "is_dir": false, "size": 24600000, "modified_at": "2026-12-18"},
-            {"index": 2, "select_index": 3, "name": "03-Original-Score-FLAC.zip", "path": "/Audio/03-Original-Score-FLAC.zip", "is_dir": false, "size": 318400000, "modified_at": "2026-12-15"},
-            {"index": 3, "name": "04-Project-Stems", "path": "/Stems/04-Project-Stems", "is_dir": true, "size": 0, "modified_at": "2026-12-12"}
+            {"index": 0, "name": "\(zh ? "正片" : "Film")", "path": "\(sampleFolder)", "is_dir": true},
+            {"index": 1, "select_index": 1, "name": "\(zh ? "纪录片母带.mp4" : "Documentary Master.mp4")", "path": "\(sampleFolder)/Master.mp4", "size": 1480000000},
+            {"index": 2, "select_index": 2, "name": "\(zh ? "制作手记.pdf" : "Production Notes.pdf")", "path": "/Notes.pdf", "size": 24600000},
+            {"index": 3, "select_index": 3, "name": "\(zh ? "原声配乐.zip" : "Original Score.zip")", "path": "/Score.zip", "size": 318400000}
           ]
         }
         """.data(using: .utf8)!
@@ -2509,18 +2496,19 @@ final class AppModel: ObservableObject {
             model.cloudTree = parsedPan
         }
         model.selectedCloudFileIndices = [1, 2]
+        model.expandedCloudFolders = [sampleFolder]
 
         model.torrentResult = TorrentInspectResult(
-            name: "Blender.Open.Movie.4K.HDR.Lossless.Archive",
+            name: zh ? "山间日记 · 4K 原片与配乐" : "Mountain Journal · 4K Masters",
             infoHash: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b",
             isPrivate: true,
             noSeedEnforced: true,
             totalBytes: 2_890_400_000,
             files: [
-                TorrentFileEntry(index: 1, path: "Movie/Charge_4K_HDR_60fps.mkv", sizeBytes: 2_640_000_000),
-                TorrentFileEntry(index: 2, path: "Subtitles/zh-Hans.srt", sizeBytes: 142_000),
-                TorrentFileEntry(index: 3, path: "Subtitles/en.srt", sizeBytes: 128_000),
-                TorrentFileEntry(index: 4, path: "Soundtrack/Original_Score.flac", sizeBytes: 250_130_000),
+                TorrentFileEntry(index: 1, path: zh ? "正片/山间日记_4K.mkv" : "Film/Mountain_Journal_4K.mkv", sizeBytes: 2_640_000_000),
+                TorrentFileEntry(index: 2, path: zh ? "字幕/简体中文.srt" : "Subtitles/English.srt", sizeBytes: 142_000),
+                TorrentFileEntry(index: 3, path: zh ? "字幕/英文.srt" : "Subtitles/French.srt", sizeBytes: 128_000),
+                TorrentFileEntry(index: 4, path: zh ? "配乐/电影原声.flac" : "Soundtrack/Original_Score.flac", sizeBytes: 250_130_000),
             ]
         )
         model.selectedTorrentIndices = [1, 2]
@@ -2531,9 +2519,9 @@ final class AppModel: ObservableObject {
             dialogKind: "channel",
             privateDMRefused: true,
             items: [
-                TelegramMediaItem(index: 1, fileName: "macOS_Concurrency_60fps.mp4", kind: "video", sizeBytes: 86_400_000, durationText: "04:18", caption: "Structured task cancellation demo", dateText: "2026-12-20"),
-                TelegramMediaItem(index: 2, fileName: "Podcast_Ep42_LocalFirst.m4a", kind: "audio", sizeBytes: 42_100_000, durationText: "38:12", caption: "Local-first software architecture", dateText: "2026-12-19"),
-                TelegramMediaItem(index: 3, fileName: "FFmpeg_Codec_CheatSheet.pdf", kind: "document", sizeBytes: 6_800_000, durationText: "", caption: "HEVC / AV1 encoding guide", dateText: "2026-12-18"),
+                TelegramMediaItem(index: 1, fileName: zh ? "并发编程.mp4" : "macOS_Concurrency_60fps.mp4", kind: "video", sizeBytes: 86_400_000, durationText: "04:18", caption: zh ? "结构化并发中的任务取消" : "Structured task cancellation demo", dateText: "2026-12-20"),
+                TelegramMediaItem(index: 2, fileName: zh ? "播客_第42期.m4a" : "Podcast_Ep42_LocalFirst.m4a", kind: "audio", sizeBytes: 42_100_000, durationText: "38:12", caption: zh ? "本地优先软件架构" : "Local-first software architecture", dateText: "2026-12-19"),
+                TelegramMediaItem(index: 3, fileName: zh ? "视频编解码速查表.pdf" : "FFmpeg_Codec_CheatSheet.pdf", kind: "document", sizeBytes: 6_800_000, durationText: "", caption: zh ? "HEVC 与 AV1 编码指南" : "HEVC / AV1 encoding guide", dateText: "2026-12-18"),
             ]
         )
         model.selectedTgIndices = [1, 3]

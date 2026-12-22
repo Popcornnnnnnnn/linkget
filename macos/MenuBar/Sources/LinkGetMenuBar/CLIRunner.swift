@@ -129,12 +129,20 @@ private final class CancellableProcessBox: @unchecked Sendable {
         return true
     }
 
-    func cancel() {
+    func cancel(interrupt: Bool = false) {
         lock.lock()
         cancelled = true
         let active = process
         lock.unlock()
-        if let active, active.isRunning {
+        guard let active, active.isRunning else { return }
+        if interrupt {
+            // SIGINT lets Python unwind its PanClient context and reap the
+            // separate Go process group, even while an RPC is blocked.
+            active.interrupt()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 9) { [weak active] in
+                if let active, active.isRunning { active.terminate() }
+            }
+        } else {
             active.terminate()
         }
     }
@@ -308,6 +316,7 @@ final class CLIRunner: @unchecked Sendable {
         arguments: [String],
         taskID: String? = nil,
         proxyOverride: String = "",
+        interruptOnCancel: Bool = false,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> CLIExecutionResult {
         try await execute(
@@ -315,6 +324,7 @@ final class CLIRunner: @unchecked Sendable {
             arguments: arguments,
             taskID: taskID,
             proxyOverride: proxyOverride,
+            interruptOnCancel: interruptOnCancel,
             onLine: onLine,
             onStdoutLine: nil
         )
@@ -425,6 +435,7 @@ final class CLIRunner: @unchecked Sendable {
         arguments: [String],
         taskID: String?,
         proxyOverride: String,
+        interruptOnCancel: Bool = false,
         onLine: (@Sendable (String) -> Void)?,
         onStdoutLine: (@Sendable (String) -> Void)?
     ) async throws -> CLIExecutionResult {
@@ -538,7 +549,7 @@ final class CLIRunner: @unchecked Sendable {
                 }
             }
         } onCancel: {
-            processBox.cancel()
+            processBox.cancel(interrupt: interruptOnCancel)
             if let taskID {
                 self.cancel(taskID: taskID)
             }

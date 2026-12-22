@@ -85,10 +85,50 @@ def open_library_db() -> library_db.LibraryDB:
     return library_db.LibraryDB(library_db_path())
 
 
+def capture_library_cover(files, records, find_tool) -> bytes | None:
+    """Read one verified staged asset. Never seek into Photos or follow playlists."""
+    try:
+        source = next(iter(files))
+        if source.is_symlink() or not source.is_file() or source.stat().st_size < 32:
+            return None
+        suffix = source.suffix.lower()
+        video = suffix in {".mp4", ".mov", ".m4v"}
+        # Pin single-image demuxers. image2 interprets filenames as sequences,
+        # and a relative filename containing ':' could look like a protocol.
+        image_format = {".jpg": "jpeg_pipe", ".jpeg": "jpeg_pipe", ".png": "png_pipe",
+                        ".webp": "webp_pipe", ".tif": "tiff_pipe", ".tiff": "tiff_pipe",
+                        ".gif": "gif"}.get(suffix)
+        demuxer = ["-f", image_format] if image_format else []
+        try:
+            duration = float(records[0].get("duration") or 0) if video and records else 0
+        except (TypeError, ValueError):
+            duration = 0
+        seek = ["-ss", str(min(30, duration * 0.25))] if duration > 0 else []
+        filters = "scale='min(640,iw)':'min(640,ih)':force_original_aspect_ratio=decrease"
+        if video:
+            # Skip black leaders even if the extractor provided no duration.
+            filters += ",blackframe=amount=0,metadata=mode=select:key=lavfi.blackframe.pblack:value=95:function=less,thumbnail=8"
+        result = subprocess.run(
+            [find_tool("ffmpeg"), "-nostdin", "-v", "error", "-threads", "2",
+             "-protocol_whitelist", "file", "-format_whitelist",
+             "mov,mp4,m4a,3gp,3g2,mj2,jpeg_pipe,png_pipe,webp_pipe,tiff_pipe,gif",
+             *seek, *demuxer, "-i", str(source.absolute()), "-map", "0:v:0", "-frames:v", "1",
+             "-vf", filters, "-map_metadata", "-1", "-c:v", "mjpeg", "-q:v", "4",
+             "-f", "image2pipe", "pipe:1"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1.2, check=True,
+        )
+        if result.stdout.startswith(b"\xff\xd8") and result.stdout.endswith(b"\xff\xd9"):
+            return result.stdout
+    except Exception:
+        pass
+    return None
+
+
 def record_download_best_effort(
     canonical_url: str,
     *,
     local_paths=(),
+    cover: bytes | None = None,
     media_id: str | None = None,
     site: str = "",
     media_type: str = "video",
@@ -105,7 +145,7 @@ def record_download_best_effort(
     try:
         db = open_library_db()
         try:
-            db.record_download(
+            item = db.record_download(
                 canonical_url,
                 local_paths=list(local_paths),
                 media_id=media_id,
@@ -118,6 +158,8 @@ def record_download_best_effort(
                 quality_summary=quality_summary,
                 status=status_value,
             )
+            if cover:
+                db.store_cover(item, cover)
         finally:
             db.close()
     except Exception:
@@ -350,6 +392,7 @@ def cmd_record(argv: list[str], cli_mod) -> int:
         record_download_best_effort(
             args.url,
             local_paths=[result.output_path],
+            cover=capture_library_cover([result.output_path], [{"duration": result.duration_seconds}], lambda _: ffmpeg_bin),
             site=site or (parsed.hostname or "live"),
             media_type="video",
             title=result.output_path.stem,

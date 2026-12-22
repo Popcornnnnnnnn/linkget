@@ -364,3 +364,41 @@ func TestJSONRPCAllSevenProvidersDispatch(t *testing.T) {
 	}
 }
 
+func TestRemoteTorrentInspectionRequiresOptIn(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/album.torrent?version=2" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, "d4:infod6:lengthi1e4:name5:a.txt12:piece lengthi16384e6:pieces20:012345678901234567897:privatei1eee")
+	}))
+	defer remote.Close()
+	for _, fetch := range []bool{false, true} {
+		params, _ := json.Marshal(parseShareParams{Input: remote.URL + "/album.torrent?version=2", FetchRemote: fetch})
+		response := (&server{}).handleParseShare(rpcRequest{Method: "parse_share", Params: params})
+		if response.Error != nil {
+			t.Fatal(response.Error)
+		}
+		raw, _ := json.Marshal(response.Result)
+		var result struct {
+			Torrent struct {
+				Private bool
+				Files   []struct{ Path string }
+			}
+			Policy struct {
+				NoUpload bool `json:"no_upload"`
+				AllowDHT bool `json:"allow_dht"`
+			}
+		}
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		if fetch {
+			if len(result.Torrent.Files) != 1 || result.Torrent.Files[0].Path != "a.txt" || !result.Torrent.Private || result.Policy.AllowDHT || !result.Policy.NoUpload {
+				t.Fatalf("missing private torrent metadata: %s", raw)
+			}
+		} else if len(result.Torrent.Files) != 0 {
+			t.Fatal("fetched without opt-in")
+		}
+	}
+}

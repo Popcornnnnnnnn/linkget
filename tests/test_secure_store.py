@@ -158,11 +158,15 @@ class SecureStoreTests(unittest.TestCase):
                     pass
 
     def test_macos_keychain_provider_with_mock_runner_never_puts_secret_in_argv(self):
+        keychain = tempfile.NamedTemporaryFile(prefix="fake keychain ")
+        self.addCleanup(keychain.close)
         saved_hex: list[str] = []
         calls: list[tuple[list[str], str | None]] = []
 
         def fake_runner(args, *, input=None, capture_output=True, text=True, timeout=None, check=False):
             calls.append((list(args), input))
+            if "default-keychain" in args:
+                return subprocess.CompletedProcess(args, 0, stdout=f'    "{keychain.name}"\n', stderr="")
             if "find-generic-password" in args:
                 if not saved_hex:
                     return subprocess.CompletedProcess(args, 44, stdout="", stderr="could not be found")
@@ -189,6 +193,35 @@ class SecureStoreTests(unittest.TestCase):
         saved_hex[-1] = "not-valid-hex!"
         with self.assertRaises(KeychainError):
             provider.load_key()
+
+    def test_missing_default_keychain_never_finds_or_adds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for status, output in [(1, ""), (0, ""), (0, '"relative"'), (0, f'"{tmp}/missing"'), (0, f'"{tmp}"')]:
+                def unavailable(args, **kwargs):
+                    self.assertEqual(args[1:], ["default-keychain", "-d", "user"])
+                    return subprocess.CompletedProcess(args, status, stdout=output, stderr="")
+
+                provider = MacOSKeychainProvider(runner=unavailable)
+                with self.subTest(status=status, output=output):
+                    with self.assertRaises(KeychainError):
+                        provider.get_or_create_key()
+                    with self.assertRaises(KeychainError):
+                        provider.store_key(bytes(KEY_BYTES))
+
+    def test_keychain_disappears_between_find_and_add(self):
+        with tempfile.NamedTemporaryFile() as keychain:
+            probes = []
+            def runner(args, **kwargs):
+                if "default-keychain" in args:
+                    probes.append(True)
+                    path = keychain.name if len(probes) == 1 else ""
+                    return subprocess.CompletedProcess(args, 0, stdout=path, stderr="")
+                self.assertIn("find-generic-password", args)
+                return subprocess.CompletedProcess(args, 44, stdout="", stderr="")
+
+            with self.assertRaises(KeychainError):
+                MacOSKeychainProvider(runner=runner).get_or_create_key()
+            self.assertEqual(len(probes), 2)
 
     def test_rejects_path_traversal_secret_names(self):
         with tempfile.TemporaryDirectory() as tmp:

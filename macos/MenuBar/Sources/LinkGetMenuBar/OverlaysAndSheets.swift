@@ -290,7 +290,7 @@ struct CommandPaletteCardView: View {
                         .padding(.vertical, 6)
                     }
                     .scrollIndicators(.never)
-                    .frame(maxHeight: 356)
+                    .frame(maxHeight: 362)
                     .onChange(of: selectedIndex) { newIdx in
                         guard items.indices.contains(newIdx) else { return }
                         withAnimation(.easeOut(duration: 0.12)) {
@@ -828,7 +828,7 @@ struct OnboardingOverlay: View {
             HStack(spacing: 10) {
                 optionalPlatformCard(
                     symbol: "play.rectangle.on.rectangle",
-                    title: model.lang.isChinese ? "微信视频号" : "WeChat Channels",
+                    title: model.lang.isChinese ? "视频号" : "WeChat Channels",
                     desc: model.lang.isChinese ? "微信扫码一次即可保存" : "One-time QR for Channels",
                     actionLabel: model.t(.weixinZeroF12Action),
                     isConnected: isPlatformConnected(["weixin"])
@@ -849,7 +849,7 @@ struct OnboardingOverlay: View {
                 optionalPlatformCard(
                     symbol: "cloud",
                     title: model.lang.isChinese ? "网盘分享" : "Cloud Drives",
-                    desc: model.lang.isChinese ? "百度、夸克等目录直连" : "Browse Baidu, Quark & more",
+                    desc: model.lang.isChinese ? "百度网盘、夸克网盘等" : "Baidu Pan, Quark Pan & more",
                     actionLabel: model.t(.setupWizardAction),
                     isConnected: isPlatformConnected(["baidu", "quark", "pan123"])
                 ) {
@@ -891,6 +891,7 @@ struct OnboardingOverlay: View {
         VStack(alignment: .leading, spacing: 8) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .medium))
+                .frame(height: 18)
                 .foregroundStyle(isConnected ? palette.greenText : palette.accentText)
             Text(title)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -1073,9 +1074,9 @@ struct QRLoginSheetView: View {
     private var platformScanTip: String {
         switch session.platformKey.lowercased() {
         case "bilibili":
-            return lang.isChinese ? "打开手机 B站 App → 扫一扫完成登录" : "Scan with the Bilibili mobile app"
+            return lang.isChinese ? "打开手机上的 B站 App → 扫一扫完成登录" : "Scan with the Bilibili mobile app"
         case "baidu":
-            return lang.isChinese ? "打开手机百度网盘 App → 扫一扫" : "Scan with the Baidu Netdisk app"
+            return lang.isChinese ? "打开手机百度网盘 App → 扫一扫" : "Scan with the Baidu Pan app"
         case "quark":
             return lang.isChinese ? "打开手机夸克 App → 扫一扫" : "Scan with the Quark mobile app"
         case "pan123":

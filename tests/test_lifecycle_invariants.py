@@ -5,6 +5,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 from subprocess import CompletedProcess
 import tempfile
 import threading
@@ -16,6 +18,7 @@ from linkget import (
     accounts,
     batch,
     cli,
+    commands_wave2,
     content,
     destinations,
     jobs,
@@ -143,32 +146,55 @@ class LifecycleInvariantTests(unittest.TestCase):
         self.assertFalse(staged.exists())
 
     def test_import_photos_direct_keeps_shared_original_referenced_by_active_task(self):
-        payload = b"concurrent shared original"
+        payload = b"concurrent shared original" * 4
+        if shutil.which("ffmpeg"):
+            payload = subprocess.check_output(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
+                                                "-i", "color=red:size=32x32", "-frames:v", "1",
+                                                "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"])
         library = self.root / "Photos.photoslibrary"
         managed = library / "originals/9/90FA4F22-C80E-43F2-A2AF-FE5BA03A989E.jpg"
         managed.parent.mkdir(parents=True)
         source = self.root / "dl/same.jpg"
         source.parent.mkdir()
         source.write_bytes(payload)
+        unique = source.with_name("unique.jpg")
+        unique.write_bytes(b"unique")
+        second = library / "originals/A/A1FB5033-D91F-4403-B3B0-0F6CB14B09AF.jpg"
+        second.parent.mkdir()
+        other_id = "B2CC6144-E02A-4514-C4C1-107DC25C10B0/L0/001"
 
         task_a = jobs.Journal.create(["https://www.pixiv.net/artworks/10"], argparse.Namespace())
         task_b = jobs.Journal.create(["https://www.pixiv.net/artworks/20"], argparse.Namespace())
 
         def osascript_a(command, **kwargs):
-            retained = Path(command[-1])
+            retained = Path(command[-2])
             # Simulate Task B recording a receipt referencing the exact same staged original
             # while Task A is inside osascript.
-            task_b.update(1, receipt={"files": [{"path": str(retained), "sha256": jobs.digest(retained)}], "staged": [], "identifiers": [self.identifier_b]})
+            task_b.update(1, receipt={"files": [{"path": str(retained), "sha256": jobs.digest(retained)}], "staged": [], "identifiers": [other_id]})
             managed.write_bytes(retained.read_bytes())
-            return CompletedProcess(command, 0, "1:0:1\n" + self.identifier_a, "")
+            second.write_bytes(Path(command[-1]).read_bytes())
+            return CompletedProcess(command, 0, f"2:0:1:2\n{self.identifier_a}\t{self.identifier_b}", "")
 
         with jobs.item(task_a, 1), patch.object(destinations.subprocess, "run", side_effect=osascript_a), \
                 patch.object(photos, "library_directory", return_value=library):
-            saved, skipped = destinations.import_photos([source], False, None, photos.retain_originals, photos.verify_library_copies)
-        self.assertEqual((saved, skipped), ([source], 0))
+            saved, skipped = destinations.import_photos([source, unique], False, None, photos.retain_originals, photos.verify_library_copies)
+        self.assertEqual((saved, skipped), ([source, unique], 0))
         staged_files = list(photos.originals_directory().iterdir())
         self.assertEqual(len(staged_files), 1)
         self.assertEqual(staged_files[0].read_bytes(), payload)
+        # Import returned while B still holds the shared original. Reading
+        # the download stage for a cover must preserve both files and receipts.
+        def receipts():
+            return [jobs.Journal.load(j.identifier).data["items"][0]["receipt"] for j in (task_a, task_b)]
+        before = receipts()
+        cover = commands_wave2.capture_library_cover(saved, [], shutil.which)
+        if shutil.which("ffmpeg"):
+            self.assertTrue(cover)
+        self.assertEqual(source.read_bytes(), payload)
+        self.assertEqual(staged_files[0].read_bytes(), payload)
+        self.assertEqual(managed.read_bytes(), payload)
+        self.assertEqual(unique.read_bytes(), b"unique")
+        self.assertEqual(receipts(), before)
 
     def test_corrupt_other_journal_fails_closed_and_keeps_staged_original(self):
         payload = b"fail closed bytes"

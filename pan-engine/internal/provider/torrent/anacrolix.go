@@ -230,9 +230,37 @@ func metaInfoFromAnacrolix(t *atorrent.Torrent, sourceKind, decodedFrom string, 
 	}, nil
 }
 
+// checkTorrentRedirect lets mirrors redirect over TLS (archive.org does) but never
+// downgrades to HTTP or reaches a local service other than the one the user entered.
+// Hostnames are not resolved: fake-IP proxies map public names to private ranges.
+func checkTorrentRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) > 5 {
+		return errors.New("torrent: too many redirects")
+	}
+	previous := via[len(via)-1].URL
+	if req.URL.Scheme != "https" && (req.URL.Scheme != "http" || previous.Scheme == "https") {
+		return errors.New("torrent: refused redirect to an insecure address")
+	}
+	host := strings.TrimSuffix(strings.ToLower(req.URL.Hostname()), ".")
+	local := host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		local = !ip.IsGlobalUnicast() || ip.IsPrivate()
+	}
+	if local && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+		return errors.New("torrent: refused redirect to a local address")
+	}
+	return nil
+}
+
 func fetchRemoteTorrentBytes(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	if client.CheckRedirect == nil {
+		guarded := *client
+		guarded.CheckRedirect = checkTorrentRedirect
+		client = &guarded
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {

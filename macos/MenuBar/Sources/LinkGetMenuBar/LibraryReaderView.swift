@@ -1,226 +1,46 @@
 import LinkGetMenuBarCore
 import SwiftUI
 
-struct LibraryReaderView: View {
-    @Environment(\.lgPalette) private var palette
-    @Environment(\.displayScale) private var displayScale
+struct LibraryToolbar: View {
     @ObservedObject var model: AppModel
-    @FocusState private var isSearchFocused: Bool
-
-    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
-
-    private var isLibraryTrulyEmpty: Bool {
-        model.state.history.isEmpty
-            && model.libraryQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && model.libraryFolderFilter.isEmpty
-            && model.librarySiteFilter.isEmpty
-    }
+    @FocusState private var searching: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Aligned top bar with header, List/Grid toggle, search, folder chips & sort selector
-            VStack(alignment: .leading, spacing: 12) {
-                WorkspacePageHeader(
-                    title: model.t(.navLibrary),
-                    subtitle: model.t(.librarySubtitle)
-                ) {
-                    if !isLibraryTrulyEmpty {
-                        LinearSegmentedControl(
-                            options: [
-                                LinearSegmentedOption(value: false, title: model.t(.libraryViewList), symbol: "list.bullet"),
-                                LinearSegmentedOption(value: true, title: model.t(.libraryViewGrid), symbol: "square.grid.2x2"),
-                            ],
-                            selection: $model.libraryGridMode,
-                            compact: true
-                        )
-                    }
-                }
-
-                if !isLibraryTrulyEmpty {
-                    HStack(spacing: 8) {
-                        // Instant search input (high-contrast LinearTextField)
-                        HStack(spacing: 7) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 12))
-                                .foregroundStyle(palette.textSecondary)
-                            LinearTextField(
-                                placeholder: model.t(.librarySearchPlaceholder),
-                                text: $model.libraryQuery,
-                                font: .system(size: 12.5),
-                                onSubmit: { Task { await model.refreshHistory() } }
-                            )
-                            .focused($isSearchFocused)
-                            if !model.libraryQuery.isEmpty {
-                                Button {
-                                    model.libraryQuery = ""
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(palette.textTertiary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6.5)
-                        .frame(minWidth: 210, maxWidth: 280)
-                        .background(palette.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                .strokeBorder(
-                                    isSearchFocused ? palette.accentRing : palette.secondaryControlBorder,
-                                    lineWidth: isSearchFocused ? 1.5 : (palette.isDark ? hairline : 1.0)
-                                )
-                        )
-
-                        // Folder filter chips
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                filterChip(title: model.t(.libraryAllFolders), active: model.libraryFolderFilter.isEmpty) {
-                                    model.libraryFolderFilter = ""
-                                }
-                                ForEach(model.availableLibraryFolders, id: \.self) { folder in
-                                    filterChip(title: folder, active: model.libraryFolderFilter == folder) {
-                                        model.libraryFolderFilter = folder
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        // Right-side sort selector
-                        Menu {
-                            ForEach(LibrarySortOrder.allCases) { order in
-                                Button(sortLabel(order)) {
-                                    model.librarySortOrder = order
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "arrow.up.arrow.down")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(palette.textSecondary)
-                                Text(sortLabel(model.librarySortOrder))
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(palette.textPrimary)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(palette.textSecondary)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(palette.secondaryControlFill)
-                            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                    .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? hairline : 1.0)
-                            )
-                            .shadow(color: palette.isDark ? .clear : Color.black.opacity(0.04), radius: 2, y: 1)
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                    }
-                }
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 22)
-            .padding(.bottom, 14)
-
-            LinearHairlineDivider()
-
-            // Collapse 2-column split cleanly when truly empty OR when filter returns 0 matches (NEVER duplicate empty state!)
-            if isLibraryTrulyEmpty {
-                VStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                        .fill(palette.surface)
-                        .frame(width: 48, height: 48)
-                        .overlay(
-                            Image(systemName: "books.vertical")
-                                .font(.system(size: 20, weight: .light))
-                                .foregroundStyle(palette.textSecondary)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                                .strokeBorder(palette.border, lineWidth: hairline)
-                        )
-
-                    VStack(spacing: 4) {
-                        Text(model.t(.libraryEmptyTitle))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(palette.textPrimary)
-                        Text(model.t(.libraryEmptySubtitle))
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.textSecondary)
-                            .multilineTextAlignment(.center)
-                    }
-
-                    Button {
-                        model.workspaceSection = .inbox
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "tray.and.arrow.down")
-                                .font(.system(size: 11))
-                            Text(model.t(.libraryGoToInbox))
-                        }
-                    }
-                    .buttonStyle(LinearGhostButtonStyle())
-                    .padding(.top, 4)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(32)
-            } else if model.filteredLibraryEntries.isEmpty {
-                VStack(spacing: 10) {
-                    LinearEmptyState(symbol: "magnifyingglass", message: model.t(.libraryEmpty))
-                    Button(model.t(.clearAction)) {
-                        model.libraryQuery = ""
-                        model.libraryFolderFilter = ""
-                        model.librarySiteFilter = ""
-                    }
-                    .buttonStyle(LinearGhostButtonStyle(compact: true))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(32)
-            } else {
-                // Split view: List/Grid + Rich Markdown Inspector & Reader
-                HStack(spacing: 0) {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        if model.libraryGridMode {
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                                ForEach(model.filteredLibraryEntries) { entry in
-                                    coverCard(entry)
-                                }
-                            }
-                            .padding(16)
-                        } else {
-                            LazyVStack(spacing: 8) {
-                                ForEach(model.filteredLibraryEntries) { entry in
-                                    listRow(entry)
-                                }
-                            }
-                            .padding(16)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-
-                    LinearHairlineDivider(vertical: true)
-
-                    inspectorPane
-                        .frame(width: 332)
-                        .background(palette.surface)
-                }
-            }
-        }
-        .background(palette.canvas)
-        .task {
-            await model.refreshHistory()
-        }
+        HStack(spacing: 10) {
+            Menu {
+                Picker(model.t(.libraryAllFolders), selection: $model.libraryFolderFilter) {
+                    Text(model.t(.libraryAllFolders)).tag("")
+                    ForEach(model.availableLibraryFolders, id: \.self) { Text(site($0)).tag($0) }
+                }.pickerStyle(.inline)
+                Divider()
+                Picker(model.t(.libraryAllSites), selection: $model.librarySiteFilter) {
+                    Text(model.t(.libraryAllSites)).tag("")
+                    ForEach(model.availableLibrarySites, id: \.self) { Text(site($0)).tag($0) }
+                }.pickerStyle(.inline)
+            } label: {
+                let filter = model.libraryFolderFilter.isEmpty ? model.librarySiteFilter : model.libraryFolderFilter
+                Text(filter.isEmpty ? model.t(.libraryAllFolders) : site(filter))
+                .lineLimit(1)
+            }.frame(maxWidth: 128).fixedSize(horizontal: true, vertical: false)
+            Menu {
+                Picker(model.t(.sortNewest), selection: $model.librarySortOrder) {
+                    ForEach(LibrarySortOrder.allCases) { Text(sortLabel($0)).tag($0) }
+                }.pickerStyle(.inline)
+            } label: { Text(sortLabel(model.librarySortOrder)) }.fixedSize()
+            Picker(model.t(.navLibrary), selection: $model.libraryGridMode) {
+                Image(systemName: "square.grid.2x2").accessibilityLabel(model.t(.libraryViewGrid)).tag(true)
+                Image(systemName: "list.bullet").accessibilityLabel(model.t(.libraryViewList)).tag(false)
+            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            WorkspaceField(placeholder: model.t(.searchShortcut), text: $model.libraryQuery,
+                           clearLabel: model.t(.clearAction),
+                           onSubmit: { Task { await model.refreshHistory(search: true) } })
+                .frame(width: 138)
+                .focused($searching)
+                .background(Button("") { searching = true }.keyboardShortcut("f").opacity(0).frame(width: 0, height: 0))
+        }.menuStyle(.borderlessButton).font(.system(size: 12))
     }
 
+    private func site(_ name: String) -> String { LinkDetector.localizedSiteName(name, lang: model.lang) }
     private func sortLabel(_ order: LibrarySortOrder) -> String {
         switch order {
         case .newest: return model.t(.sortNewest)
@@ -228,284 +48,167 @@ struct LibraryReaderView: View {
         case .title: return model.t(.sortTitle)
         }
     }
+}
 
-    private func filterChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? palette.accentText : palette.textSecondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(active ? palette.accentSoft : palette.surface))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(active ? palette.accent.opacity(0.38) : palette.border, lineWidth: hairline)
-                )
-                .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
+struct LibraryReaderView: View {
+    @Environment(\.lgPalette) private var palette
+    @ObservedObject var model: AppModel
+    @State private var preview: URL?
+
+    private var groups: [(label: String, items: [HistoryEntry])] {
+        let items = model.filteredLibraryEntries
+        guard model.librarySortOrder == .newest else { return [("", items)] }
+        let calendar = Calendar.current
+        let now = model.isHeadlessCapture ? Date(timeIntervalSince1970: 1797768000) : Date()
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let cutoff = calendar.date(byAdding: .day, value: -6, to: now) ?? now
+        let recent = formatter.string(from: cutoff)
+        return [(model.t(.lastSevenDays), items.filter { $0.createdAt >= recent }),
+                (model.t(.earlier), items.filter { $0.createdAt < recent })].filter { !$0.1.isEmpty }
     }
 
-    private func listRow(_ entry: HistoryEntry) -> some View {
-        let selected = model.selectedHistoryEntry?.id == entry.id
-        let tileColors = mediaTileStyle(entry.mediaType)
-        return Button {
-            model.selectedHistoryID = entry.id
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .fill(tileColors.bg)
-                    .frame(width: 34, height: 34)
-                    .overlay(
-                        Image(systemName: mediaSymbol(entry.mediaType))
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(tileColors.fg)
-                    )
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.title)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(palette.textPrimary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-
-                    // Single composed line prevents double `...` truncation
-                    composedRowSubtitle(entry)
-                        .font(.system(size: 11))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+    var body: some View {
+        Group {
+            if let selected = model.selectedHistoryEntry {
+                HStack(spacing: 0) {
+                    browser(selected)
+                    LinearHairlineDivider(vertical: true)
+                    inspector(selected).frame(width: 265).id(selected.id)
                 }
-
-                Spacer(minLength: 6)
-
-                VStack(alignment: .trailing, spacing: 3) {
-                    if let bytes = entry.filesizeBytes {
-                        Text(ByteFormatting.formatBytes(bytes))
-                            .font(.system(size: 11, weight: .regular))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.textTertiary)
-                    }
-                    if let dur = entry.durationSeconds {
-                        Text(ByteFormatting.formatDuration(dur))
-                            .font(.system(size: 10.5))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.textTertiary)
-                    }
-                }
-            }
-            .padding(11)
-            .background(selected ? (palette.isDark ? palette.elevated : palette.selectedCardFill) : palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                    .strokeBorder(selected ? palette.accentRing : palette.border, lineWidth: selected ? 1.5 : hairline)
-            )
-            .shadow(color: (!palette.isDark && !selected) ? Color.black.opacity(0.03) : Color.clear, radius: 2, y: 1)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func composedRowSubtitle(_ entry: HistoryEntry) -> Text {
-        let siteText = Text(LinkDetector.localizedSiteName(entry.site, lang: model.lang))
-            .foregroundColor(palette.accentText)
-        var extras: [String] = []
-        if !entry.author.isEmpty { extras.append(entry.author) }
-        if !entry.qualitySummary.isEmpty { extras.append(entry.qualitySummary) }
-        if extras.isEmpty {
-            return siteText
-        }
-        return siteText + Text(" · " + extras.joined(separator: " · ")).foregroundColor(palette.textSecondary)
-    }
-
-    private func mediaTileStyle(_ type: String) -> (bg: Color, fg: Color) {
-        switch type.lowercased() {
-        case "article": return (palette.accentSoft, palette.accentText)
-        case "read": return (palette.greenSoft, palette.greenText)
-        case "video": return (palette.amberSoft, palette.amberText)
-        case "audio": return (palette.greenSoft, palette.greenText)
-        default: return (palette.elevated, palette.textSecondary)
-        }
-    }
-
-    private func coverCard(_ entry: HistoryEntry) -> some View {
-        let selected = model.selectedHistoryEntry?.id == entry.id
-        return Button {
-            model.selectedHistoryID = entry.id
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                    .fill(palette.elevated)
-                    .frame(height: 82)
-                    .overlay(
-                        VStack(spacing: 4) {
-                            Image(systemName: mediaSymbol(entry.mediaType))
-                                .font(.system(size: 20, weight: .light))
-                                .foregroundStyle(selected ? palette.accentText : palette.textSecondary)
-                            Text(LinkDetector.localizedSiteName(entry.site, lang: model.lang))
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(palette.textTertiary)
-                        }
-                    )
-
-                Text(entry.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(palette.textPrimary)
-                    .lineLimit(2)
-
-                HStack {
-                    Text(entry.folder.isEmpty ? entry.mediaType : entry.folder)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(palette.textSecondary)
-                    Spacer()
-                    if let bytes = entry.filesizeBytes {
-                        Text(ByteFormatting.formatBytes(bytes))
-                            .font(.system(size: 11))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.textTertiary)
-                    }
-                }
-            }
-            .padding(10)
-            .background(selected ? palette.selectedCardFill : palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                    .strokeBorder(selected ? palette.accentRing : palette.border, lineWidth: selected ? 1.5 : hairline)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Rich Detail Inspector & Inline Rich Markdown Reader
-
-    private var inspectorPane: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            if let entry = model.selectedHistoryEntry {
-                VStack(alignment: .leading, spacing: 11) {
-                    HStack(spacing: 6) {
-                        LinearPillBadge(
-                            text: LinkDetector.localizedSiteName(entry.site, lang: model.lang),
-                            symbol: mediaSymbol(entry.mediaType),
-                            tint: palette.accentText,
-                            background: palette.accentSoft
-                        )
-                        if !entry.folder.isEmpty {
-                            LinearPillBadge(
-                                text: entry.folder,
-                                tint: palette.textSecondary,
-                                background: palette.elevated
-                            )
-                        }
-                        Spacer()
-                    }
-
-                    Text(entry.title)
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(palette.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    // Compact 2×2 metadata strip so Markdown + AI Summary fit cleanly without bottom clipping
-                    let sizeAndDuration: String = {
-                        var parts: [String] = []
-                        if let bytes = entry.filesizeBytes { parts.append(ByteFormatting.formatBytes(bytes)) }
-                        if let dur = entry.durationSeconds { parts.append(ByteFormatting.formatDuration(dur)) }
-                        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
-                    }()
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], alignment: .leading, spacing: 8) {
-                        compactMetaCell(model.lang.isChinese ? "作者" : "Author", entry.author.isEmpty ? "—" : entry.author)
-                        compactMetaCell(model.lang.isChinese ? "规格" : "Format", entry.qualitySummary.isEmpty ? entry.mediaType : entry.qualitySummary)
-                        compactMetaCell(model.lang.isChinese ? "体积" : "Size", sizeAndDuration)
-                        compactMetaCell(model.lang.isChinese ? "保存时间" : "Saved", entry.createdAt.isEmpty ? "—" : entry.createdAt)
-                    }
-                    .padding(10)
-                    .background(palette.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                            .strokeBorder(palette.border, lineWidth: hairline)
-                    )
-
-                    HStack(spacing: 8) {
-                        Button(model.t(.revealInFinder)) {
-                            model.revealInFinder(path: entry.outputPath)
-                        }
-                        .buttonStyle(LinearPrimaryButtonStyle(compact: true))
-                        .disabled(entry.outputPath == nil)
-
-                        Button(model.t(.libraryOpenOriginal)) {
-                            model.openExternalURL(entry.url)
-                        }
-                        .buttonStyle(LinearGhostButtonStyle(compact: true))
-                    }
-
-                    if let md = entry.previewMarkdown, !md.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(model.t(.libraryArticlePreview))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(palette.textSecondary)
-                            RichMarkdownArticleView(markdown: md)
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(palette.elevated)
-                                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                        .strokeBorder(palette.border, lineWidth: hairline)
-                                )
-                        }
-                    }
-
-                    if let summary = entry.transcriptSummary, !summary.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(model.t(.libraryTranscriptSummary))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(palette.accentText)
-                            Text(summary)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(palette.textSecondary)
-                                .lineSpacing(4)
-                                .textSelection(.enabled)
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(palette.accentSoft)
-                                .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
-                                        .strokeBorder(palette.accent.opacity(0.28), lineWidth: hairline)
-                                )
-                        }
-                    }
-                }
-                .padding(16)
             } else {
-                LinearEmptyState(symbol: "doc.text.magnifyingglass", message: model.t(.libraryEmpty))
-                    .padding(16)
+                let filtered = !model.libraryQuery.isEmpty || !model.libraryFolderFilter.isEmpty || !model.librarySiteFilter.isEmpty
+                VStack(spacing: 14) {
+                    LinearEmptyState(symbol: filtered ? "magnifyingglass" : "books.vertical",
+                                     message: model.t(filtered ? .libraryEmpty : .libraryEmptyTitle),
+                                     subtitle: filtered ? nil : model.t(.libraryEmptySubtitle))
+                    if filtered {
+                        Button(model.t(.clearAction)) {
+                            model.libraryFolderFilter = ""
+                            model.librarySiteFilter = ""
+                            model.libraryQuery = ""
+                        }
+                    } else {
+                        Button(model.t(.libraryGoToInbox)) { model.workspaceSection = .inbox }
+                    }
+                }
+            }
+        }
+        .foregroundStyle(palette.textPrimary)
+        .task { await model.refreshHistory() }
+    }
+
+    private func browser(_ selected: HistoryEntry) -> some View {
+        let sections = groups
+        return GeometryReader { geo in
+            let columns = model.libraryGridMode ? max(2, Int((geo.size.width - 20) / 145)) : 1
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        ForEach(sections, id: \.label) { section in
+                            VStack(alignment: .leading, spacing: 11) {
+                                if !section.label.isEmpty {
+                                    Text(section.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.textSecondary)
+                                }
+                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: columns),
+                                          spacing: model.libraryGridMode ? 18 : 3) {
+                                    ForEach(section.items) { item in
+                                        tile(item, selected: item.id == selected.id).id(item.id)
+                                    }
+                                }
+                            }
+                        }
+                    }.padding(20)
+                }
+                .mediaKeys(model: model, sections: sections.map { $0.items.map(\.id) },
+                           selection: Binding(get: { model.selectedHistoryEntry?.id }, set: { model.selectedHistoryID = $0 }),
+                           columns: columns, path: selected.outputPath, preview: $preview, scroll: scroll)
             }
         }
     }
 
-    private func compactMetaCell(_ key: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(key)
-                .font(.system(size: 10))
-                .foregroundStyle(palette.textTertiary)
-            Text(value)
-                .font(.system(size: 11, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(palette.textPrimary)
-                .lineLimit(1)
+    private func tile(_ item: HistoryEntry, selected: Bool) -> some View {
+        let grid = model.libraryGridMode
+        let layout = grid ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        let duration = item.durationSeconds.map { ByteFormatting.formatDuration($0) } ?? ""
+        return layout {
+            MediaCover(title: item.title, kind: item.mediaType, entry: item, duration: duration,
+                       demo: model.isHeadlessCapture ? ["102": 3, "103": 1, "106": 2][item.id, default: 0] : nil)
+                .aspectRatio(1.62, contentMode: .fit).frame(width: grid ? nil : 70)
+                .overlay {
+                    if selected && grid {
+                        RoundedRectangle(cornerRadius: 9).stroke(palette.accent, lineWidth: 2).padding(-3)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.system(size: 12.5, weight: .medium)).lineLimit(2)
+                Text([LinkDetector.localizedSiteName(item.site, lang: model.lang),
+                      QualityFormatting.caption(item.qualitySummary, detailed: false, lang: model.lang)]
+                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 11)).foregroundStyle(palette.textSecondary).lineLimit(2)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if !grid, let bytes = item.filesizeBytes {
+                Text(ByteFormatting.formatBytes(bytes)).font(.caption).foregroundStyle(palette.textSecondary)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(grid ? 0 : 7)
+        .background(selected && !grid ? palette.selectedCardFill : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+        .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil); model.selectedHistoryID = item.id }
+        .accessibilityElement(children: .combine).accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+        .accessibilityAction { model.selectedHistoryID = item.id }
+        .modifier(FileActions(model: model, path: item.outputPath, original: item.url, preview: $preview, inPhotos: item.isInPhotos))
     }
 
-    private func mediaSymbol(_ type: String) -> String {
-        switch type.lowercased() {
-        case "article": return "doc.richtext"
-        case "read": return "text.magnifyingglass"
-        case "audio": return "waveform"
-        case "photo": return "photo"
-        default: return "film"
+    private func inspector(_ entry: HistoryEntry) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(entry.title).font(.system(size: 16, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text([entry.author, String(entry.createdAt.prefix(10))].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text([LinkDetector.localizedSiteName(entry.site, lang: model.lang),
+                          QualityFormatting.caption(entry.qualitySummary, detailed: true, lang: model.lang),
+                          entry.filesizeBytes.map(ByteFormatting.formatBytes) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                }.font(.system(size: 12)).foregroundStyle(palette.textSecondary)
+                if let summary = entry.transcriptSummary {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(model.t(.summary)).font(.headline)
+                        Text(summary).font(.system(size: 13)).lineSpacing(4)
+                    }
+                }
+                if let text = entry.previewMarkdown { RichMarkdownArticleView(markdown: text) }
+                InspectorLinks(model: model, entry: entry)
+            }
+            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(20)
         }
+    }
+}
+
+private struct InspectorLinks: View {
+    @Environment(\.lgPalette) private var palette
+    @ObservedObject var model: AppModel
+    let entry: HistoryEntry
+    @StateObject private var lookup = FileLookup()
+    private var target: FileTarget { FileTarget(id: entry.id, path: entry.outputPath) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let file = lookup.file(for: target) {
+                HStack(spacing: 14) {
+                    Button(model.t(.openAction)) { NSWorkspace.shared.open(file) }
+                    Button(model.t(.revealInFinder)) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                }
+            } else if entry.isInPhotos {
+                Text(model.t(.savedInPhotos)).foregroundStyle(palette.textSecondary)
+                Button(model.t(.openPhotos), action: openPhotos)
+            } else {
+                Text(model.t(.fileUnavailable)).foregroundStyle(palette.textSecondary)
+            }
+            Button(model.t(.libraryOpenOriginal)) { model.openExternalURL(entry.url) }
+        }
+        .font(.system(size: 12)).buttonStyle(.link).foregroundStyle(palette.accentText)
+        .modifier(LocalFileMonitor(target: target, lookup: lookup))
     }
 }
 

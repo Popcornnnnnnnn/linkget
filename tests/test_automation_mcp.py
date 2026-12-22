@@ -834,7 +834,7 @@ class Phase3AutomationMCPTests(unittest.TestCase):
         env = dict(os.environ)
         env["LINKGET_HOME"] = str(self.root / "settings")
         env["TMPDIR"] = str(self.root)
-        env["PYTHONPATH"] = pkg_parent
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (pkg_parent, env.get("PYTHONPATH"))))
         sub_in = "\n".join([
             json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
             json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),

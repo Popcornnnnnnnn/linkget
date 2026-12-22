@@ -12,7 +12,7 @@
 flowchart TB
     subgraph TRIDENT["Trident Architecture — Three First-Class Surfaces"]
         direction LR
-        M["1. macOS Menu Bar App (LinkGet)\nPrimary Entry · Clipboard & Drag-Drop\nLinear-Style Workspace · Visual QR · 1-Click MCP"]
+        M["1. macOS Menu Bar App (LinkGet)\nPrimary Entry · Clipboard & Drag-Drop\nNative Workspace · Visual QR · 1-Click MCP"]
         C["2. CLI & Dark TUI (linkget / linkget tui)\nPower Users · FastDL · Sniffer · Live · Comments\nOffline Articles · AI Read · Go pan-engine"]
         A["3. Native MCP Server (linkget mcp)\nAI-Era Moat · 20 Tools over stdio JSON-RPC 2.0\nClaude Desktop · Cursor · Codex · T3 Code"]
     end
@@ -20,7 +20,7 @@ flowchart TB
     subgraph CORE["Local-First Core Engine (Zero Telemetry)"]
         direction LR
         E1["Media & Articles\nyt-dlp · gallery-dl · Native · Sniffer · Chromium"]
-        E2["Go pan-engine\nBaidu · Quark · 123Pan · Mega · PikPak · BT · TG"]
+        E2["Go pan-engine\nBaidu Pan · Quark Pan · 123Pan · Mega · PikPak · BT · Telegram"]
         E3["AI Reading & Library\nWhisper ASR · Vision OCR/QR · SQLite FTS5 · Keychain"]
     end
 
@@ -37,12 +37,16 @@ flowchart TB
 
 ### 1. macOS Menu Bar App (`LinkGet`) — Primary Entry for All macOS Users
 
-Built natively in SwiftUI for macOS 13+ (`LSUIElement`, stays out of your Dock until you need it), with a lightweight menu bar popover and an on-demand Linear-style workspace:
+Built natively in SwiftUI for macOS 13+ (`LSUIElement`, stays out of your Dock until you need it), with a lightweight menu bar popover and an on-demand workspace.
+
+Use **⌘1 Inbox**, **⌘2 Library**, **⌘3 Accounts**, and **⌘4 Settings**. Press **⌘K** to search commands. In Inbox, paste a link and press Return to save. Inbox automatically previews a single media link and may load an HTTPS thumbnail. You can save before the preview finishes. The Range menu selects images and episodes. Cloud shares, torrents and Telegram links open file pickers in place. Use **+** to scan a QR code, open a local torrent, or enter a Telegram channel name or `saved`.
+
+Library opens as a dated cover grid. Search with **⌘F**, switch to the list, or select a local file and press Space for Quick Look. A private JPEG cache keeps covers available after Photos import or local file removal.
 
 - **Zero-friction capture:** Clipboard watcher, drag-and-drop URLs/files, global hotkey (`⌥⌘L`), and 1-click **Scan Clipboard QR** via Apple Vision.
 - **Visual QR & zero-F12 login:** Guided visual QR sign-in (Bilibili & cloud drives) and zero-F12 isolated browser login for WeChat Channels (`weixin`).
 - **Human-readable error diagnosis:** Translates raw extractor, network, and cookie failures into plain-language recovery steps with credentials redacted.
-- **1-click MCP config copy:** Copy ready-to-paste JSON for Claude Desktop, Cursor, Codex, or T3 Code straight from the app.
+- **1-click MCP config copy:** Copy ready-to-paste JSON for Claude Desktop, Cursor, Codex, or T3 Code from **Settings → AI & MCP**.
 - **One-command build & bundle:**
   ```sh
   linkget install-menubar
@@ -60,7 +64,7 @@ Every workflow works interactively in the **Dark TUI** (`linkget tui`) or script
 - **AI content reading (`linkget read`):** Background pipeline for subtitles, Whisper ASR transcription, macOS Vision OCR, video keyframes, source-cited `summarize`, and `translate` ([docs/READ.md](docs/READ.md)).
 - **Security, Vision QR, SQLite FTS5 library & cloud backup:** macOS Keychain AES-GCM session encryption (`linkget auth --encrypt-sessions`), Apple Vision QR decoding (`linkget qr --clipboard`), full-text local media library (`linkget search`, `linkget history`, `linkget folders`, `linkget info`), and Google Drive backup (`linkget cloud`, `--upload-gdrive`).
 - **Go `pan-engine` (Cloud Drives · BT/Magnet · Telegram):** Native Go transfer engine wired directly into `linkget`:
-  - **Cloud drives (`linkget pan`):** Baidu Netdisk, Quark, 123Pan, Mega, and PikPak (detect, share parse, login, browse/search, download).
+  - **Cloud drives (`linkget pan`):** Baidu Pan, Quark Pan, 123Pan, Mega, and PikPak (detect, share parse, login, browse/search, download).
   - **BitTorrent / Magnet / Thunder (`linkget bt`):** Strict no-upload `.torrent`, `magnet:`, and `thunder://` inspection and downloads.
   - **Telegram (`linkget tg`):** Read-only channel, group, and Saved Messages browsing, scanning, and media export.
 
@@ -168,7 +172,7 @@ linkget cloud status
 | `linkget list URL` / `linkget record URL` | List/download playlists & collections, or record live streams to fragmented MP4 |
 | `linkget comments URL` | Fetch and export Bilibili / YouTube comments (HTML, XLSX, CSV, Markdown) |
 | `linkget read URL --folder DIR` | Background Whisper ASR, subtitles, Vision OCR, keyframes, `summarize`, `translate` ([docs/READ.md](docs/READ.md)) |
-| `linkget pan` / `linkget bt` / `linkget tg` | Go `pan-engine` for Baidu/Quark/123Pan/Mega/PikPak, no-upload BT/Magnet/Thunder, and read-only Telegram |
+| `linkget pan` / `linkget bt` / `linkget tg` | Go `pan-engine` for Baidu Pan/Quark Pan/123Pan/Mega/PikPak, no-upload BT/Magnet/Thunder, and read-only Telegram |
 | `linkget qr IMAGE\|--clipboard` | Decode QR codes with Apple Vision and classify links |
 | `linkget search` / `history` / `folders` / `info` | Query and organize the local SQLite FTS5 media library |
 | `linkget batch` / `tasks` / `retry` / `recover` | Concurrent downloads, task inspection, checkpointed retry, and staged recovery |
@@ -191,7 +195,7 @@ linkget cloud status
 | **Vimeo / Dailymotion / SoundCloud / Bandcamp** | Videos & single music tracks | Audio tag & cover embedding on music tracks |
 | **Reddit / LOFTER / Pixiv / Pinterest** | Photos, galleries, pins, videos | Via `gallery-dl` (`--items` gallery slicing supported) |
 | **Web Media Sniffer (`sniff`)** | Direct MP4/WebM/audio, HLS (`.m3u8`), DASH (`.mpd`) | Static + dynamic browser sniffing across arbitrary public web pages |
-| **Cloud Drives (`pan`)** | Baidu, Quark, 123Pan, Mega, PikPak | Powered by native Go `pan-engine` |
+| **Cloud Drives (`pan`)** | Baidu Pan, Quark Pan, 123Pan, Mega, PikPak | Powered by native Go `pan-engine` |
 | **BitTorrent & Telegram (`bt`, `tg`)** | `.torrent`, `magnet:`, `thunder://`; Telegram channels/groups/Saved | Strict no-upload BT and read-only Telegram |
 
 ## Optional Ecosystem Integrations

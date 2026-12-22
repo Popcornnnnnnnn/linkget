@@ -432,44 +432,6 @@ struct QRCodeImageView: View {
     }
 }
 
-// MARK: - Unified Workspace Page Header (Eliminates 2-6pt Cross-View Drift)
-
-struct WorkspacePageHeader<Trailing: View>: View {
-    @Environment(\.lgPalette) private var palette
-    let title: String
-    let subtitle: String
-    @ViewBuilder let trailing: () -> Trailing
-
-    init(
-        title: String,
-        subtitle: String,
-        @ViewBuilder trailing: @escaping () -> Trailing
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.trailing = trailing
-    }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text(subtitle)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(palette.textSecondary)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            trailing()
-        }
-    }
-}
-
-extension WorkspacePageHeader where Trailing == EmptyView {
-    init(title: String, subtitle: String) {
-        self.title = title
-        self.subtitle = subtitle
-        self.trailing = { EmptyView() }
-    }
-}
-
 // MARK: - Reusable Linear Primitives
 
 struct LinearSurfaceCard<Content: View>: View {
@@ -570,6 +532,34 @@ struct LinearTextField: View {
         .onSubmit {
             onSubmit?()
         }
+    }
+}
+
+struct WorkspaceField: View {
+    @Environment(\.lgPalette) private var palette
+    @Environment(\.displayScale) private var scale
+    let placeholder: String
+    @Binding var text: String
+    var search = true
+    var clearLabel: String?
+    var onSubmit: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if search { Image(systemName: "magnifyingglass").accessibilityHidden(true) }
+            LinearTextField(placeholder: placeholder, text: $text, font: .system(size: 11.5), onSubmit: onSubmit)
+                .accessibilityLabel(placeholder)
+            if let clearLabel, !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).accessibilityLabel(clearLabel)
+            }
+        }
+        .font(.system(size: 11)).foregroundStyle(palette.textSecondary)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(palette.isDark ? palette.canvas : palette.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
+            .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? 1 / max(1, scale) : 1))
     }
 }
 

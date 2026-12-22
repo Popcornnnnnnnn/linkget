@@ -417,7 +417,7 @@ class LiveQaFixesTests(unittest.TestCase):
 
         # `python3 -m linkget --version` works cleanly.
         env = dict(os.environ)
-        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(Path(__file__).resolve().parents[1] / "src"), env.get("PYTHONPATH"))))
         proc = subprocess.run(
             [sys.executable, "-m", "linkget", "--version"],
             capture_output=True,

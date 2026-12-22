@@ -37,7 +37,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LinkGetMenuBarTests",
-            dependencies: ["LinkGetMenuBarCore"],
+            dependencies: ["LinkGetMenuBarCore", "LinkGetMenuBar"],
             path: "Tests/LinkGetMenuBarTests"
         ),
     ]

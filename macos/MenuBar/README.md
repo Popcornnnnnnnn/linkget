@@ -7,14 +7,14 @@ Linear-grade, dual-form macOS application (`LSUIElement = true`, no Dock icon) f
 1. **Menu Bar Popover (`400 × 540`)**:
    - Linear Command-bar input with clipboard detection badge, 1-click **Scan Clipboard QR**, and drag-and-drop (`.torrent`, QR PNG/JPG screenshots, URLs).
    - Smart Detection Pill with auto-extracted passcode badge, 7-mode strip (`Auto` / `Video` / `Photo` / `Audio` / `Article` / `AI Read` / `Sniff`), Destination pill (`Apple Photos` / `Local Folder`), Quality preset, collapsible Advanced Options, inline 24-code Error Diagnosis Card, and Live Queue Strip.
-2. **On-Demand Floating Workspace (`940 × 640`, `⌘⇧W`)**:
-   - **Inbox & Queue**: Interactive Quality/Format Cards, Gallery Multi-Select Thumbnail Grid, Collection/Playlist Episode Selector (`--after-current` + filter), Download Queue, and 24-Code Human Error Diagnosis Card with 1-Click Fix.
-   - **Library & Reader**: SQLite FTS5 instant search, List / Cover-Grid toggle, custom folders filter, detail inspector, and inline Markdown article & `linkget read` transcript preview.
-   - **Cloud · BT · TG**: Unified browser for Baidu/Quark/123Pan/Mega/PikPak share trees, `.torrent`/Magnet file tree (Private Torrent Shield + Strict No-Seed badge), and Telegram channel scanner (1:1 Private DM Privacy Shield).
-   - **Accounts & Guides**: Live status for 9 platforms, zero-F12 WeChat Channels (Yuanbao), vector-sharp CoreImage `CIQRCodeGenerator` QR sheet, and interactive Telegram & Google Drive setup wizards.
-   - **AI & MCP**: All 20 native MCP tools grouped cleanly + 1-Click Copy Config for Claude Desktop, Cursor, Codex, and T3 Code.
-   - **Settings & Doctor**: Language, Theme, Launch at Login (`SMAppService.mainApp`), Global Hotkey (`⌥⌘L`), Proxy, Environment Doctor + 1-Click Build `pan-engine`, Built-in Searchable Help Center, and First-Run 3-Step Welcome.
-   - **Global `⌘K` Command Palette** searching views, actions, accounts, help topics, and recent history.
+2. **Workspace** (`⌘⇧W`, minimum 920 × 620)
+   - **Inbox (⌘1)** accepts links and dropped files. Inbox automatically previews a single media link. Press Return to save at any time, or choose Quality, Range (including galleries and episodes), Type and Save to. Inspection may fetch a single HTTPS thumbnail using the configured proxy. Failed queue rows offer a fix, with diagnosis and retry in the context menu.
+   - Cloud shares, magnet links, Thunder links, torrents and Telegram links show their pickers in Inbox. Use **+** for clipboard QR, local torrents and Telegram Saved Messages or channel names. Fetching magnet metadata requires network access. Private torrent isolation, no-seed enforcement and Telegram 1:1 DM blocking still apply.
+   - **Library (⌘2)** shows a cover grid or list with search (⌘F), folders, sorting and an article reader. Arrow keys select items. Use Space for Quick Look, right-click for file and link actions, or drag a local file to Finder. Completed queue rows support the same actions when a file is available. Saved covers live in the private `covers/` directory beside the library database. Missing covers fall back to Quick Look, article titles or media icons.
+   - **Accounts (⌘3)** manages platform sign-ins, QR login and the Telegram and Google Drive setup wizards.
+   - **Settings (⌘4)** includes preferences, engine status, diagnostics, help and onboarding. **AI & MCP** lists all 20 tools and copies configurations for Claude Desktop, Cursor, Codex and T3 Code.
+
+Use **⌘K** to search views, actions, accounts, help and history.
 
 ## Build, Test, and Screenshot Harness
 
@@ -23,6 +23,7 @@ cd macos/MenuBar
 swift test
 swift build
 .build/debug/LinkGetMenuBar --capture-screens /tmp/lg-ui-smoke --theme dark --lang zh
+.build/debug/LinkGetMenuBar --capture-screens /tmp/lg-ui-small --theme light --lang en --minimum-size
 ```
 
 ## Package `LinkGet.app` & `LinkGet-macOS.dmg`

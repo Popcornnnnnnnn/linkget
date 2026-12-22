@@ -1,0 +1,198 @@
+import Foundation
+import XCTest
+@testable import LinkGetMenuBarCore
+
+final class WorkspaceTests: XCTestCase {
+    func testInboxRoutingAndTelegramNames() {
+        for input in ["magnet:?xt=urn:btih:0123456789abcdef", "thunder://QUFhWlo=", "/example/sample.torrent",
+                      "file:///example/sample.torrent", "https://example.org/file.torrent?download=1"] {
+            XCTAssertEqual(LinkDetector.inboxPicker(for: input), .torrent, input)
+        }
+        for input in ["saved", "me", "t.me/studio", "https://t.me/c/44", "@studio"] {
+            XCTAssertEqual(LinkDetector.inboxPicker(for: input), .telegram, input)
+        }
+        XCTAssertEqual(LinkDetector.inboxPicker(for: "studio", telegramMode: true), .telegram)
+        XCTAssertEqual(LinkDetector.telegramTarget("@studio"), "t.me/studio")
+        XCTAssertEqual(LinkDetector.telegramTarget("studio"), "t.me/studio")
+        XCTAssertEqual(LinkDetector.telegramTarget("saved"), "saved")
+        XCTAssertEqual(LinkDetector.telegramTarget("t.me/c/44"), "t.me/c/44")
+        XCTAssertEqual(LinkDetector.inboxPicker(for: "https://pan.baidu.com/s/demo 提取码 abcd", telegramMode: true), .pan)
+        XCTAssertNil(LinkDetector.inboxPicker(for: "https://www.bilibili.com/video/demo", telegramMode: true))
+        XCTAssertNil(LinkDetector.inboxPicker(for: "https://t.me.example.org/"))
+    }
+
+    func testAutoPreviewOnlyAcceptsOneCompleteMediaLink() {
+        for url in ["https://youtu.be/abc", "https://www.bilibili.com/video/BVdemo?p=2",
+                    "https://weixin.qq.com/sph/abc", "https://vimeo.com/42", "https://example.org/v.mp4?q=1"] {
+            XCTAssertEqual(InspectSessionState.previewURL(in: " \(url)\n"), url)
+        }
+        for input in ["", "https://", "https://youtube.com/", "https://youtube.com", "https://youtube.com/watch", "https://youtube.com/watch?v=", "saved", "@studio",
+                      "https://pan.baidu.com/s/abc", "https://mega.nz/file/abc", "https://t.me/channel/1",
+                      "magnet:?xt=urn:btih:0123456789abcdef", "https://example.org/albums/a.torrent",
+                      "/tmp/a.torrent", "thunder://QUFhWlo=", "https://example.org/page",
+                      "https://youtu.be/abc https://youtu.be/def", "Watch https://youtu.be/abc",
+                      "https://user:pass@youtube.com/watch?v=abc"] {
+            XCTAssertNil(InspectSessionState.previewURL(in: input), input)
+        }
+    }
+
+    func testAutoPreviewDeduplicatesAndRejectsStaleResultsEvenAfterReturningToURL() throws {
+        var session = InspectSessionState()
+        let url = "https://youtu.be/abc"
+        let summary = InspectSummary(url: url, site: "YouTube", title: "Demo")
+        session.setURL(url)  // shared input alone must not start an inspection
+        XCTAssertNil(session.inspectedURL)
+        let old = try XCTUnwrap(session.beginAutomaticPreview(for: url))
+        session.setURL(" \(url)\n")
+        XCTAssertNil(session.beginAutomaticPreview(for: url))
+        XCTAssertEqual(session.requestID, old)
+        XCTAssertFalse(session.isBound)
+        XCTAssertTrue(try session.buildSaveArguments(options: QuickSaveOptions()).contains(url))
+        session.setURL("https://youtu.be/def")
+        session.setURL(url)
+        XCTAssertFalse(session.applyInspectResult(summary, forURL: url, requestID: old))
+        let new = try XCTUnwrap(session.beginAutomaticPreview(for: url))
+        XCTAssertTrue(session.applyInspectResult(summary, forURL: url, requestID: new))
+        XCTAssertNil(session.beginAutomaticPreview(for: url))
+    }
+
+    func testInternationalBrandNamesRemainIntact() {
+        for site in ["Telegram", "Google Drive", "Mega", "PikPak", "YouTube", "Instagram", "X", "Vimeo", "TikTok"] {
+            XCTAssertEqual(LinkDetector.localizedSiteName(site.lowercased(), lang: .zh), site)
+        }
+    }
+
+    func testCLISiteNamesAreLocalized() {
+        let expected = ["Bilibili video": "B站", "Bilibili post": "B站", "Bilibili Audio": "B站音频",
+                        "Weibo video": "微博", "X / Twitter": "X", "WeChat Channels": "视频号"]
+        for (site, name) in expected {
+            XCTAssertEqual(LinkDetector.localizedSiteName(site, lang: .zh), name)
+        }
+        XCTAssertEqual(LinkDetector.localizedSiteName("Bilibili video", lang: .en), "Bilibili")
+    }
+
+    func testOnlyPathlessCompletedMediaIsInPhotos() {
+        func entry(_ type: String, _ status: String, _ path: String?) -> HistoryEntry {
+            HistoryEntry(id: "1", title: "", site: "", url: "", mediaType: type, status: status, outputPath: path)
+        }
+        XCTAssertTrue(entry("video", "completed", nil).isInPhotos)
+        XCTAssertTrue(entry("photo", "completed", "").isInPhotos)
+        XCTAssertFalse(entry("video", "completed", "/tmp/moved.mp4").isInPhotos)
+        XCTAssertFalse(entry("video", "parsed", nil).isInPhotos)
+        XCTAssertFalse(entry("article", "completed", nil).isInPhotos)
+    }
+
+    func testPhotosLibraryFilesAreNeverExposed() throws {
+        let file = "/Users/me/Pictures/Photos Library.PhotosLibrary/originals/C/A.mp4"
+        for paths in ["\"local_paths\": [\"\(file)\"]", "\"output_path\": \"\(file)\""] {
+            let json = Data("""
+            {"items": [{"canonical_url": "https://www.douyin.com/video/1", "media_type": "video", "status": "completed", \(paths)}]}
+            """.utf8)
+            let entry = try XCTUnwrap(JSONParsers.parseHistoryJSON(json).first)
+            XCTAssertNil(entry.outputPath)
+            XCTAssertTrue(entry.isInPhotos)
+        }
+    }
+
+    func testFinishedShortLinkFindsItsTitleAndLibraryEntry() {
+        let output = Data("  Source                  Douyin\n  Title                   西语 #meme 👨‍👩‍👧\n  Done                    1 video\n".utf8)
+        XCTAssertEqual(JSONParsers.completedTitle(output), "西语 #meme 👨‍👩‍👧")
+        XCTAssertNil(JSONParsers.completedTitle(Data("  Done                    1 video\n".utf8)))
+
+        var state = MenuBarState()
+        let task = state.enqueueTask(url: "https://v.douyin.com/abc/", title: "https://v.douyin.com/abc/", site: "Douyin", mode: .auto)
+        state.replaceHistory([
+            HistoryEntry(id: "1", title: "西语\n#meme", site: "Bilibili video", url: "https://www.bilibili.com/video/BV1"),
+            HistoryEntry(id: "2", title: "西语\n#meme", site: "Douyin", url: "https://www.douyin.com/video/1"),
+        ])
+        XCTAssertNil(state.historyEntry(for: task))
+        state.completeTask(taskID: task.id, title: "西语 #meme")
+        XCTAssertEqual(state.historyEntry(for: state.tasks[0])?.id, "2")
+        state.replaceHistory(state.history + [
+            HistoryEntry(id: "3", title: "西语🌊 #meme", site: "Douyin", url: "https://www.douyin.com/video/2"),
+        ])
+        XCTAssertNil(state.historyEntry(for: state.tasks[0]), "An ambiguous title must not open another save's file")
+    }
+
+    func testQualityCaptions() {
+        let cases = [
+            ("1920×1080 · h264 · 25 fps · 2.83 Mbps · audio", "1080p", "1080p · H.264 · 25 fps"),
+            ("1080×1920 · hevc · 60 fps · no audio", "1080p", "1080p · HEVC · 60 fps · 无声"),
+            ("1920×804 · av1 · 24 fps", "1080p", "1080p · AV1 · 24 fps"),
+            ("3840×2160 · hevc · 30 fps · audio", "4K", "4K · HEVC · 30 fps"),
+            ("852×480 · h264 · audio", "480p", "480p · H.264"),
+            ("1200×800 · mjpeg", "1200×800", "1200×800 · JPEG"),
+            ("aac · 192 kbps · 44.1 kHz · 3:05", "AAC · 3:05", "AAC · 192 kbps · 44.1 kHz · 3:05"),
+            ("1200×800 · mjpeg (3 files); 800×800 · png", "4 个文件", "4 个文件"),
+            ("Dimensions unavailable", "", ""),
+            ("No media", "", ""), ("", "", ""),
+        ]
+        for (raw, short, detailed) in cases {
+            XCTAssertEqual(QualityFormatting.caption(raw, detailed: false, lang: .zh), short, raw)
+            XCTAssertEqual(QualityFormatting.caption(raw, detailed: true, lang: .zh), detailed, raw)
+        }
+    }
+
+    func testSiteNamesMatchAccountCatalog() {
+        for platform in PlatformAccountStatus.defaultCatalog() {
+            for lang in [ResolvedLanguage.zh, .en] {
+                XCTAssertEqual(LinkDetector.localizedSiteName(platform.key, lang: lang), platform.displayName(lang: lang))
+            }
+        }
+    }
+
+    func testLegacyWorkspaceRoutes() throws {
+        XCTAssertEqual(WorkspaceSection.allCases, [.inbox, .library, .accounts, .settings])
+        for (source, destination) in [("cloud", WorkspaceSection.inbox), ("mcp", .settings), ("library", .library)] {
+            let route = try XCTUnwrap(WorkspaceRoute(source))
+            XCTAssertEqual(route.section, destination)
+            XCTAssertEqual(route.showMCP, source == "mcp")
+            XCTAssertEqual(try JSONDecoder().decode(WorkspaceSection.self, from: JSONEncoder().encode(source)), destination)
+        }
+        XCTAssertNil(WorkspaceRoute("missing"))
+    }
+
+    func testAdditiveCoverFieldsAndCollectionMerge() throws {
+        let json = #"{"canonical_url":"https://example.org/a","metadata":{"thumbnail_url":"https://example.org/a.jpg"}}"#
+        let preview = try JSONParsers.parseInspectJSON(Data(json.utf8))
+        XCTAssertEqual(preview.thumbnailURL, "https://example.org/a.jpg")
+        XCTAssertEqual(preview.mergingCollection(.init(title: "Series", site: "Site", url: preview.url)).thumbnailURL, preview.thumbnailURL)
+        let list = #"[{"id":1,"cover_path":"/cache/a.jpg"},{"id":2}]"#
+        let history = try JSONParsers.parseHistoryJSON(Data(list.utf8), loadLocalPreviews: false)
+        XCTAssertEqual(history.map(\.coverPath), ["/cache/a.jpg", nil])
+    }
+
+    func testCoverOrderAndRemotePrivacy() {
+        XCTAssertEqual(MediaCoverSource.candidates(cover: "/cover.jpg", file: "/clip.mp4", article: true),
+                       [.cached("/cover.jpg"), .local("/clip.mp4"), .article])
+        for url in ["http://example.org:8080/a.jpg", "http://user@example.org/a.jpg", "file:///a.jpg", "https://user@example.org/a.jpg"] {
+            XCTAssertEqual(MediaCoverSource.candidates(cover: nil, file: nil, article: false, inspectedThumbnail: url), [.placeholder])
+        }
+        let url = URL(string: "https://example.org/a.jpg")!
+        for raw in [url.absoluteString, "http://example.org/a.jpg"] {
+            XCTAssertEqual(MediaCoverSource.candidates(cover: nil, file: nil, article: false, inspectedThumbnail: raw),
+                           [.preview(url), .placeholder])
+        }
+    }
+
+    func testFolderDisclosureAndSearchKeepOriginalDownloadIndex() throws {
+        let json = #"{"items":[{"path":"/demo","is_dir":true},{"path":"/demo/a.mov","select_index":8}]}"#
+        let tree = try JSONParsers.parsePanListJSON(Data(json.utf8))
+        XCTAssertEqual(tree.visibleFiles(query: "", expanded: []).count, 1)
+        XCTAssertEqual(tree.visibleFiles(query: "", expanded: ["/demo"]).count, 2)
+        XCTAssertEqual(tree.visibleFiles(query: "mov", expanded: []).first?.selectIndex, 8)
+    }
+
+    func testCompletedTransferDoesNotTreatFoldersOrMultipleOutputsAsOneFile() {
+        let responses = [
+            #"{"ok":true,"downloaded":[{"dest_path":"/folder/a.mp4"}]}"#,
+            #"{"ok":true,"downloaded":[{"output_path":"/folder/a.mp4"}]}"#,
+            #"{"ok":true,"report":{"written_files":["/folder/a.mp4"]}}"#
+        ]
+        for response in responses {
+            XCTAssertEqual(JSONParsers.completedFilePath(Data(response.utf8)), "/folder/a.mp4")
+        }
+        XCTAssertNil(JSONParsers.completedFilePath(Data(#"{"ok":true,"dest_dir":"/folder"}"#.utf8)))
+        XCTAssertNil(JSONParsers.completedFilePath(Data(#"{"ok":true,"report":{"written_files":["a","b"]}}"#.utf8)))
+    }
+}

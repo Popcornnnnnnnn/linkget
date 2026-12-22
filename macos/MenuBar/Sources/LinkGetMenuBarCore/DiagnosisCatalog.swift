@@ -208,7 +208,7 @@ public enum ErrorDiagnoser {
             return DiagnosisCard(
                 code: "proxy_overseas_timeout",
                 title: zh ? "海外平台连接超时，建议配置本地代理" : "Network Timeout — Proxy Recommended",
-                plainReason: zh ? "当前直连无法稳定访问 YouTube / X / Telegram 等海外平台。" : "Direct connection timed out reaching overseas platforms.",
+                plainReason: zh ? "连接海外平台超时。" : "Direct connection timed out reaching overseas platforms.",
                 steps: zh
                     ? ["确认代理工具（Clash / Surge / Mihomo）已运行。", "在「设置」中填入本地代理地址（如 http://127.0.0.1:7890）。", "保存后点击重试。"]
                     : ["Ensure your local proxy (Clash / Surge / Mihomo) is running.", "Enter the proxy URL in Settings (e.g. http://127.0.0.1:7890).", "Save and retry the download."],
@@ -219,10 +219,10 @@ public enum ErrorDiagnoser {
         case "weixin_hy_token_missing":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "微信视频号需要先完成腾讯元宝扫码" : "WeChat Channels Sign-In Required",
+                title: zh ? "视频号需要微信授权" : "WeChat Channels Sign-In Required",
                 plainReason: zh ? "微信扫码一次即可解析视频号，无需额外工具，登录凭据会安全保存在本机钥匙串中。" : "Scan once with WeChat via Tencent Yuanbao to save Channels videos—no extra tools required.",
                 steps: zh
-                    ? ["点击下方「微信扫码授权」唤起独立登录窗口。", "使用手机微信扫码并确认进入主界面。", "关闭窗口后将自动重试该视频号任务。"]
+                    ? ["点击「微信扫码授权」。", "使用手机微信扫码并确认进入主界面。", "关闭窗口后将自动重试该视频号任务。"]
                     : ["Click Sign in with WeChat to open the isolated login window.", "Scan the QR code with WeChat on your phone.", "Close the window once signed in to retry automatically."],
                 suggestedCommand: "linkget auth weixin --browser-login",
                 docsURL: "https://yuanbao.tencent.com",
@@ -232,7 +232,7 @@ public enum ErrorDiagnoser {
         case "weixin_hy_token_expired":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "微信视频号登录态已过期，请重新扫码" : "WeChat Channels Session Expired",
+                title: zh ? "视频号登录态已过期，请重新扫码" : "WeChat Channels Session Expired",
                 plainReason: zh ? "腾讯元宝登录凭据已失效，重新扫码即可自动刷新。" : "Your Tencent Yuanbao session expired and needs a quick QR refresh.",
                 steps: zh
                     ? ["点击「登录腾讯元宝」重新扫码登录。", "完成后旧凭据会自动替换并安全保存。"]
@@ -248,7 +248,7 @@ public enum ErrorDiagnoser {
                 title: zh ? "B站高画质 / 大会员视频需要扫码登录" : "Bilibili 4K / VIP Requires QR Sign-In",
                 plainReason: zh ? "未登录状态仅能获取标清画质，扫码登录后可解锁 1080P+、4K HDR 与杜比全景声。" : "Guest sessions are capped at low quality. Scan Bilibili QR to unlock 1080p+, 4K HDR, and VIP streams.",
                 steps: zh
-                    ? ["点击「扫码登录 B站」弹出 B站高清二维码。", "使用手机哔哩哔哩 App 扫码并确认。", "返回队列点击重试即可获取最高画质。"]
+                    ? ["点击「扫码登录 B站」弹出 B站高清二维码。", "使用手机上的 B站 App 扫码并确认。", "返回收件箱，右键点任务，选择「重试」。"]
                     : ["Click Sign in to Bilibili to open the native QR sheet.", "Scan and confirm inside the Bilibili mobile app.", "Retry your download for full resolution."],
                 suggestedCommand: "linkget auth bilibili --qr",
                 retryable: true,
@@ -305,7 +305,7 @@ public enum ErrorDiagnoser {
         case "telegram_flood_wait":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "Telegram 触发频控冷却 (FloodWait)" : "Telegram FloodWait Cooldown",
+                title: zh ? "Telegram 请求过于频繁" : "Telegram FloodWait Cooldown",
                 plainReason: zh ? "Telegram 服务器要求短暂暂停请求以避免账号限流。" : "Telegram servers requested a temporary cooldown to protect your account.",
                 steps: zh
                     ? ["请稍等片刻再继续扫描或下载。", "适当降低并发通道数（lanes）。"]
@@ -320,7 +320,7 @@ public enum ErrorDiagnoser {
                 title: zh ? "需要配置 Telegram API 凭据" : "Telegram API Credentials Missing",
                 plainReason: zh ? "当前网盘组件未内置 Telegram 凭据，需要填入您自己的 api_id 与 api_hash。" : "No built-in Telegram credentials were found; configure your own api_id and api_hash.",
                 steps: zh
-                    ? ["点击「配置 Telegram」打开引导向导。", "前往 my.telegram.org/apps 创建桌面应用。", "粘贴 api_id 与 32 位 api_hash 并加密保存。"]
+                    ? ["点击「配置 Telegram」。", "前往 my.telegram.org/apps 创建桌面应用。", "粘贴 api_id 与 32 位 api_hash 并加密保存。"]
                     : ["Click Set Up Telegram to launch the guided setup.", "Create a Desktop app at my.telegram.org/apps.", "Paste your api_id and 32-char api_hash to store encrypted."],
                 suggestedCommand: "linkget tg setup",
                 docsURL: "https://my.telegram.org/apps",
@@ -330,11 +330,11 @@ public enum ErrorDiagnoser {
         case "telegram_private_dm_refused":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "已拒绝访问 1:1 私人私聊（隐私保护）" : "1:1 Private DM Refused (Privacy Shield)",
-                plainReason: zh ? "出于隐私安全设计，LinkGet 仅支持只读访问频道、群组、Bot 与收藏夹 (Saved Messages)。" : "By design, LinkGet refuses private 1:1 DMs and only reads channels, groups, bots, and Saved Messages.",
+                title: zh ? "不支持一对一私聊" : "1:1 Private DM Refused (Privacy Shield)",
+                plainReason: zh ? "只读取频道、群组、机器人和收藏。" : "By design, LinkGet refuses private 1:1 DMs and only reads channels, groups, bots, and Saved Messages.",
                 steps: zh
-                    ? ["将需要保存的媒体转发到自己的「收藏夹 (Saved Messages)」。", "在「网盘与磁力」中输入 saved 进行扫描下载。"]
-                    : ["Forward the media to your own Saved Messages.", "Scan `saved` in the Cloud & Magnet workspace tab."],
+                    ? ["先把要保存的内容转到自己的收藏。", "在收件箱输入 saved，点击「扫描媒体」。"]
+                    : ["Forward the media to your own Saved Messages.", "Enter saved in Inbox and click Scan Media."],
                 suggestedCommand: "linkget tg scan saved --json",
                 retryable: false,
                 fixAction: .copySuggestedCommand
@@ -357,8 +357,8 @@ public enum ErrorDiagnoser {
                 title: zh ? "该网盘分享需要 4 位提取码" : "Share Passcode Required",
                 plainReason: zh ? "目标网盘链接已加密，未检测到有效的提取码。" : "This cloud share is protected by an extraction passcode.",
                 steps: zh
-                    ? ["复制包含「提取码: xxxx」的完整分享文案，LinkGet 会自动提取。", "或在「网盘与磁力」的提取码输入框手动填入后重新解析。"]
-                    : ["Paste the full share message with passcode for automatic extraction.", "Or enter the passcode manually in the Cloud tab and re-parse."],
+                    ? ["复制包含「提取码: xxxx」的完整分享文案，LinkGet 会自动提取。", "也可在收件箱填入提取码，再点「查看文件」。"]
+                    : ["Paste the full share message with passcode for automatic extraction.", "Or enter the passcode in Inbox and click Show Files."],
                 suggestedCommand: "linkget pan ls --passcode CODE",
                 retryable: true,
                 fixAction: .copySuggestedCommand
@@ -443,8 +443,8 @@ public enum ErrorDiagnoser {
                 title: zh ? "目标平台需要登录或会话已失效" : "Platform Login Required or Expired",
                 plainReason: zh ? "该内容仅限已登录账号查看，或您保存的 Cookie 已被平台登出。" : "This content requires an authenticated session or your cookie expired.",
                 steps: zh
-                    ? ["打开「账号」重新连接对应平台。", "完成后返回队列点击重试。"]
-                    : ["Open Accounts and reconnect the platform.", "Return to the Queue and click Retry."],
+                    ? ["打开「账号」重新连接对应平台。", "返回收件箱，右键点任务，选择「重试」。"]
+                    : ["Open Accounts and reconnect the platform.", "In Inbox, right-click the task and choose Retry."],
                 suggestedCommand: "linkget auth",
                 retryable: true,
                 fixAction: .openAccounts

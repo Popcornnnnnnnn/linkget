@@ -288,7 +288,7 @@ public enum JSONParsers {
             stringValue(dict["reference"])
         )
         let site = stringValue(dict["site"])
-        let kind = stringValue(dict["kind"])
+        let kind = firstNonEmpty(stringValue(dict["kind"]), stringValue(metadata?["media_type"]))
         let probeStatus = firstNonEmpty(
             stringValue(dict["probe_status"]),
             stringValue(dict["status"])
@@ -358,6 +358,7 @@ public enum JSONParsers {
             author: author,
             durationText: durationText,
             kind: kind,
+            thumbnailURL: metadata?["thumbnail_url"] as? String,
             probeStatus: probeStatus,
             formats: formats,
             galleryItems: galleryItems
@@ -471,14 +472,24 @@ public enum JSONParsers {
             )
             let durationSeconds = doubleValue(row["duration_seconds"] ?? metadata?["duration_seconds"] ?? metadata?["duration"])
             let filesizeBytes = int64Value(row["filesize_bytes"] ?? metadata?["filesize_bytes"])
-            let localPaths = (row["local_paths"] as? [String]) ?? []
-            let explicitOutputPath = firstNonEmpty(
+            // Files inside the Photos library belong to Photos: never open, drag or preview them.
+            func outsidePhotos(_ path: String) -> Bool { !path.lowercased().contains(".photoslibrary/") }
+            let localPaths = ((row["local_paths"] as? [String]) ?? []).filter(outsidePhotos)
+            let explicitOutputPath = [
                 stringValue(row["output_path"]),
                 stringValue(row["local_path"]),
                 stringValue(row["path"]),
                 localPaths.first ?? ""
-            )
-            let outputPath: String? = explicitOutputPath.isEmpty ? nil : explicitOutputPath
+            ].first { !$0.isEmpty && outsidePhotos($0) } ?? ""
+            var outputPath: String? = explicitOutputPath.isEmpty ? nil : explicitOutputPath
+            if loadLocalPreviews && localPaths.count > 1 {
+                // A gallery or article can outlive the first path in its receipt.
+                outputPath = ([explicitOutputPath] + localPaths).first { path in
+                    var directory: ObjCBool = false
+                    return FileManager.default.fileExists(atPath: (path as NSString).expandingTildeInPath,
+                                                           isDirectory: &directory) && !directory.boolValue
+                } ?? outputPath
+            }
             let createdAt = firstNonEmpty(
                 stringValue(row["downloaded_at"]),
                 stringValue(row["updated_at"]),
@@ -520,6 +531,7 @@ public enum JSONParsers {
                 filesizeBytes: filesizeBytes,
                 outputPath: outputPath,
                 createdAt: createdAt,
+                coverPath: row["cover_path"] as? String,
                 previewMarkdown: previewMarkdown.isEmpty ? nil : previewMarkdown,
                 transcriptSummary: transcriptSummary.isEmpty ? nil : transcriptSummary
             )
@@ -888,6 +900,26 @@ public enum JSONParsers {
             return (cmd, args)
         }
         throw JSONParseError.unexpectedShape("missing linkget MCP server entry")
+    }
+
+    /// A destination directory alone does not identify a file that can be opened or dragged.
+    public static func completedFilePath(_ data: Data) -> String? {
+        guard let result = try? jsonObject(with: data) as? [String: Any], result["ok"] as? Bool == true else { return nil }
+        let report = result["report"] as? [String: Any]
+        if let paths = report?["written_files"] as? [String], paths.count == 1 { return paths.first }
+        guard let files = result["downloaded"] as? [[String: Any]], files.count == 1 else { return nil }
+        return (files[0]["dest_path"] ?? files[0]["output_path"]) as? String
+    }
+
+    /// The title a save printed as its aligned "Title" (media) or "Article" status line.
+    public static func completedTitle(_ data: Data) -> String? {
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            for label in ["  Title  ", "  Article  "] where line.hasPrefix(label) {
+                let title = line.dropFirst(label.count).trimmingCharacters(in: .whitespaces)
+                if !title.isEmpty { return title }
+            }
+        }
+        return nil
     }
 
     public static func parseProgressLine(_ line: String) -> ProgressUpdate? {

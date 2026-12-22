@@ -257,7 +257,21 @@ class MacOSKeychainProvider(KeyProvider):
         except (OSError, subprocess.SubprocessError) as exc:
             raise KeychainError("Failed to invoke macOS Keychain utility.") from exc
 
+    def _require_default_keychain(self, *, writing: bool = False) -> None:
+        # A password command can open the macOS reset dialog when the
+        # configured keychain has disappeared. Query only its path first.
+        probe = self._run([self.security_bin, "default-keychain", "-d", "user"])
+        value = (probe.stdout or "").strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1]
+        path = Path(value)
+        mode = os.R_OK | (os.W_OK if writing else 0)
+        if (probe.returncode != 0 or not path.is_absolute() or any(c in value for c in "\r\n\0")
+                or not path.is_file() or not os.access(path, mode)):
+            raise KeychainError("No usable default macOS keychain.")
+
     def load_key(self) -> bytes | None:
+        self._require_default_keychain()
         result = self._run(
             [
                 self.security_bin,
@@ -271,7 +285,7 @@ class MacOSKeychainProvider(KeyProvider):
         )
         if result.returncode != 0:
             # Exit code 44 is errSecItemNotFound on macOS security CLI.
-            if result.returncode == 44 or "could not be found" in (result.stderr or "").lower():
+            if result.returncode == 44:
                 return None
             raise KeychainError(f"macOS Keychain lookup failed (exit {result.returncode}).")
         hex_value = (result.stdout or "").strip()
@@ -283,6 +297,7 @@ class MacOSKeychainProvider(KeyProvider):
 
     def store_key(self, key: bytes) -> None:
         validated = _validate_master_key(key)
+        self._require_default_keychain(writing=True)
         # Pass the secret via `security -i` stdin so the key never appears in process argv.
         cmd_line = (
             f"add-generic-password -U -a {self.account} -s {self.service} -w {validated.hex()}\n"
