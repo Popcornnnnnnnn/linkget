@@ -91,7 +91,14 @@ def capture_library_cover(files, records, find_tool) -> bytes | None:
         source = next(iter(files))
         if source.is_symlink() or not source.is_file() or source.stat().st_size < 32:
             return None
-        video = source.suffix.lower() in {".mp4", ".mov", ".m4v"}
+        suffix = source.suffix.lower()
+        video = suffix in {".mp4", ".mov", ".m4v"}
+        # Pin single-image demuxers. image2 interprets filenames as sequences,
+        # and a relative filename containing ':' could look like a protocol.
+        image_format = {".jpg": "jpeg_pipe", ".jpeg": "jpeg_pipe", ".png": "png_pipe",
+                        ".webp": "webp_pipe", ".tif": "tiff_pipe", ".tiff": "tiff_pipe",
+                        ".gif": "gif"}.get(suffix)
+        demuxer = ["-f", image_format] if image_format else []
         try:
             duration = float(records[0].get("duration") or 0) if video and records else 0
         except (TypeError, ValueError):
@@ -105,7 +112,7 @@ def capture_library_cover(files, records, find_tool) -> bytes | None:
             [find_tool("ffmpeg"), "-nostdin", "-v", "error", "-threads", "2",
              "-protocol_whitelist", "file", "-format_whitelist",
              "mov,mp4,m4a,3gp,3g2,mj2,jpeg_pipe,png_pipe,webp_pipe,tiff_pipe,gif",
-             *seek, "-i", str(source), "-map", "0:v:0", "-frames:v", "1",
+             *seek, *demuxer, "-i", str(source.absolute()), "-map", "0:v:0", "-frames:v", "1",
              "-vf", filters, "-map_metadata", "-1", "-c:v", "mjpeg", "-q:v", "4",
              "-f", "image2pipe", "pipe:1"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1.2, check=True,

@@ -1,3 +1,4 @@
+import base64
 import os
 from pathlib import Path
 import shutil
@@ -49,6 +50,63 @@ class LibraryCovers(unittest.TestCase):
         with commands.open_library_db() as db:
             self.assertIsNone(db.get_item_detail(1)["cover_path"])
         self.assertFalse(list(self.root.glob("*.jpg")))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg unavailable")
+    def test_real_formats_and_literal_filenames(self):
+        # Synthetic red 32x32 fixtures. Standard ffmpeg builds can decode
+        # these without optional WebP or HEIF encoders on the test host.
+        samples = {
+            "heic": base64.b64decode(
+                    "AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBp"
+                    "Y3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEA"
+                    "AAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgAC"
+                    "AAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAIAAAACAAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2"
+                    "Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAAD"
+                    "ALAAAAMAAAMAHqAUIEHAgwjiHuRZVNwICBgCogABAAlEAcBhcshEU2QAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaE"
+                    "AAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAA/AAAAAW1kYXQAAAAAAAAATwAAADsoAa+i+kaBfP/92s//9uX7"
+                    "L9AKPVf/tCfI+buy/6ZQ90yyZ/og+cI53hzw5nPv9uVCL2FfgrcISbIrgA=="),
+            "webp": base64.b64decode(
+                    "UklGRkwAAABXRUJQVlA4IEAAAABQAwCdASogACAAPpFCnEolo6KhqAgAsBIJZQDGqoAAQFEcAAD+7tPf/uOwN14t"
+                    "//ucD/ucD/ucD+NspCdnCgAA"),
+        }
+        for ext in ("jpg", "jpeg", "png", "webp", "heic", "gif", "mp4", "mov"):
+            with self.subTest(ext=ext):
+                path = self.root / ("-literal:%d*[abc]?." + ext)
+                if ext in samples:
+                    path.write_bytes(samples[ext])
+                else:
+                    video = ext in {"mp4", "mov"}
+                    temp = self.root / ("source." + ext)
+                    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                                    "color=red:size=160x90:duration=1", "-frames:v",
+                                    "25" if video else "1", str(temp)], check=True)
+                    temp.rename(path)
+                if ext in ("jpg", "jpeg"):
+                    ordinary = self.root / ("ordinary." + ext)
+                    ordinary.write_bytes(path.read_bytes())
+                    self.assertTrue(commands.capture_library_cover([ordinary], [], shutil.which))
+                before = path.read_bytes()
+                jpeg = commands.capture_library_cover([path], [{"duration": 1}], shutil.which)
+                self.assertEqual(path.read_bytes(), before)
+                self.assertTrue(jpeg and jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9"))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg unavailable")
+    def test_jpeg_does_not_expand_sequences(self):
+        path = self.root / "frame%d.jpg"
+        path.write_bytes(b"invalid image data" * 10)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "color=red:size=32x32", "-frames:v", "1", str(self.root / "frame1.jpg")], check=True)
+        self.assertIsNone(commands.capture_library_cover([path], [], shutil.which))
+
+    def test_delete_commits_before_best_effort_unlink(self):
+        commands.record_download_best_effort("https://example.org/c", cover=b"jpeg")
+        with commands.open_library_db() as db:
+            def deny_unlink(*args, **kwargs):
+                self.assertFalse(db._conn.in_transaction)
+                raise PermissionError("read only")
+            with patch.object(Path, "unlink", side_effect=deny_unlink):
+                self.assertTrue(db.delete_item(1))
+            self.assertIsNone(db.get_item_detail(1))
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg unavailable")
     def test_downscale_and_video_frame(self):

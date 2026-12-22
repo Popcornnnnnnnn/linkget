@@ -337,9 +337,12 @@ class LibraryDB:
                 return False
             self._conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
             self._sync_fts_row(item_id)
-            cover = self._existing_cover(row["canonical_url"])
-            if cover:
+        cover = self._existing_cover(row["canonical_url"])
+        if cover:
+            try:
                 Path(cover).unlink(missing_ok=True)
+            except OSError:
+                pass
         return True
 
     def _fetch_item_row(self, item_id: int) -> sqlite3.Row | None:
