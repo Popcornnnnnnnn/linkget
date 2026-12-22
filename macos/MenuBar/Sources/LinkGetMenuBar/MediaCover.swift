@@ -12,13 +12,20 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-private actor CoverLoader {
+struct CoverRequest: Equatable {
+    let sources: [MediaCoverSource]
+    let version: String
+    let proxy: String
+}
+
+actor CoverLoader {
+    static let previewLimit = 5_000_000
     static let shared = CoverLoader()
     private let cache = NSCache<NSString, NSImage>()
 
     private init() { cache.countLimit = 96 }
 
-    private func preview(_ url: URL, proxy: String) async throws -> Data? {
+    private static func preview(_ url: URL, proxy: String) async throws -> Data? {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
@@ -41,9 +48,15 @@ private actor CoverLoader {
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200, response.mimeType?.hasPrefix("image/") == true else { return nil }
+        guard response.expectedContentLength <= previewLimit else { return nil }
+        return try await readPreview(bytes, limit: previewLimit)
+    }
+
+    // Stream off the cache actor, including when the response has no length.
+    static func readPreview<Bytes: AsyncSequence>(_ bytes: Bytes, limit: Int) async throws -> Data? where Bytes.Element == UInt8 {
         var data = Data()
         for try await byte in bytes {
-            if data.count >= 5_000_000 { return nil }
+            guard data.count < limit else { return nil }
             data.append(byte)
         }
         return data
@@ -64,7 +77,7 @@ private actor CoverLoader {
                                                           scale: 1, representationTypes: .thumbnail)
                 image = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
             case .preview(let url):
-                image = decode(try? await preview(url, proxy: proxy))
+                image = decode(try? await Self.preview(url, proxy: proxy))
             case .article, .placeholder: return nil
             }
             if let image {
@@ -152,7 +165,7 @@ struct MediaCover: View {
             }
         }
         .accessibilityHidden(true)
-        .task(id: "\(sources)\(version)") {
+        .task(id: CoverRequest(sources: sources, version: version, proxy: proxy)) {
             image = nil
             guard demo == nil else { return }
             let loaded = await CoverLoader.shared.image(for: sources, proxy: proxy, version: version)

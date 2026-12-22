@@ -10,7 +10,9 @@ struct FileActions: ViewModifier {
     @Binding var preview: URL?
     var retry: (() -> Void)? = nil
     var diagnosis: (() -> Void)? = nil
-    @State private var file: URL?
+    @StateObject private var lookup = FileLookup()
+    private var target: FileTarget { FileTarget(id: original, path: path) }
+    private var file: URL? { lookup.file(for: target) }
 
     private var sourceLink: String {
         original.lowercased().hasPrefix("t.me/") ? "https://" + original : original
@@ -42,25 +44,64 @@ struct FileActions: ViewModifier {
             Button(model.t(.libraryOpenOriginal)) { model.openExternalURL(sourceLink) }
                 .disabled(!["https", "http"].contains(URL(string: sourceLink)?.scheme?.lowercased() ?? ""))
         }
-        .modifier(LocalFileMonitor(path: path, file: $file))
+        .modifier(LocalFileMonitor(target: target, lookup: lookup))
+    }
+}
+
+struct FileTarget: Equatable {
+    let id: String?
+    let path: String?
+}
+
+/// A refresh, including an activation notification, supersedes the previous
+/// lookup. The path check also covers the render before onChange fires.
+@MainActor
+final class FileLookup: ObservableObject {
+    private let resolve: @Sendable (String) -> URL?
+    private var task: Task<Void, Never>?
+    @Published private var resolved: (FileTarget, URL?)?
+
+    init(resolve: @escaping @Sendable (String) -> URL? = { existingFile($0) }) {
+        self.resolve = resolve
+    }
+
+    func file(for target: FileTarget) -> URL? {
+        resolved?.0 == target ? resolved?.1 : nil
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
+    @discardableResult
+    func refresh(_ target: FileTarget, show: ((URL?) -> Void)? = nil) -> Task<Void, Never> {
+        cancel()
+        let request = Task { [weak self, resolve] in
+            guard !Task.isCancelled else { return }
+            let url = await Task.detached { target.path.flatMap(resolve) }.value
+            guard !Task.isCancelled, let self else { return }
+            self.resolved = (target, url)
+            self.task = nil
+            show?(url)
+        }
+        task = request
+        return request
     }
 }
 
 struct LocalFileMonitor: ViewModifier {
-    let path: String?
-    @Binding var file: URL?
+    let target: FileTarget
+    let lookup: FileLookup
 
     func body(content: Content) -> some View {
         content
-            .task(id: path) { await refresh() }
+            .onAppear { lookup.refresh(target) }
+            .onChange(of: target) { lookup.refresh($0) }
+            .onDisappear { lookup.cancel() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                Task { await refresh() }
+                lookup.refresh(target)
             }
-    }
-
-    @MainActor private func refresh() async {
-        let value = await Task.detached { [path] in existingFile(path) }.value
-        if !Task.isCancelled { file = value }
     }
 }
 
@@ -94,22 +135,66 @@ struct MediaKeys: NSViewRepresentable {
     }
 }
 
-extension View {
-    func mediaKeys(model: AppModel, ids: [String], selection: Binding<String?>, columns: Int,
-                   path: String?, preview: Binding<URL?>, scroll: ScrollViewProxy) -> some View {
-        background(MediaKeys { key in
-            guard !ids.isEmpty, !model.isCommandPaletteOpen, !model.isOnboardingVisible, model.activeSheet == nil else { return false }
+struct MediaGrid {
+    let sections: [[String]]
+    let columns: Int
+
+    func move(from selection: String?, key: UInt16) -> String? {
+        let ids = sections.flatMap { $0 }
+        guard let selection, let current = ids.firstIndex(of: selection) else { return ids.first }
+        if key == 123 || key == 124 {
+            return ids[min(max(0, current + (key == 123 ? -1 : 1)), ids.count - 1)]
+        }
+        let rows = sections.flatMap { section in
+            stride(from: 0, to: section.count, by: columns).map {
+                section[$0..<min($0 + columns, section.count)]
+            }
+        }
+        guard let row = rows.firstIndex(where: { $0.contains(selection) }),
+              let index = rows[row].firstIndex(of: selection) else { return nil }
+        let next = row + (key == 125 ? 1 : -1)
+        guard rows.indices.contains(next) else { return selection }
+        let column = index - rows[row].startIndex
+        return rows[next][rows[next].startIndex + min(column, rows[next].count - 1)]
+    }
+}
+
+private struct MediaNavigation: ViewModifier {
+    @ObservedObject var model: AppModel
+    let grid: MediaGrid
+    @Binding var selection: String?
+    let path: String?
+    @Binding var preview: URL?
+    let scroll: ScrollViewProxy
+    @StateObject private var lookup = FileLookup()
+
+    func body(content: Content) -> some View {
+        let target = FileTarget(id: selection, path: path)
+        content.background(MediaKeys { key in
+            guard !model.isCommandPaletteOpen, !model.isOnboardingVisible, model.activeSheet == nil else { return false }
             if key == 49 {
-                guard !model.isHeadlessCapture, let path else { return false }
-                Task { @MainActor in preview.wrappedValue = await Task.detached { existingFile(path) }.value }
+                guard !model.isHeadlessCapture, target.path != nil, selection == target.id else { return false }
+                lookup.refresh(target) { url in
+                    if selection == target.id { preview = url }
+                }
             } else {
-                let current = selection.wrappedValue.flatMap { ids.firstIndex(of: $0) }
-                let step = key == 125 ? columns : key == 126 ? -columns : key == 123 ? -1 : 1
-                let id = ids[current.map { min(max(0, $0 + step), ids.count - 1) } ?? 0]
-                selection.wrappedValue = id
+                guard let id = grid.move(from: selection, key: key) else { return false }
+                lookup.cancel()
+                selection = id
                 scroll.scrollTo(id)
             }
             return true
-        }).quickLookPreview(preview)
+        })
+        .onChange(of: target) { _ in lookup.cancel() }
+        .onDisappear { lookup.cancel() }
+        .quickLookPreview($preview)
+    }
+}
+
+extension View {
+    func mediaKeys(model: AppModel, sections: [[String]], selection: Binding<String?>, columns: Int,
+                   path: String?, preview: Binding<URL?>, scroll: ScrollViewProxy) -> some View {
+        modifier(MediaNavigation(model: model, grid: MediaGrid(sections: sections, columns: columns),
+                                 selection: selection, path: path, preview: preview, scroll: scroll))
     }
 }

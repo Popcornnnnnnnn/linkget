@@ -109,11 +109,7 @@ final class AppModel: ObservableObject {
     @Published var cloudPasscode: String = "" {
         didSet {
             guard !isSeedingSample, oldValue != cloudPasscode else { return }
-            cloudRequestID &+= 1
-            cloudTree = nil
-            selectedCloudFileIndices = []
-            cloudError = nil
-            cloudDiagnosis = nil
+            invalidateCloudAndTorrentResults()
         }
     }
     @Published var cloudFileSearch: String = ""
@@ -181,8 +177,8 @@ final class AppModel: ObservableObject {
     private var qrRequestID: UInt64 = 0
     private var historyRequestID: UInt64 = 0
     private var doctorRequestID: UInt64 = 0
-    private var cloudRequestID: UInt64 = 0
-    private var tgRequestID: UInt64 = 0
+    @Published private var pickerTask: Task<Void, Never>?
+    var isInboxBusy: Bool { isBusy || pickerTask != nil }
     private var lastCLIPathOverride: String = ""
     private var pendingAuthRetryTaskID: String?
     private var isSeedingSample: Bool = false
@@ -228,8 +224,7 @@ final class AppModel: ObservableObject {
     }
 
     private func invalidateCloudAndTorrentResults() {
-        if let cloudDiagnosis, activeDiagnosis == cloudDiagnosis { activeDiagnosis = nil }
-        cloudRequestID &+= 1
+        cancelPicker()
         cloudTree = nil
         selectedCloudFileIndices = []
         expandedCloudFolders = []
@@ -240,8 +235,7 @@ final class AppModel: ObservableObject {
     }
 
     private func invalidateTelegramResults() {
-        if let cloudDiagnosis, activeDiagnosis == cloudDiagnosis { activeDiagnosis = nil }
-        tgRequestID &+= 1
+        cancelPicker()
         tgScanResult = nil
         selectedTgIndices = []
         cloudError = nil
@@ -607,7 +601,7 @@ final class AppModel: ObservableObject {
         if ext == "torrent" {
             urlInput = fileURL.path
             openWorkspace(section: .inbox)
-            await inspectTorrent(target: fileURL.path)
+            inspectPicker()
             return
         }
         if ["png", "jpg", "jpeg", "webp", "heic"].contains(ext) {
@@ -804,13 +798,71 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func cancelPicker() {
+        pickerTask?.cancel()
+        pickerTask = nil
+    }
+
     func inspectPicker() {
-        guard !isBusy else { return }
-        switch inboxPicker {
-        case .pan: Task { await parseCloudShare() }
-        case .torrent: Task { await inspectTorrent(target: cloudInputURL) }
-        case .telegram: Task { await scanTelegramChannel() }
-        case nil: break
+        guard !isInboxBusy, let picker = inboxPicker else { return }
+        let target = (picker == .telegram ? tgTargetInput : cloudInputURL).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return }
+        let passcode = cloudPasscode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let proxy = state.settings.proxyOverride
+        let override = state.settings.cliPathOverride
+        let filter = tgMediaFilter
+        cloudError = nil
+        cloudDiagnosis = nil
+        pickerTask = Task {
+            // Invalidation releases the old task immediately. Its completion
+            // must never unlock a newer picker or publish an old diagnosis.
+            defer { if !Task.isCancelled { pickerTask = nil } }
+            let binary = await Task.detached { CLIRunner.resolveBinary(overridePath: override) }.value
+            guard !Task.isCancelled else { return }
+            guard let binary else {
+                cloudDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+                return
+            }
+            do {
+                let args: [String]
+                switch picker {
+                case .pan:
+                    args = try CommandBuilder.buildPanListArguments(url: target, passcode: passcode)
+                case .torrent:
+                    let kind = LinkDetector.detect(in: target)?.kind
+                    let remote = ["http", "https"].contains(URLComponents(string: target)?.scheme?.lowercased() ?? "")
+                    args = try CommandBuilder.buildTorrentInspectArguments(
+                        target: target, fetchRemote: remote || kind == .magnet || kind == .thunder)
+                case .telegram:
+                    args = try CommandBuilder.buildTelegramScanArguments(target: target, mediaType: filter, proxy: proxy)
+                }
+                let result = try await runner.run(executable: binary, arguments: args, proxyOverride: proxy,
+                                                  interruptOnCancel: true)
+                guard !Task.isCancelled else { return }
+                guard result.exitCode == 0 else {
+                    let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                    cloudDiagnosis = ErrorDiagnoser.diagnose(rawError: message, url: target, lang: lang)
+                    if picker == .pan { handlePotentialSessionExpiry(rawError: message, url: target) }
+                    return
+                }
+                switch picker {
+                case .pan:
+                    let tree = try JSONParsers.parsePanListJSON(result.stdout, sourceURL: target, sourcePasscode: passcode)
+                    cloudTree = tree
+                    selectedCloudFileIndices = tree.selectableIndices
+                case .torrent:
+                    let torrent = try JSONParsers.parseTorrentInspectJSON(result.stdout)
+                    torrentResult = torrent
+                    selectedTorrentIndices = Set(torrent.files.compactMap(\.selectIndex))
+                case .telegram:
+                    let scan = try JSONParsers.parseTelegramScanJSON(result.stdout)
+                    tgScanResult = scan
+                    selectedTgIndices = Set(scan.items.map(\.index))
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                cloudDiagnosis = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: target, lang: lang)
+            }
         }
     }
 
@@ -928,148 +980,6 @@ final class AppModel: ObservableObject {
 
     // MARK: - Cloud / BT / TG Actions
 
-    func parseCloudShare() async {
-        let targetURL = cloudInputURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetPasscode = cloudPasscode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !targetURL.isEmpty else { return }
-        cloudError = nil
-        cloudDiagnosis = nil
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
-            cloudDiagnosis = card
-            activeDiagnosis = card
-            return
-        }
-        cloudRequestID &+= 1
-        let reqID = cloudRequestID
-        do {
-            let args = try CommandBuilder.buildPanListArguments(
-                url: targetURL,
-                passcode: targetPasscode
-            )
-            isBusy = true
-            defer { isBusy = false }
-            let result = try await runner.run(executable: executable, arguments: args, proxyOverride: state.settings.proxyOverride)
-            guard reqID == cloudRequestID else { return }
-            guard result.exitCode == 0 else {
-                let rawErr = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
-                let card = ErrorDiagnoser.diagnose(rawError: rawErr, url: targetURL, lang: lang)
-                cloudDiagnosis = card
-                cloudError = card.plainReason
-                activeDiagnosis = card
-                handlePotentialSessionExpiry(rawError: rawErr, url: targetURL)
-                return
-            }
-            let parsed = try JSONParsers.parsePanListJSON(result.stdout, sourceURL: targetURL, sourcePasscode: targetPasscode)
-            guard reqID == cloudRequestID else { return }
-            cloudTree = parsed
-            selectedCloudFileIndices = parsed.selectableIndices
-            cloudError = nil
-            cloudDiagnosis = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard reqID == cloudRequestID else { return }
-            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetURL, lang: lang)
-            cloudDiagnosis = card
-            cloudError = LinkDetector.redactSensitive(error.localizedDescription)
-            activeDiagnosis = card
-        }
-    }
-
-    func inspectTorrent(target: String) async {
-        let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanTarget.isEmpty else { return }
-        cloudError = nil
-        cloudDiagnosis = nil
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
-            cloudDiagnosis = card
-            return
-        }
-        cloudRequestID &+= 1
-        let reqID = cloudRequestID
-        do {
-            let kind = LinkDetector.detect(in: cleanTarget)?.kind
-            let args = try CommandBuilder.buildTorrentInspectArguments(
-                target: cleanTarget, fetchRemote: kind == .magnet || kind == .thunder
-            )
-            isBusy = true
-            defer { isBusy = false }
-            let result = try await runner.run(executable: executable, arguments: args)
-            guard reqID == cloudRequestID else { return }
-            guard result.exitCode == 0 else {
-                let rawErr = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
-                let card = ErrorDiagnoser.diagnose(rawError: rawErr, url: cleanTarget, lang: lang)
-                cloudDiagnosis = card
-                cloudError = card.plainReason
-                activeDiagnosis = card
-                return
-            }
-            let parsed = try JSONParsers.parseTorrentInspectJSON(result.stdout)
-            guard reqID == cloudRequestID else { return }
-            torrentResult = parsed
-            selectedTorrentIndices = Set(parsed.files.compactMap(\.selectIndex))
-            cloudError = nil
-            cloudDiagnosis = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard reqID == cloudRequestID else { return }
-            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: cleanTarget, lang: lang)
-            cloudDiagnosis = card
-            cloudError = LinkDetector.redactSensitive(error.localizedDescription)
-            activeDiagnosis = card
-        }
-    }
-
-    func scanTelegramChannel() async {
-        let target = tgTargetInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { return }
-        cloudError = nil
-        cloudDiagnosis = nil
-        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
-            let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
-            cloudDiagnosis = card
-            return
-        }
-        tgRequestID &+= 1
-        let reqID = tgRequestID
-        do {
-            let args = try CommandBuilder.buildTelegramScanArguments(
-                target: target,
-                mediaType: tgMediaFilter,
-                proxy: state.settings.proxyOverride
-            )
-            isBusy = true
-            defer { isBusy = false }
-            let result = try await runner.run(executable: executable, arguments: args, proxyOverride: state.settings.proxyOverride)
-            guard reqID == tgRequestID else { return }
-            guard result.exitCode == 0 else {
-                let rawErr = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
-                let card = ErrorDiagnoser.diagnose(rawError: rawErr, url: target, lang: lang)
-                cloudDiagnosis = card
-                cloudError = card.plainReason
-                activeDiagnosis = card
-                return
-            }
-            let parsed = try JSONParsers.parseTelegramScanJSON(result.stdout)
-            guard reqID == tgRequestID else { return }
-            tgScanResult = parsed
-            selectedTgIndices = Set(parsed.items.map(\.index))
-            cloudError = nil
-            cloudDiagnosis = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard reqID == tgRequestID else { return }
-            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: target, lang: lang)
-            cloudDiagnosis = card
-            cloudError = LinkDetector.redactSensitive(error.localizedDescription)
-            activeDiagnosis = card
-        }
-    }
-
     private func runDedicatedTransfer(
         url: String,
         title: String,
@@ -1084,7 +994,6 @@ final class AppModel: ObservableObject {
             let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             activeDiagnosis = card
             activeDiagnosisTaskTitle = title
-            cloudDiagnosis = card
             statusBanner = CLIRunnerError.binaryNotFound.localizedDescription
             return
         }
@@ -2266,6 +2175,7 @@ final class AppModel: ObservableObject {
         qrTask?.cancel()
         hotkeyManager.unregister()
         previewTask?.cancel()
+        cancelPicker()
         runner.cancelAll()
         NSApplication.shared.terminate(nil)
     }

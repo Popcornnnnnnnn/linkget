@@ -20,7 +20,6 @@ struct CloudBtTgView: View {
                     onFix: { model.executeDiagnosisFix(diag) },
                     onCopyCommand: { model.copyToClipboard(diag.suggestedCommand) },
                     onDismiss: {
-                        if model.activeDiagnosis == diag { model.activeDiagnosis = nil }
                         model.cloudDiagnosis = nil
                         model.cloudError = nil
                     }

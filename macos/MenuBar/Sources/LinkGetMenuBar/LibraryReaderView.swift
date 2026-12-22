@@ -121,7 +121,8 @@ struct LibraryReaderView: View {
                         }
                     }.padding(20)
                 }
-                .mediaKeys(model: model, ids: sections.flatMap { $0.items.map(\.id) }, selection: Binding(get: { selected.id }, set: { model.selectedHistoryID = $0 }),
+                .mediaKeys(model: model, sections: sections.map { $0.items.map(\.id) },
+                           selection: Binding(get: { model.selectedHistoryEntry?.id }, set: { model.selectedHistoryID = $0 }),
                            columns: columns, path: selected.outputPath, preview: $preview, scroll: scroll)
             }
         }
@@ -186,11 +187,12 @@ private struct InspectorLinks: View {
     @Environment(\.lgPalette) private var palette
     @ObservedObject var model: AppModel
     let entry: HistoryEntry
-    @State private var file: URL?
+    @StateObject private var lookup = FileLookup()
+    private var target: FileTarget { FileTarget(id: entry.id, path: entry.outputPath) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let file {
+            if let file = lookup.file(for: target) {
                 HStack(spacing: 14) {
                     Button(model.t(.openAction)) { NSWorkspace.shared.open(file) }
                     Button(model.t(.revealInFinder)) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
@@ -201,7 +203,7 @@ private struct InspectorLinks: View {
             Button(model.t(.libraryOpenOriginal)) { model.openExternalURL(entry.url) }
         }
         .font(.system(size: 12)).buttonStyle(.link).foregroundStyle(palette.accentText)
-        .modifier(LocalFileMonitor(path: entry.outputPath, file: $file))
+        .modifier(LocalFileMonitor(target: target, lookup: lookup))
     }
 }
 

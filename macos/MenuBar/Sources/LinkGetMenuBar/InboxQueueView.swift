@@ -61,7 +61,7 @@ struct InboxQueueView: View {
                     }
                 }.padding(.horizontal, 24).padding(.vertical, 20)
             }
-            .mediaKeys(model: model, ids: model.state.tasks.map(\.id), selection: $selectedID, columns: 1,
+            .mediaKeys(model: model, sections: [model.state.tasks.map(\.id)], selection: $selectedID, columns: 1,
                        path: selectedPath, preview: $preview, scroll: scroll)
         }
         .foregroundStyle(palette.textPrimary)
@@ -111,7 +111,7 @@ struct InboxQueueView: View {
                     } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(palette.textSecondary).accessibilityLabel(model.t(.clearAction))
                 }
-                if model.isBusy {
+                if model.isInboxBusy {
                     ProgressView().controlSize(.small)
                 }
                 Button(action: submit) {
@@ -120,7 +120,7 @@ struct InboxQueueView: View {
                         Image(systemName: "return").font(.caption)
                     }.fixedSize()
                 }.buttonStyle(LinearPrimaryButtonStyle(compact: true))
-                    .disabled(!model.canStartQuickSave || model.isBusy)
+                    .disabled(!model.canStartQuickSave || model.isInboxBusy)
             }
             .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 6)
             .background(palette.elevated, in: RoundedRectangle(cornerRadius: 10))
@@ -135,7 +135,7 @@ struct InboxQueueView: View {
     }
 
     private func submit() {
-        guard model.canStartQuickSave, !model.isBusy else { return }
+        guard model.canStartQuickSave, !model.isInboxBusy else { return }
         if model.inboxPicker != nil { model.inspectPicker() } else { model.startQuickSave() }
     }
 
