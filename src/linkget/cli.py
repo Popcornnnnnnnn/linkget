@@ -3476,7 +3476,7 @@ def download(args, setup_results, records=None, media_consumer=None):
         transfers.verify(files)
         phase = 'save' if folder else 'import'
         with saving_activity("Saving" if folder else "Importing"):
-            jobs.record(destination_files=[])
+            transfers.start_outputs()
             if folder:
                 saved, skipped = save_folder(files, folder)
                 if (save_cover_on and cover_source is not None) or (save_subs_on and selected_sub_tracks) or (danmaku_mode == "ass" and danmaku_items):

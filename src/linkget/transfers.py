@@ -34,13 +34,6 @@ class TransferSet:
         previous = self.validate(old) if old is not None else {}
         if old and old['scope'] != scope:
             raise ValueError('The retained media plan belongs to another post; files were kept. Use retry --redownload.')
-        invalidated_stages = [
-            row['stage']
-            for row in previous.values()
-            if row.get('error_type') == 'FormatValidationError' and isinstance(row.get('stage'), str) and row['stage']
-        ]
-        if invalidated_stages:
-            protect(invalidated_stages, self.current)
         rows = []
         for index, (kind, target) in enumerate(plan, 1):
             key = hashlib.sha256((scope + ':' + str(index) + ':' + kind + ':' + target).encode()).hexdigest()
@@ -186,15 +179,10 @@ def invalidate(files):
         return
     TransferSet.validate(data)
     data = copy.deepcopy(data)
-    rejected = {str(ownership.canonical(path)) for path in files} | {str(Path(path).resolve()) for path in files}
-    stages = []
+    rejected = {str(Path(path).resolve()) for path in files}
     for row in data['items']:
         if row.get('path') in rejected:
             row.update(state='failed', error_type='FormatValidationError')
-            if row.get('stage'):
-                stages.append(row['stage'])
-    if stages:
-        protect(stages, current)
     journal.update(index, media_progress=data)
 
 
@@ -277,6 +265,17 @@ def proof_for(path):
 def open_verified(path):
     with proof_for(path).open() as stream:
         yield stream
+
+
+def start_outputs():
+    """Begin a new save. Files from earlier saves stay protected but are not re-verified."""
+    current = jobs.current()
+    if current:
+        journal, index = current
+        with journal.mutex:
+            row = journal.data['items'][index - 1]
+            earlier = {str(path): {'path': str(path)} for path in staging.saved_paths(row)}
+            journal.update(index, destination_files=[], earlier_destination_files=list(earlier.values()))
 
 
 def record_outputs(proofs):

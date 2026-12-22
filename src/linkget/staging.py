@@ -18,6 +18,10 @@ def contains(root, path):
     return path is not None and Path(path).resolve().is_relative_to(Path(root).resolve())
 
 
+# Not content by themselves: logs, metadata, subtitles, danmaku and partial transfers.
+SIDECARS = {".log", ".json", ".xml", ".ass", ".srt", ".vtt", ".part"}
+
+
 def _root(path):
     root = Path(path)
     if (not root.is_absolute() or not root.name.startswith("linkget-")
@@ -122,6 +126,65 @@ def remember_earlier(status):
             status("Files kept", f"Earlier temporary files: {error}", "33")
 
 
+def saved_paths(item):
+    """Every file this item has recorded as saved, including earlier saves."""
+    records = []
+    for name in ("earlier_destination_files", "destination_files"):
+        value = item.get(name)
+        if value is not None and (not isinstance(value, list) or any(
+                not isinstance(entry, dict) or not isinstance(entry.get("path"), str) for entry in value)):
+            raise ValueError("The saved-file record is invalid; files were kept.")
+        records += value or []
+    return [Path(entry["path"]) for entry in records]
+
+
+def protect_unsaved(saved, *, observed=False, origin=None):
+    """Protect every stage holding content that is not in `saved` (SHA-256 values).
+
+    Call this before deleting anything: an interruption can then only leave
+    extra files behind. The default checks earlier stages against their creation
+    records. `observed` also checks the current stage and reads what is on disk,
+    except for `origin`, the [path, identity] of the stage `saved` came from.
+    """
+    journal, index = jobs.current()
+    row = journal.data["items"][index - 1]
+    unsaved = []
+    for path in paths(row):
+        root = Path(path)
+        if root.is_symlink() or not root.is_dir():
+            continue
+        if observed:
+            if [str(root.resolve()), identity(root)] == origin:
+                continue
+            try:
+                files = _inventory(root)[0]
+            except (OSError, ValueError, RuntimeError):
+                unsaved.append(root)
+                continue
+        else:
+            if path == row.get("stage"):
+                continue
+            # Without a creation record, cleanup keeps the stage anyway.
+            files = (row.get("stage_snapshots", {}).get(str(root.resolve())) or {}).get("files", {})
+        if any(checksum not in saved and Path(name).suffix.lower() not in SIDECARS
+               for name, checksum in files.items()):
+            unsaved.append(root)
+    if unsaved:
+        if __package__:
+            from .transfers import protect
+        else:
+            from transfers import protect
+        protect(unsaved)
+
+
+def _current_content(row):
+    """Hashes of the content this item has just saved, or derived its saved files from."""
+    progress = (row.get("media_progress") or {}).get("items", [])
+    records = (row.get("destination_files") or []) + ((row.get("ready") or {}).get("files") or []) + [
+        entry for entry in progress if entry.get("state") == "complete" and entry.get("stage") == row.get("stage")]
+    return {entry.get("sha256") for entry in records}
+
+
 def _protected_targets(journal, index, folder=None):
     protected = [jobs.directory().parent.resolve()]
     if folder is not None:
@@ -132,14 +195,7 @@ def _protected_targets(journal, index, folder=None):
         for number, item in enumerate(other.data["items"], 1):
             if item.get("destination_folder"):
                 protected.append(Path(item["destination_folder"]).resolve())
-            dest_files = item.get("destination_files")
-            if dest_files is not None:
-                if not isinstance(dest_files, list):
-                    raise ValueError("Invalid destination_files metadata")
-                for dest in dest_files:
-                    if not isinstance(dest, dict) or not isinstance(dest.get("path"), str):
-                        raise ValueError("Invalid destination_files entry")
-                    protected.append(Path(dest["path"]).resolve())
+            protected.extend(path.resolve() for path in saved_paths(item))
             if other.identifier == journal.identifier and number == index:
                 continue
             protected.extend(Path(path).resolve() for path in paths(item))
@@ -225,6 +281,11 @@ def cleanup(status, folder=None, *, photos_verified=False):
     verify_outputs()
     journal, index = current
     row = journal.data["items"][index - 1]
+    try:
+        protect_unsaved(_current_content(row))
+    except (ValueError, TypeError, AttributeError):
+        status("Files kept", "The temporary cleanup record is invalid", "33")
+        return
     receipt = row.get("receipt")
     # Folder recovery must not discard evidence for an unverified Photos import.
     if receipt and any(Path(item["path"]).exists() for item in receipt.get("staged", [])):
@@ -254,7 +315,7 @@ def cleanup(status, folder=None, *, photos_verified=False):
             if not isinstance(protected_stages, list) or any(not isinstance(value, str) for value in protected_stages):
                 raise ValueError('The protected stage list is invalid; files are kept')
             if str(root) in protected_stages:
-                raise ValueError('A temporary copy was replaced concurrently; this stage is kept for review')
+                raise ValueError('It holds content that was changed or is not saved elsewhere, so it is kept for review')
             if any(target == root or root in target.parents for target in protected):
                 raise ValueError("The temporary folder contains a save destination or another task's files")
             record = snapshots.get(str(root))

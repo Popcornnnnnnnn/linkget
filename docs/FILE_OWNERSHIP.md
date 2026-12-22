@@ -30,24 +30,19 @@ read as new permission to trust or delete its current pathname.
    hash-only receipts may authorize a checked copy, but cannot acquire deletion
    authority during recovery. Explicit `--redownload` protects old stages before
    discarding their plan, including when no ordinary retry was attempted first.
-   Format-probe invalidation (`transfers.invalidate`) also protects the stage
-   holding rejected downloads (and `TransferSet.__init__` protects legacy
-   `FormatValidationError` rows on retry) so a later ordinary retry cannot delete them.
-6. Recovery never deletes stage files directly; all stage cleanup routes through
-   `staging.cleanup`, which enforces cross-task destination (including recorded
-   `destination_files`), Photos receipt, and `protected_stages` checks.
-   Photos receipts record their download generation (stage path, stage identity,
-   and pre-deduplication source hashes) and preserve it across `prune_receipt`.
-   `recover --verify` cleans only the verified receipt's retained originals,
-   merges managed proofs without erasing earlier `destination_files`, and lets
-   `staging.cleanup` touch a stage only when that stage is proven to be the
-   receipt's generation (falling back to a strict count-aware comparison for
-   legacy receipts without generation metadata); in every other valid case the
-   stage is kept and persistently added to `protected_stages`, while missing or
-   invalid `ready` evidence keeps the receipt intact and fails with
-   `retry --redownload`. X Article promotion only removes a temporary stage
-   when it contains solely its own log and pinned empty media directories, and
-   otherwise persistently protects the stage.
+6. A temporary stage is removed only when all of its content is saved elsewhere.
+   Before deleting anything, `staging.protect_unsaved` compares SHA-256 values and
+   persists every stage that fails in `protected_stages`, which later cleanup,
+   retries and `linkget clean` respect. An interruption can therefore only leave
+   extra files. Logs, metadata, subtitles and partial transfers do not count as
+   content. A normal save checks earlier stages of the item. `recover --verify`
+   checks the current stage too, against the files Photos holds.
+7. Recovery never deletes stage files directly; `staging.cleanup` does, after
+   checking other tasks' folders and every recorded saved file. A Photos receipt
+   names the stage it came from. If the item has a newer download that is not
+   saved, verifying the older receipt leaves the item unfinished and prints the
+   next command. An X Article link removes its temporary stage only if that holds
+   nothing but LinkGet's log and empty folders.
 
 `FileProof` is immutable. `created=False` remains false when serialized or passed
 through `FileList`; reading a file successfully cannot promote it to true. The

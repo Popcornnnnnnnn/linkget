@@ -50,14 +50,7 @@ def _protected_index():
         if destination:global_protected.append(Path(destination).resolve())
         for number,row in enumerate(other.data['items'],1):
             if row.get('destination_folder'):global_protected.append(Path(row['destination_folder']).resolve())
-            dest_files=row.get('destination_files')
-            if dest_files is not None:
-                if not isinstance(dest_files,list):
-                    raise ValueError('Invalid destination_files metadata')
-                for dest in dest_files:
-                    if not isinstance(dest,dict) or not isinstance(dest.get('path'),str):
-                        raise ValueError('Invalid destination_files entry')
-                    global_protected.append(Path(dest['path']).resolve())
+            global_protected.extend(path.resolve() for path in staging.saved_paths(row))
             item_stages[(other.identifier,number)]=[Path(path).resolve() for path in staging.paths(row)]
     return global_protected,item_stages
 
