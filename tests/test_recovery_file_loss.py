@@ -26,6 +26,7 @@ from linkget import (
     preflight,
     recovery,
     staging,
+    transfers,
     web_article,
     x_article,
     xiaohongshu,
@@ -1123,6 +1124,59 @@ class RecoveryFileLossTests(unittest.TestCase):
         self.assertEqual(self._read_item(task_id)["status"], "completed")
         self._clean_refuses_stage(extra.parent.parent, expected_reason="protected_stage")
         self.assertEqual(extra.read_bytes(), CONTENT_B)
+
+    def _finished_stage(self):
+        """A finished task whose temporary folder was kept."""
+        owner = jobs.Journal.create([URL], None)
+        stage = Path(tempfile.mkdtemp(prefix="linkget-")).resolve()
+        owner.update(1, status="completed", stage=str(stage), stage_identity=staging.identity(stage))
+        return stage
+
+    def test_clean_recognizes_a_save_folder_written_in_another_case(self):
+        stage = self._finished_stage()
+        alias = stage.with_name(stage.name.replace("linkget-", "LinkGet-"))
+        if not alias.exists():
+            self.skipTest("The file system is case-sensitive.")
+        saved = alias / "only.png"
+        saved.write_bytes(CONTENT_B)
+        other = jobs.Journal.create([URL], None)
+        with jobs.item(other, 1):
+            transfers.record_outputs([ownership.FileProof.observe(saved)])
+        self._clean_refuses_stage(stage, expected_reason="overlaps_protected_path")
+        self.assertEqual(saved.read_bytes(), CONTENT_B)
+
+    def test_archiving_an_article_keeps_the_record_of_its_earlier_png(self):
+        stage = self._finished_stage()
+        url = "https://x.com/author/status/2124506790020948428"
+        article = {"url": url, "author": "author", "title": "test", "assets": [],
+                   "blocks": [{"type": "paragraph", "text": "hello"}]}
+
+        def fetch(command, stdout=None, **kwargs):
+            stdout.write("[twitter][warning] 2124506790020948428: Error while processing article data (KeyError: 'legacy')\n")
+            return CompletedProcess(command, 0)
+
+        def render(bundle, *args, **kwargs):
+            path = bundle / kwargs["filename"]
+            path.write_bytes(CONTENT_B)
+            return ownership.FileProof.observe(path)
+
+        self._run_cli("config", "--article-folder", str(stage))
+        with patch.object(cli, "find_tool", side_effect=lambda name: name if name == "gallery-dl" else None), \
+                patch.object(cli, "run_process", side_effect=fetch), \
+                patch.object(cli, "_acquire_x_article", return_value=article), \
+                patch.object(cli, "_acquire_article_for_download", return_value=article), \
+                patch.object(cli.article_image, "render", side_effect=render):
+            with patch.object(cli, "import_photos", side_effect=RuntimeError("simulated")):
+                code, out, err = self._run_cli(url, "--photos", "--browser", "none", "--json")
+            self.assertEqual(code, 1, out + err)
+            report = json.loads(out)
+            saved = Path(report["saved_files"][0])
+            self.assertEqual(saved.parent, stage)
+            code, out, err = self._run_cli(
+                "retry", report["task_id"], "--folder", str(self.root / "articles"), "--browser", "none")
+            self.assertEqual(code, 0, out + err)
+        self._clean_refuses_stage(stage, expected_reason="overlaps_protected_path")
+        self.assertEqual(saved.read_bytes(), CONTENT_B)
 
     def test_verify_does_not_protect_the_unclipped_download(self):
         for owned, legacy, folder_first in ((True, False, False), (True, False, True), (True, True, False),

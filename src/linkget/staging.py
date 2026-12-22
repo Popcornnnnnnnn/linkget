@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import tempfile
+import unicodedata
 
 if __package__:
     from . import jobs, ownership
@@ -22,10 +23,18 @@ def contains(root, path):
 SIDECARS = {".log", ".json", ".xml", ".ass", ".srt", ".vtt", ".part"}
 
 
+# Written by Finder and by Live Photo pairing.
+TOOL_FILES = {".DS_Store", ".livephoto-helper", ".metadata.jpg"}
+
+
 def _is_content(name):
-    # Hidden files are tool leftovers, such as the Live Photo helper, or .DS_Store.
     path = Path(name)
-    return not path.name.startswith(".") and path.suffix.lower() not in SIDECARS
+    return path.name not in TOOL_FILES and path.suffix.lower() not in SIDECARS
+
+
+def comparable(path):
+    """A resolved path for overlap checks. macOS volumes usually ignore case, but resolve() keeps it."""
+    return Path(unicodedata.normalize("NFD", str(Path(path).resolve())).casefold())
 
 
 def _root(path):
@@ -229,19 +238,19 @@ def _current_content(row):
 
 
 def _protected_targets(journal, index, folder=None):
-    protected = [jobs.directory().parent.resolve()]
+    protected = [comparable(jobs.directory().parent)]
     if folder is not None:
-        protected.append(Path(folder).resolve())
+        protected.append(comparable(folder))
     for other in jobs.all_journals():
         if other.data.get("options", {}).get("folder"):
-            protected.append(Path(other.data["options"]["folder"]).resolve())
+            protected.append(comparable(other.data["options"]["folder"]))
         for number, item in enumerate(other.data["items"], 1):
             if item.get("destination_folder"):
-                protected.append(Path(item["destination_folder"]).resolve())
-            protected.extend(path.resolve() for path in saved_paths(item))
+                protected.append(comparable(item["destination_folder"]))
+            protected.extend(comparable(path) for path in saved_paths(item))
             if other.identifier == journal.identifier and number == index:
                 continue
-            protected.extend(Path(path).resolve() for path in paths(item))
+            protected.extend(comparable(path) for path in paths(item))
     return protected
 
 
@@ -261,7 +270,7 @@ def discard_empty(path, expected_identity, log_proof=None, created_dirs=()):
                     or str(root) in protected_stages):
                 return False
             protected = _protected_targets(journal, index)
-            if any(target == root or root in target.parents for target in protected):
+            if any(target == comparable(root) or comparable(root) in target.parents for target in protected):
                 return False
         allowed_dirs = {}
         for item in created_dirs:
@@ -360,7 +369,7 @@ def cleanup(status, folder=None, *, photos_verified=False):
                 raise ValueError('The protected stage list is invalid; files are kept')
             if str(root) in protected_stages:
                 raise ValueError('It holds content that was changed or is not saved elsewhere, so it is kept for review')
-            if any(target == root or root in target.parents for target in protected):
+            if any(target == comparable(root) or comparable(root) in target.parents for target in protected):
                 raise ValueError("The temporary folder contains a save destination or another task's files")
             record = snapshots.get(str(root))
             if (not isinstance(record, dict) or record.get('created') is not True or identity(root) != record.get("identity")

@@ -35,8 +35,8 @@ read as new permission to trust or delete its current pathname.
    persists every stage that fails in `protected_stages`, which later cleanup,
    retries and `linkget clean` respect. An interruption can therefore only leave
    extra files. Once a save is verified, LinkGet does not track later changes to it.
-   Logs, metadata, subtitles, hidden files and partial transfers do not count as
-   content. A Photos receipt also lists the files that were in the stage but not
+   Logs, metadata, subtitles, partial transfers, `.DS_Store` and Live Photo
+   helper files do not count as content. A Photos receipt also lists the files that were in the stage but not
    being saved, such as the full video of a clip; they do not count while unchanged.
    A normal save checks earlier stages of the item, and protects a stage whose
    recorded files were edited. `recover --verify` reads every stage, including the

@@ -749,7 +749,8 @@ def _acquire_article_for_download(url, target, args, setup_results):
 def download_x_article_photo(args, article, evidence, started):
     status("Destination", "Photos")
     status("Article", article.get("title") or "X Article")
-    jobs.record(destination_folder="Photos", destination_files=[])
+    transfers.start_outputs()
+    jobs.record(destination_folder="Photos")
     evidence.update(title=article.get("title"), author=article.get("author"), article_photo="failed")
     phase = "download"
     try:
@@ -781,7 +782,8 @@ def download_x_article_photo(args, article, evidence, started):
                         folder = resolve_article_folder(args.folder)
                     else:
                         folder = Path.home() / "Downloads"
-                    jobs.record(destination_folder=str(folder), destination_files=[])
+                    transfers.start_outputs()
+                    jobs.record(destination_folder=str(folder))
                     save_folder(files, folder)
                 except (OSError, ValueError, RuntimeError) as copy_error:
                     retained = retain_originals(files)
@@ -877,6 +879,7 @@ def download_article_target(args, target, setup_results, evidence, started, *, p
         raise
 
     written_sorted = [p for p in written if p.is_file()]
+    transfers.start_outputs()
     jobs.record(
         destination_folder=str(bundle_dir),
         destination_files=[{"path": str(p)} for p in written_sorted],
