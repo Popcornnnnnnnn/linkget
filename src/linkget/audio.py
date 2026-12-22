@@ -365,7 +365,6 @@ def prepare_audio(files, live_pairs, metadata_by_file, default_metadata, source_
     if not audible:
         raise RuntimeError("Downloaded media has no audio track.")
 
-    output_dir.mkdir(parents=True, exist_ok=True)
     cover_out_dir = output_dir.parent / "audio-cover"
     work_dir = output_dir.parent / "audio-work"
     used_names = set()
@@ -420,11 +419,18 @@ def prepare_audio(files, live_pairs, metadata_by_file, default_metadata, source_
                 final_path = cover_out_path
             else:
                 add_note("Cover art could not be embedded; saved audio without thumbnail.")
+                try:
+                    if cover_out_dir.is_dir() and not any(cover_out_dir.iterdir()):
+                        cover_out_dir.rmdir()
+                except OSError:
+                    pass
+                output_dir.mkdir(parents=True, exist_ok=True)
                 out_path = output_dir / candidate_name
                 command = _ffmpeg_command(tools["ffmpeg"], source_path, out_path, ext, copy_audio, target_format, meta, cover_path=None)
                 result = run_process(command, capture_output=True, text=True, timeout=300)
                 final_path = out_path
         else:
+            output_dir.mkdir(parents=True, exist_ok=True)
             out_path = output_dir / candidate_name
             command = _ffmpeg_command(tools["ffmpeg"], source_path, out_path, ext, copy_audio, target_format, meta, cover_path=None)
             result = run_process(command, capture_output=True, text=True, timeout=300)

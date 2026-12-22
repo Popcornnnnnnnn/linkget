@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from offline_guard import sitecustomize
@@ -24,3 +25,36 @@ class OfflineGuardTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Real Keychain", result.stderr)
+
+    def test_private_test_tmpdir_is_short_inherited_and_removed_on_exit(self):
+        test_tmp = os.environ.get("LINKGET_TEST_TMPDIR")
+        self.assertTrue(test_tmp)
+        self.assertEqual(os.path.realpath(tempfile.gettempdir()), os.path.realpath(test_tmp))
+        self.assertLess(len(test_tmp), 48)
+
+        # A child inheriting LINKGET_TEST_TMPDIR reuses it without deleting it on exit.
+        child = subprocess.run(
+            [sys.executable, "-c", "import os, tempfile; print(os.environ['LINKGET_TEST_TMPDIR']); print(tempfile.gettempdir())"],
+            capture_output=True, text=True, check=True,
+        )
+        lines = child.stdout.strip().splitlines()
+        self.assertEqual(os.path.realpath(lines[0]), os.path.realpath(test_tmp))
+        self.assertEqual(os.path.realpath(lines[1]), os.path.realpath(test_tmp))
+        self.assertTrue(Path(test_tmp).is_dir())
+
+        # A fresh top-level test process creates its own private temp dir and removes it on exit.
+        fresh_env = dict(os.environ)
+        fresh_env.pop("LINKGET_TEST_TMPDIR", None)
+        fresh_env["PYTHONPATH"] = guard_dir
+        fresh = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import os, pathlib, tempfile; root = tempfile.gettempdir(); "
+                "(pathlib.Path(root) / 'linkget-leftover').mkdir(); print(root)",
+            ],
+            env=fresh_env, capture_output=True, text=True, check=True,
+        )
+        fresh_root = Path(fresh.stdout.strip())
+        self.assertNotEqual(fresh_root.resolve(), Path(test_tmp).resolve())
+        self.assertFalse(fresh_root.exists())

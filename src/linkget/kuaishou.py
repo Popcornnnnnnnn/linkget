@@ -8,10 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 if __package__:
+    from . import ownership
     from .progress import plan
     from .runtime import cancellation_check
     from .media import DownloadResult
 else:
+    import ownership
     from progress import plan
     from runtime import cancellation_check
     from media import DownloadResult
@@ -137,16 +139,17 @@ def download(url, directory, cookie_path=None):
             if len(head) < 12 or head[4:8] != b"ftyp":
                 raise RuntimeError("Kuaishou returned an invalid video instead of MP4 media.")
             count = len(head)
-            with partial.open("xb") as output:
+            with ownership.Writer(partial) as output:
                 output.write(head)
                 while chunk := response.read(1024 * 1024):
                     check_cancelled()
                     count += len(chunk)
                     output.write(chunk)
-            expected = response.headers.get("Content-Length")
-            if expected and count != int(expected):
-                raise RuntimeError("Kuaishou download was incomplete; partial files have been kept.")
-            partial.rename(path)
+                expected = response.headers.get("Content-Length")
+                if expected and count != int(expected):
+                    raise RuntimeError("Kuaishou download was incomplete; partial files have been kept.")
+                proof = output.publish(path)
+            ownership.register_created([proof])
         return DownloadResult(expected_count=1, variants={path.name: "exposed_stream"})
     except HTTPError as error:
         raise RuntimeError(f"Kuaishou request failed (HTTP {error.code}). Open the post in your browser and check access.") from error

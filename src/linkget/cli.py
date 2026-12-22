@@ -1195,11 +1195,13 @@ def _clip_accurate_files(files, live_pairs, output_dir, *, clip, ffmpeg, ffprobe
             continue
         candidate_name = src.name
         suffix_idx = 1
-        while candidate_name in used_names or (dest_dir / candidate_name).exists():
+        while candidate_name in used_names or (dest_dir / candidate_name).exists() or (dest_dir / candidate_name).is_symlink():
             candidate_name = f"{src.stem}-{suffix_idx}{src.suffix}"
             suffix_idx += 1
         used_names.add(candidate_name)
         dest = dest_dir / candidate_name
+        if dest.is_symlink():
+            raise ValueError("Clip output path must not be a symbolic link.")
         quality_mod.run_ffmpeg_clip(
             ffmpeg,
             src,
@@ -1298,7 +1300,19 @@ def _apply_filename_template(files, template_spec, stage_dir, metadata):
         copied = ownership.copy(source_proof, target, copier=shutil.copyfileobj)
         new_paths.append(copied.path)
         new_proofs.append(copied)
+    ownership.register_created(new_proofs)
     return ownership.FileList(new_paths, new_proofs)
+
+
+def _with_claimed_proofs(files, claimed):
+    if not claimed:
+        return files
+    by_path = {proof.path: proof for proof in claimed}
+    fallback = (lambda path: files.proof(path)) if isinstance(files, ownership.FileList) else transfers.proof_for
+    return ownership.FileList(
+        list(files),
+        [by_path.get(ownership.canonical(path)) or fallback(path) for path in files],
+    )
 
 
 def configure(args, parser):
@@ -2883,7 +2897,8 @@ def download(args, setup_results, records=None, media_consumer=None):
             if accounts.copy_saved(domain, candidate):
                 cookie_path = candidate
         stage = Path(tempfile.mkdtemp(prefix="linkget-"))
-        jobs.record(stage=str(stage.resolve()), stage_identity=staging.identity(stage))
+        stage_identity = staging.identity(stage)
+        jobs.record(stage=str(stage.resolve()), stage_identity=stage_identity)
         tried_saved = cookie_path is not None
         tried_browser = used_browser or domain in setup_results
         browser_item = provided_item
@@ -2898,6 +2913,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                 download_info = DownloadResult()
                 media_dir = stage / ("media" if attempt == 0 else f"signed-in-media-{attempt}")
                 media_dir.mkdir()
+                media_baseline = None
                 if not getattr(_batch, "state", None) and not runtime.quiet_status():
                     print()
                 log_path = stage / 'download.log'
@@ -2983,6 +2999,9 @@ def download(args, setup_results, records=None, media_consumer=None):
                         else:
                             if meter:
                                 meter.configure(engine, command)
+                            media_baseline = ownership.snapshot_outputs(
+                                media_dir, stage=stage, stage_identity=stage_identity
+                            )
                             result = run_process(command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
                 if result is not None and result.returncode:
                     tail = (stage / "download.log").read_text(errors="replace").splitlines()[-8:]
@@ -3080,6 +3099,8 @@ def download(args, setup_results, records=None, media_consumer=None):
                     # only after ruling out the requested post's own media and article.
                     if (empty_post and not needs_login(x_log_text)
                             and all(p.name == "info.json" for p in media_dir.iterdir())):
+                        if media_baseline is not None:
+                            ownership.claim_outputs(media_dir, media_baseline)
                         quote_parent = target_tid
                         attempt += 1
                         status("Source", "Checking the quoted X post")
@@ -3153,6 +3174,9 @@ def download(args, setup_results, records=None, media_consumer=None):
                     raise RuntimeError("--video requires a single video file. The downloaded files have been kept for review.")
                 if download_info.expected_count is not None and len(files) != download_info.expected_count:
                     raise RuntimeError(f"Incomplete media set: {len(files)} / {download_info.expected_count} files. Files have been kept.")
+                if command is not None and media_baseline is not None:
+                    claimed_media = ownership.claim_outputs(media_dir, media_baseline)
+                    files = _with_claimed_proofs(files, claimed_media)
                 break
             except (DouyinMediaUnavailable, DouyinDownloadInterrupted):
                 # A missing public response can still work with an already
@@ -3235,29 +3259,39 @@ def download(args, setup_results, records=None, media_consumer=None):
         if clip_range is not None and media_consumer is None:
             if getattr(args, "clip_accurate", False):
                 phase = 'postprocess'
+                clip_dir = stage / "clipped"
+                clip_dir.mkdir(mode=0o700)
+                clip_before = ownership.snapshot_outputs(clip_dir, stage=stage, stage_identity=stage_identity)
                 with activity("Clipping (frame-accurate)"):
                     files = _clip_accurate_files(
                         files,
                         download_info.live_pairs,
-                        stage / "clipped",
+                        clip_dir,
                         clip=clip_range,
                         ffmpeg=tools.get("ffmpeg"),
                         ffprobe=tools.get("ffprobe"),
                     )
+                    claimed_clips = ownership.claim_outputs(clip_dir, clip_before)
+                    files = _with_claimed_proofs(files, claimed_clips)
                 download_info.live_pairs = []
                 download_info.expected_count = len(files)
                 phase = 'download'
             elif engine != "yt-dlp":
                 phase = 'postprocess'
+                clip_dir = stage / "clipped"
+                clip_dir.mkdir(mode=0o700)
+                clip_before = ownership.snapshot_outputs(clip_dir, stage=stage, stage_identity=stage_identity)
                 with activity("Clipping"):
                     files = media_limits.clip_media_files(
                         files,
                         download_info.live_pairs,
-                        stage / "clipped",
+                        clip_dir,
                         clip=clip_range,
                         ffmpeg=tools.get("ffmpeg"),
                         ffprobe=tools.get("ffprobe"),
                     )
+                    claimed_clips = ownership.claim_outputs(clip_dir, clip_before)
+                    files = _with_claimed_proofs(files, claimed_clips)
                 download_info.live_pairs = []
                 download_info.expected_count = len(files)
                 phase = 'download'
@@ -3273,19 +3307,35 @@ def download(args, setup_results, records=None, media_consumer=None):
                 updated_paths, updated_proofs = [], []
                 for path in files:
                     if path.suffix.lower() in media_extras.COVER_VIDEO_CONTAINERS:
+                        prior = files.proof(path)
+                        prior.verify(fresh=True)
+                        parent_id = ownership.directory_identity(path.parent, stage=stage, stage_identity=stage_identity)
                         media_extras.embed_cover_into_video(path, cover_source, ffmpeg_bin=tools.get("ffmpeg"))
                         updated_paths.append(path)
-                        updated_proofs.append(ownership.FileProof.observe(path))
+                        replaced = (
+                            ownership.claim_replaced(
+                                path, prior, stage=stage, stage_identity=stage_identity,
+                                directory_identity_expected=parent_id,
+                            )
+                            if prior.created else None
+                        )
+                        updated_proofs.append(replaced if replaced is not None else ownership.FileProof.observe(path))
                     else:
                         updated_paths.append(path)
                         updated_proofs.append(files.proof(path))
                 files = ownership.FileList(updated_paths, updated_proofs)
-            if embed_subs_on and selected_sub_tracks:
+            if embed_subs_on and selected_sub_tracks and any(
+                path.suffix.lower() in media_extras.SUBTITLE_CODEC_BY_CONTAINER for path in files
+            ):
                 subs_stage_dir = stage / "subs"
-                subs_stage_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                subs_stage_dir.mkdir(mode=0o700)
+                subs_before = ownership.snapshot_outputs(subs_stage_dir, stage=stage, stage_identity=stage_identity)
                 updated_paths, updated_proofs = [], []
                 for path in files:
                     if path.suffix.lower() in media_extras.SUBTITLE_CODEC_BY_CONTAINER:
+                        prior = files.proof(path)
+                        prior.verify(fresh=True)
+                        parent_id = ownership.directory_identity(path.parent, stage=stage, stage_identity=stage_identity)
                         srt_paths = media_extras.save_subtitle_files(
                             subs_stage_dir / path.name,
                             selected_sub_tracks,
@@ -3297,22 +3347,33 @@ def download(args, setup_results, records=None, media_consumer=None):
                         ]
                         media_extras.embed_subtitles_into_video(path, embed_entries, ffmpeg_bin=tools.get("ffmpeg"))
                         updated_paths.append(path)
-                        updated_proofs.append(ownership.FileProof.observe(path))
+                        replaced = (
+                            ownership.claim_replaced(
+                                path, prior, stage=stage, stage_identity=stage_identity,
+                                directory_identity_expected=parent_id,
+                            )
+                            if prior.created else None
+                        )
+                        updated_proofs.append(replaced if replaced is not None else ownership.FileProof.observe(path))
                     else:
                         updated_paths.append(path)
                         updated_proofs.append(files.proof(path))
+                ownership.claim_outputs(subs_stage_dir, subs_before)
                 files = ownership.FileList(updated_paths, updated_proofs)
-            if gif_on:
+            if gif_on and any(path.suffix.lower() in VIDEO for path in files):
                 gif_max_bytes = (
                     media_limits.parse_size(args.gif_max_size)
                     if getattr(args, "gif_max_size", None) else 1_000_000
                 )
                 gif_dir = stage / "gif"
-                gif_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                gif_dir.mkdir(mode=0o700)
+                gif_before = ownership.snapshot_outputs(gif_dir, stage=stage, stage_identity=stage_identity)
                 gif_paths, gif_proofs = [], []
                 for path in files:
                     if path.suffix.lower() in VIDEO:
                         gif_out = gif_dir / f"{path.stem}.gif"
+                        if gif_out.exists() or gif_out.is_symlink():
+                            raise RuntimeError("GIF output path already exists; files were kept.")
                         media_extras.convert_video_to_gif(
                             path,
                             gif_out,
@@ -3325,7 +3386,8 @@ def download(args, setup_results, records=None, media_consumer=None):
                     else:
                         gif_paths.append(path)
                         gif_proofs.append(files.proof(path))
-                files = ownership.FileList(gif_paths, gif_proofs)
+                claimed_gifs = ownership.claim_outputs(gif_dir, gif_before)
+                files = _with_claimed_proofs(ownership.FileList(gif_paths, gif_proofs), claimed_gifs)
                 download_info.live_pairs = []
                 download_info.expected_count = len(files)
             phase = 'download'
@@ -3338,10 +3400,13 @@ def download(args, setup_results, records=None, media_consumer=None):
             danmaku_mod.DanmakuOptions(area_percent=getattr(args, "danmaku_area", None) or 75)
             if danmaku_mode else None
         )
-        if media_consumer is None and not audio_mode and danmaku_mode == "burn" and danmaku_items:
+        if media_consumer is None and not audio_mode and danmaku_mode == "burn" and danmaku_items and any(
+            path.suffix.lower() in VIDEO for path in files
+        ):
             phase = 'postprocess'
             dm_stage = stage / "danmaku"
-            dm_stage.mkdir(parents=True, exist_ok=True, mode=0o700)
+            dm_stage.mkdir(mode=0o700)
+            dm_before = ownership.snapshot_outputs(dm_stage, stage=stage, stage_identity=stage_identity)
             dm_fps = getattr(args, "danmaku_fps", None) or 60
             keep_orig = bool(getattr(args, "keep_original", False))
             burned_paths, burned_proofs = [], []
@@ -3354,6 +3419,8 @@ def download(args, setup_results, records=None, media_consumer=None):
                         overwrite=True,
                     )
                     burned_out = dm_stage / (f"{path.stem}_danmaku{path.suffix}" if keep_orig else path.name)
+                    if burned_out.exists() or burned_out.is_symlink():
+                        raise RuntimeError("Danmaku output path already exists; files were kept.")
                     danmaku_mod.burn_danmaku_video(
                         path,
                         ass_path,
@@ -3370,7 +3437,8 @@ def download(args, setup_results, records=None, media_consumer=None):
                 else:
                     burned_paths.append(path)
                     burned_proofs.append(files.proof(path))
-            files = ownership.FileList(burned_paths, burned_proofs)
+            claimed_dm = ownership.claim_outputs(dm_stage, dm_before)
+            files = _with_claimed_proofs(ownership.FileList(burned_paths, burned_proofs), claimed_dm)
             download_info.expected_count = len(files)
             phase = 'download'
         panel_metadata = dict(download_info.metadata)
@@ -3387,6 +3455,11 @@ def download(args, setup_results, records=None, media_consumer=None):
             if isinstance(default_metadata, dict):
                 panel_metadata = default_metadata
             phase = 'postprocess'
+            audio_dirs = (stage / "audio", stage / "audio-cover", stage / "audio-work")
+            for audio_dir in audio_dirs:
+                if audio_dir.exists() or audio_dir.is_symlink():
+                    raise RuntimeError("Audio output directory already exists; files were kept.")
+            ownership.directory_identity(stage, stage=stage, stage_identity=stage_identity)
             with activity("Preparing audio"):
                 files, audio_notes = prepare_audio(
                     files,
@@ -3399,6 +3472,15 @@ def download(args, setup_results, records=None, media_consumer=None):
                     tools,
                     target_format=getattr(args, "audio_format", None),
                 )
+                claimed_audio = []
+                for audio_dir in audio_dirs:
+                    if audio_dir.exists() and not audio_dir.is_symlink():
+                        claimed_audio.extend(
+                            ownership.claim_outputs(
+                                audio_dir, frozenset(), stage=stage, stage_identity=stage_identity
+                            )
+                        )
+                files = _with_claimed_proofs(files, claimed_audio)
             for note in audio_notes:
                 status("Audio", note)
             had_fallback = any(v == "fallback" for v in download_info.variants.values())

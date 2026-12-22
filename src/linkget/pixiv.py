@@ -9,10 +9,12 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 if __package__:
+    from . import ownership
     from .progress import plan
     from .runtime import cancellation_check
     from .media import DownloadResult
 else:
+    import ownership
     from progress import plan
     from runtime import cancellation_check
     from media import DownloadResult
@@ -87,16 +89,17 @@ def download(url, directory, cookie_path=None):
                 path = directory / f"pixiv_{artwork_id}_p{index}{extension}"
                 partial = path.with_suffix(extension + ".part")
                 count = len(head)
-                with partial.open("xb") as output:
+                with ownership.Writer(partial) as output:
                     output.write(head)
                     while chunk := response.read(1024 * 1024):
                         check_cancelled()
                         count += len(chunk)
                         output.write(chunk)
-                expected = response.headers.get("Content-Length")
-                if expected and count != int(expected):
-                    raise RuntimeError("Pixiv download was incomplete; partial files have been kept.")
-                partial.rename(path)
+                    expected = response.headers.get("Content-Length")
+                    if expected and count != int(expected):
+                        raise RuntimeError("Pixiv download was incomplete; partial files have been kept.")
+                    proof = output.publish(path)
+                ownership.register_created([proof])
                 variants[path.name] = "web_original"
         return DownloadResult(expected_count=len(pages), variants=variants)
     except HTTPError as error:

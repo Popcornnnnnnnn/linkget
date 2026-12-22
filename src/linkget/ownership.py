@@ -252,7 +252,7 @@ class FileList(list):
 
 
 def register_created(proofs, current=None):
-    """Record only writer proofs; observation never authorizes stage cleanup."""
+    """Record only writer or boundary-claimed proofs; observation never authorizes stage cleanup."""
     current = current or _jobs().current()
     if current:
         journal, index = current
@@ -267,3 +267,196 @@ def register_created(proofs, current=None):
                 proof.verify()
                 records[str(proof.path)] = proof.record()
             journal.update(index, owned_files=list(records.values()))
+
+
+def directory_identity(directory, *, stage=None, stage_identity=None):
+    """Verify a non-symlink directory (optionally inside a verified stage) and return (dev, ino)."""
+    directory = Path(directory)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError('The output directory is unavailable or unsafe; files were kept.')
+    dir_id = (info.st_dev, info.st_ino)
+    if stage is not None:
+        stage = Path(stage)
+        stage_info = stage.lstat()
+        if not stat.S_ISDIR(stage_info.st_mode):
+            raise ValueError('The temporary folder is unavailable or unsafe; files were kept.')
+        actual_stage_id = (stage_info.st_dev, stage_info.st_ino)
+        if stage_identity is not None and actual_stage_id != tuple(stage_identity):
+            raise RuntimeError('The temporary folder was replaced; files were kept.')
+        stage_real = stage.resolve()
+        dir_real = directory.resolve()
+        if not dir_real.is_relative_to(stage_real):
+            raise ValueError('The output directory is outside the temporary folder; files were kept.')
+        cursor = stage_real
+        for part in dir_real.relative_to(stage_real).parts:
+            cursor = cursor / part
+            part_info = cursor.lstat()
+            if not stat.S_ISDIR(part_info.st_mode):
+                raise ValueError('The output directory path contains a non-directory; files were kept.')
+    return dir_id
+
+
+@dataclass(frozen=True)
+class OutputBaseline:
+    """Pre-process directory baseline used to claim newly produced regular outputs."""
+    directory: Path
+    directory_identity: tuple
+    entries: frozenset
+    stage: Path | None = None
+    stage_identity: tuple | None = None
+
+
+def _scan_relative_entries(root):
+    entries = set()
+
+    def walk(current, prefix):
+        with os.scandir(current) as it:
+            for entry in it:
+                rel = entry.name if not prefix else f'{prefix}/{entry.name}'
+                entries.add(rel)
+                if entry.is_symlink():
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    walk(Path(entry.path), rel)
+
+    walk(Path(root), '')
+    return entries
+
+
+def snapshot_outputs(directory, *, stage=None, stage_identity=None):
+    """Record directory/stage identity and existing entries before running an external producer."""
+    directory = Path(directory)
+    dir_id = directory_identity(directory, stage=stage, stage_identity=stage_identity)
+    stage_real = Path(stage).resolve() if stage is not None else None
+    stage_id = None
+    if stage is not None:
+        sinfo = Path(stage).lstat()
+        stage_id = (sinfo.st_dev, sinfo.st_ino)
+    entries = frozenset(_scan_relative_entries(directory))
+    if directory_identity(directory, stage=stage, stage_identity=stage_id) != dir_id:
+        raise RuntimeError('The output directory changed before starting; files were kept.')
+    return OutputBaseline(directory.resolve(), dir_id, entries, stage_real, stage_id)
+
+
+def _claim_regular_file(path):
+    """Hash and claim one regular, non-symlink, single-link file without following symlinks."""
+    path = Path(path)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return None
+    before = identity(info)
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+    fd = os.open(path, flags)
+    try:
+        finfo = os.fstat(fd)
+        if not stat.S_ISREG(finfo.st_mode) or finfo.st_nlink != 1 or identity(finfo) != before:
+            raise RuntimeError('An output changed while being claimed; files were kept.')
+        checksum = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            checksum.update(chunk)
+        after_finfo = os.fstat(fd)
+        if identity(after_finfo) != before or after_finfo.st_nlink != 1:
+            raise RuntimeError('An output changed while being claimed; files were kept.')
+    finally:
+        os.close(fd)
+    after_info = path.lstat()
+    if not stat.S_ISREG(after_info.st_mode) or after_info.st_nlink != 1 or identity(after_info) != before:
+        raise RuntimeError('An output changed while being claimed; files were kept.')
+    return FileProof(canonical(path), before, checksum.hexdigest(), True).verify(fresh=True)
+
+
+def claim_outputs(directory, before, *, stage=None, stage_identity=None, paths=None, register=True):
+    """Claim regular, non-symlink, single-link files newly created inside a verified directory."""
+    directory = Path(directory)
+    if isinstance(before, OutputBaseline):
+        if directory.resolve() != before.directory:
+            raise ValueError('The output directory does not match its pre-process baseline; files were kept.')
+        expected_dir_id = before.directory_identity
+        before_entries = before.entries
+        if stage is None:
+            stage = before.stage
+        if stage_identity is None:
+            stage_identity = before.stage_identity
+    else:
+        expected_dir_id = None
+        before_entries = frozenset(before)
+
+    actual_dir_id = directory_identity(directory, stage=stage, stage_identity=stage_identity)
+    if expected_dir_id is not None and actual_dir_id != expected_dir_id:
+        raise RuntimeError('The output directory was replaced; files were kept.')
+
+    dir_real = directory.resolve()
+    candidates = []
+    if paths is not None:
+        for raw_path in paths:
+            candidate = Path(raw_path)
+            if candidate.is_symlink():
+                continue
+            cand_real = canonical(candidate)
+            if not cand_real.is_relative_to(dir_real):
+                raise ValueError('Claimed output is outside the output directory; files were kept.')
+            rel_parts = cand_real.relative_to(dir_real).parts
+            cursor = dir_real
+            unsafe = False
+            for part in rel_parts[:-1]:
+                cursor = cursor / part
+                if not stat.S_ISDIR(cursor.lstat().st_mode):
+                    unsafe = True
+                    break
+            if unsafe:
+                continue
+            rel = '/'.join(rel_parts)
+            if rel in before_entries:
+                continue
+            candidates.append(cand_real)
+    else:
+        def walk(current, prefix):
+            with os.scandir(current) as it:
+                entries = sorted(it, key=lambda item: item.name)
+            for entry in entries:
+                if entry.is_symlink():
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                rel = entry.name if not prefix else f'{prefix}/{entry.name}'
+                if stat.S_ISDIR(info.st_mode):
+                    walk(Path(entry.path), rel)
+                elif stat.S_ISREG(info.st_mode):
+                    if rel in before_entries or info.st_nlink != 1:
+                        continue
+                    candidates.append(Path(entry.path))
+
+        walk(dir_real, '')
+
+    proofs = []
+    for candidate in candidates:
+        proof = _claim_regular_file(candidate)
+        if proof is not None:
+            proofs.append(proof)
+
+    if directory_identity(directory, stage=stage, stage_identity=stage_identity) != actual_dir_id:
+        raise RuntimeError('The output directory changed while claiming outputs; files were kept.')
+
+    if register and proofs:
+        register_created(proofs)
+    return proofs
+
+
+def claim_replaced(path, prior, *, stage=None, stage_identity=None, directory_identity_expected=None, register=True):
+    """Re-claim an in-place ffmpeg replacement of a file already owned by this task."""
+    path = Path(path)
+    if not isinstance(prior, FileProof) or not prior.created or prior.path != canonical(path):
+        raise ValueError('Cannot re-claim a file without prior creation evidence; files were kept.')
+    actual_dir_id = directory_identity(path.parent, stage=stage, stage_identity=stage_identity)
+    if directory_identity_expected is not None and actual_dir_id != directory_identity_expected:
+        raise RuntimeError('The output directory was replaced; files were kept.')
+    proof = _claim_regular_file(path)
+    if directory_identity(path.parent, stage=stage, stage_identity=stage_identity) != actual_dir_id:
+        raise RuntimeError('The output directory changed while claiming outputs; files were kept.')
+    if proof is not None and register:
+        register_created([proof])
+    return proof
