@@ -670,7 +670,7 @@ func (s *server) handleParseShare(req rpcRequest) rpcResponse {
 		}
 		var meta *torrent.MetaInfo
 		var terr error
-		if p.FetchRemote && det.Provider == share.ProviderMagnet {
+		if p.FetchRemote && (det.Provider == share.ProviderMagnet || det.Extra["local_file"] != "true") {
 			meta, terr = torrent.FetchMagnetMetadata(ctx, rawInput, torrent.LiveDownloadOptions{
 				PolicyOptions: polOpts,
 			})

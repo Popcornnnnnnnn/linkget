@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -230,6 +231,44 @@ class TestRealCompiledGoBinaryIntegration(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         cls._build_dir.cleanup()
+
+    def test_bt_inspect_remote_torrent_through_cli_proxy(self):
+        meta = _bencode({"info": {"name": "demo.bin", "length": 1, "piece length": 16384,
+                                   "pieces": hashlib.sha1(b"x").digest(), "private": 1}})
+        target = "http://example.invalid/demo.torrent?version=2"
+
+        class Proxy(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path != target:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(meta)))
+                self.end_headers()
+                self.wfile.write(meta)
+
+        with tempfile.TemporaryDirectory() as home, ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as proxy:
+            thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+            thread.start()
+            try:
+                endpoint = f"http://127.0.0.1:{proxy.server_port}"
+                env = dict(os.environ, LINKGET_HOME=home, LINKGET_PAN_BIN=str(self._binary_path),
+                           HTTP_PROXY=endpoint, http_proxy=endpoint, NO_PROXY="", no_proxy="")
+                result = subprocess.run([sys.executable, "-m", "linkget", "bt", "inspect", "--json",
+                                         "--fetch-remote", "--", target], capture_output=True, env=env, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["engine"], "go")
+                torrent = payload["torrent"]
+                self.assertTrue(torrent["policy"]["no_upload"])
+                self.assertTrue(torrent["torrent"]["private"])
+                self.assertEqual(torrent["torrent"]["files"][0]["select_index"], 1)
+            finally:
+                proxy.shutdown()
+                thread.join()
 
     def test_real_go_binary_rpc_range_download_and_private_torrent_parse(self) -> None:
         payload = (b"LinkGet-Go-Engine-Integration-Payload-" * 2048)

@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -223,6 +225,33 @@ func TestAnacrolixLiveMagnetMetadataAndSelectiveDownload(t *testing.T) {
 	}
 	if got2, err := os.ReadFile(filepath.Join(destAll, "TestBundle", "extra.txt")); err != nil || !bytes.Equal(got2, file2) {
 		t.Fatalf("file2 mismatch: err=%v", err)
+	}
+
+	// Inspect a remote .torrent, then download one file via the same URL.
+	remote := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/bundle.torrent?revision=1" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(rawTorrent)
+	}))
+	defer remote.Close()
+	target := remote.URL + "/bundle.torrent?revision=1"
+	opts := LiveDownloadOptions{
+		DestDir: t.TempDir(), HTTPClient: remote.Client(), Peers: []PeerAddr{peer},
+		DisableTrackers: true, DisableDHT: true,
+	}
+	meta, err := FetchMagnetMetadata(ctx, target, opts)
+	if err != nil || len(meta.Files) != 3 {
+		t.Fatalf("remote torrent metadata: %v, %v", meta, err)
+	}
+	opts.SelectedFiles = []int{meta.Files[1].Index}
+	download, err := DownloadLive(ctx, target, opts)
+	if err != nil || len(download.WrittenFiles) != 1 || download.Uploaded != 0 || !download.Policy.NoUpload {
+		t.Fatalf("remote selective download: %v, %v", download, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(opts.DestDir, "TestBundle", "wanted", "clip.mp4")); err != nil || !bytes.Equal(got, file1) {
+		t.Fatalf("remote selective download returned wrong file: %v", err)
 	}
 }
 
