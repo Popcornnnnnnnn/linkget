@@ -22,6 +22,7 @@ from linkget import (
     media,
     ownership,
     photos,
+    preflight,
     recovery,
     web_article,
     x_article,
@@ -495,7 +496,8 @@ class RecoveryFileLossTests(unittest.TestCase):
         task.write()
 
         recovered = self.root / "live-recovered"
-        with patch.object(recovery, "prepare_pairs", side_effect=fake_prepare_pairs), \
+        with patch.object(preflight, "destination"), \
+                patch.object(recovery, "prepare_pairs", side_effect=fake_prepare_pairs), \
                 patch.object(recovery, "inspect_files", side_effect=lambda files, variants=None: [{"file": p.name, "kind": "video" if p.suffix == ".mp4" else "image", "probe_ok": True, "source": "original"} for p in files]):
             code, out, err = self._run_cli("recover", task_id, "--folder", str(recovered), "--live-photos")
         self.assertEqual(code, 0, out + err)
