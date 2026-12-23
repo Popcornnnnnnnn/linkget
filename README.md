@@ -37,11 +37,11 @@ flowchart TB
 
 ### 1. macOS Menu Bar App (`LinkGet`) — Primary Entry for All macOS Users
 
-Built natively in SwiftUI for macOS 13+ (`LSUIElement`, stays out of your Dock until you need it), with a lightweight menu bar popover and an on-demand workspace.
+Built natively in SwiftUI for macOS 13+ (`LSUIElement`, stays out of your Dock until you need it), with a lightweight menu bar popover and an on-demand main window.
 
-Use **⌘1 Inbox**, **⌘2 Library**, **⌘3 Accounts**, and **⌘4 Settings**. Press **⌘K** to search commands. In Inbox, paste a link and press Return to save. Inbox automatically previews a single media link and may load an HTTPS thumbnail. You can save before the preview finishes. The Range menu selects images and episodes. Cloud shares, torrents and Telegram links open file pickers in place. Use **+** to scan a QR code, open a local torrent, or enter a Telegram channel name or `saved`.
+The main window has one input. Paste a link and press Return to save it, or type words to search everything you saved. A single media link is previewed automatically and may load an HTTPS thumbnail; you can save before the preview finishes, or choose where to save, the quality, and the range of images or episodes. Cloud shares, torrents and Telegram links list their files in place. Use **+** to scan a QR code, open a local torrent, or enter a Telegram channel name or `saved`.
 
-Library opens as a dated cover grid. Search with **⌘F**, switch to the list, or select a local file and press Space for Quick Look. A private JPEG cache keeps covers available after Photos import or local file removal.
+Saved items appear below as a dated cover grid or a list. Select one to see its details, read an article offline, or press Space for Quick Look. A private JPEG cache keeps covers available after Photos import or local file removal. Accounts, preferences, AI tools and help share one settings page (**⌘,**). **⌘F** jumps to the input and **⌘K** searches commands. On macOS 26 and later both windows use Liquid Glass.
 
 - **Zero-friction capture:** Clipboard watcher, drag-and-drop URLs/files, global hotkey (`⌥⌘L`), and 1-click **Scan Clipboard QR** via Apple Vision.
 - **Visual QR & zero-F12 login:** Guided visual QR sign-in (Bilibili & cloud drives) and zero-F12 isolated browser login for WeChat Channels (`weixin`).

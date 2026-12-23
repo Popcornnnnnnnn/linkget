@@ -9,17 +9,45 @@ enum LiquidGlass {
         #endif
         return false
     }
+
+    /// Puts a hosting view on a sheet of glass, or returns it unchanged where glass is missing.
+    @MainActor
+    static func container(around view: NSView, radius: CGFloat) -> NSView {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = radius
+            glass.contentView = view
+            view.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                view.topAnchor.constraint(equalTo: glass.topAnchor),
+                view.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
+                view.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
+            ])
+            return glass
+        }
+        #endif
+        return view
+    }
+
+    @MainActor
+    static func setRadius(_ radius: CGFloat, of container: NSView?) {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { (container as? NSGlassEffectView)?.cornerRadius = radius }
+        #endif
+    }
 }
 
-private struct GlassPanelKey: EnvironmentKey {
+private struct GlassKey: EnvironmentKey {
     static let defaultValue = false
 }
 
 extension EnvironmentValues {
-    /// True for views drawn on the glass menu bar panel.
-    var isGlassPanel: Bool {
-        get { self[GlassPanelKey.self] }
-        set { self[GlassPanelKey.self] = newValue }
+    /// True for views drawn on a glass panel or window.
+    var isGlass: Bool {
+        get { self[GlassKey.self] }
+        set { self[GlassKey.self] = newValue }
     }
 }
 
@@ -40,41 +68,82 @@ extension View {
 
 extension LinkGetPalette {
     /// Keeps text readable when a light panel sits over a dark window, or the other way round.
-    var glassBase: Color { isDark ? .black.opacity(0.38) : .white.opacity(0.5) }
+    var glassBase: Color { isDark ? .black.opacity(0.42) : .white.opacity(0.5) }
 
-    /// Lifts controls off the panel, which is glass too.
-    var glassFill: Color { isDark ? .black.opacity(0.32) : .white.opacity(0.55) }
-}
-
-struct GlassIsland<S: Shape>: ViewModifier {
-    @Environment(\.lgPalette) private var palette
-    let enabled: Bool
-    let shape: S
-
-    func body(content: Content) -> some View {
-        if enabled { content.liquidGlass(in: shape, fill: palette.glassFill) } else { content }
+    /// Opaque fills would look like cut-outs on glass, so every surface becomes a tint.
+    var onGlass: LinkGetPalette {
+        var glass = self
+        let ink = isDark ? Color.white : Color.black
+        glass.canvas = .clear
+        glass.surface = isDark ? .white.opacity(0.09) : .white.opacity(0.72)
+        glass.elevated = ink.opacity(0.065)
+        glass.hover = ink.opacity(0.1)
+        glass.secondaryControlFill = ink.opacity(0.07)
+        glass.secondaryControlBorder = .clear
+        glass.textSecondary = ink.opacity(isDark ? 0.66 : 0.62)
+        glass.textTertiary = ink.opacity(isDark ? 0.58 : 0.56)
+        return glass
     }
 }
 
-/// Round icon button for the panel footer.
+/// A bar or card that floats above the panel. Solid before macOS 26.
+struct Raised: ViewModifier {
+    @Environment(\.lgPalette) private var palette
+    @Environment(\.isGlass) private var glass
+    let radius: CGFloat
+    var interactive = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if glass {
+            content.liquidGlass(in: shape, fill: palette.surface, interactive: interactive)
+        } else {
+            content
+                .background { shape.fill(palette.surface).shadow(color: .black.opacity(palette.isDark ? 0 : 0.05), radius: 3, y: 1) }
+                .overlay(shape.strokeBorder(palette.border, lineWidth: 1))
+        }
+    }
+}
+
+extension View {
+    func raised(_ radius: CGFloat, interactive: Bool = false) -> some View {
+        modifier(Raised(radius: radius, interactive: interactive))
+    }
+}
+
+/// Round icon button.
 struct GlassIconButton: View {
     @Environment(\.lgPalette) private var palette
     let symbol: String
     let label: String
+    var size: CGFloat = 32
+    var showsDot = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(palette.textPrimary)
-                .frame(width: 30, height: 30)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .liquidGlass(in: Circle(), fill: palette.glassFill, interactive: true)
-        .help(label)
-        .accessibilityLabel(label)
+        Button(action: action) { GlassIcon(symbol: symbol, size: size, showsDot: showsDot) }
+            .buttonStyle(.plain)
+            .help(label)
+            .accessibilityLabel(label)
+    }
+}
+
+struct GlassIcon: View {
+    @Environment(\.lgPalette) private var palette
+    let symbol: String
+    var size: CGFloat = 32
+    var showsDot = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.42, weight: .medium))
+            .foregroundStyle(palette.textPrimary)
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+            .raised(size / 2, interactive: true)
+            .overlay(alignment: .topTrailing) {
+                if showsDot { Circle().fill(palette.amber).frame(width: 8, height: 8) }
+            }
     }
 }
 
@@ -86,7 +155,7 @@ final class GlassPanelController: NSObject, NSWindowDelegate {
     fileprivate static let margins = NSEdgeInsets(top: 5, left: 32, bottom: 40, right: 32)
     private let panel: KeyPanel
     private var topCenter = CGPoint.zero
-    private var contentSize = CGSize(width: 356, height: 320)
+    private var contentSize = CGSize(width: 360, height: 320)
     private var lostFocusAt = Date.distantPast
     var onClose: (() -> Void)?
 
@@ -99,7 +168,7 @@ final class GlassPanelController: NSObject, NSWindowDelegate {
     }
 
     init(content: some View) {
-        panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 356, height: 320),
+        panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 320),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         super.init()
         panel.level = .popUpMenu
@@ -122,7 +191,7 @@ final class GlassPanelController: NSObject, NSWindowDelegate {
         hosting.sizingOptions = []
         let backdrop = ShadowView()
         backdrop.onClick = { [weak self] in self?.close() }
-        let glass = Self.glass(around: hosting)
+        let glass = LiquidGlass.container(around: hosting, radius: Self.cornerRadius)
         glass.translatesAutoresizingMaskIntoConstraints = false
         backdrop.addSubview(glass)
         NSLayoutConstraint.activate([
@@ -132,25 +201,6 @@ final class GlassPanelController: NSObject, NSWindowDelegate {
             glass.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor, constant: -Self.margins.right),
         ])
         panel.contentView = backdrop
-    }
-
-    private static func glass(around view: NSView) -> NSView {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = cornerRadius
-            glass.contentView = view
-            view.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                view.topAnchor.constraint(equalTo: glass.topAnchor),
-                view.bottomAnchor.constraint(equalTo: glass.bottomAnchor),
-                view.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: glass.trailingAnchor),
-            ])
-            return glass
-        }
-        #endif
-        return view
     }
 
     func show(below button: NSStatusBarButton) {

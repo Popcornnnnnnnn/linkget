@@ -28,11 +28,21 @@ struct PaletteItem: Identifiable {
     let action: @MainActor () -> Void
 }
 
+enum SettingsGroup: Hashable {
+    case accounts, saving, general, ai, doctor, help
+}
+
+struct SettingsJump: Equatable {
+    let group: SettingsGroup
+    private let id = UUID()
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     // Navigation & dual-form coordination
-    @Published var showMCP = false
     @Published var workspaceSection: WorkspaceSection = .inbox
+    @Published var settingsJump: SettingsJump?
+    @Published var inputFocusRequest = 0
     @Published var isCommandPaletteOpen: Bool = false
     @Published var commandPaletteQuery: String = ""
     @Published var isOnboardingVisible: Bool = false
@@ -47,7 +57,6 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var options: QuickSaveOptions = QuickSaveOptions()
-    @Published var showAdvancedOptions: Bool = false
     @Published var isDropTargeted: Bool = false
     @Published var inspectSession = InspectSessionState()
     @Published var previewLoading = false
@@ -55,7 +64,17 @@ final class AppModel: ObservableObject {
     private var previewTask: Task<Void, Never>?
     @Published var activeDiagnosis: DiagnosisCard?
     @Published var activeDiagnosisTaskTitle: String?
-    @Published var statusBanner: String?
+    @Published var statusBanner: String? {
+        didSet {
+            bannerTask?.cancel()
+            guard statusBanner != nil, !isHeadlessCapture else { return }
+            bannerTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                self?.statusBanner = nil
+            }
+        }
+    }
+    private var bannerTask: Task<Void, Never>?
     @Published var isBusy: Bool = false
 
     // Direct bindings into tested `InspectSessionState`
@@ -100,6 +119,9 @@ final class AppModel: ObservableObject {
     // U14 Cloud / BT / TG
     @Published var telegramMode = false
     var inboxPicker: InboxPicker? { LinkDetector.inboxPicker(for: urlInput, telegramMode: telegramMode) }
+    var isSearching: Bool { LinkDetector.isSearch(urlInput, telegramMode: telegramMode) }
+    var hasLink: Bool { !currentNormalizedURL.isEmpty && !isSearching }
+    private var searchTask: Task<Void, Never>?
     @Published var cloudInputURL: String = "" {
         didSet {
             guard !isSeedingSample, oldValue != cloudInputURL else { return }
@@ -192,6 +214,7 @@ final class AppModel: ObservableObject {
         self.options.destination = loadedSettings.defaultDestination
         self.options.folderPath = loadedSettings.defaultFolderPath
         self.options.subfolder = loadedSettings.defaultSubfolder
+        self.options.quality = loadedSettings.defaultQuality
         self.options.proxy = loadedSettings.proxyOverride
         let detectedPath = isHeadlessCapture ? nil : CLIRunner.resolveBinary(overridePath: loadedSettings.cliPathOverride)?.path
         self.resolvedCLIPath = detectedPath
@@ -250,6 +273,8 @@ final class AppModel: ObservableObject {
         L10n.text(key, lang: lang)
     }
 
+    func tr(_ zh: String, _ en: String) -> String { lang.isChinese ? zh : en }
+
     var detectedInputLink: DetectedLink? {
         LinkDetector.detect(in: urlInput)
     }
@@ -280,7 +305,7 @@ final class AppModel: ObservableObject {
     }
 
     var canStartQuickSave: Bool {
-        guard !currentNormalizedURL.isEmpty else { return false }
+        guard hasLink else { return false }
         guard isInspectBoundToCurrentURL, let summary = inspectSummary else { return true }
         switch inspectorTab {
         case .gallery where !summary.galleryItems.isEmpty:
@@ -324,6 +349,7 @@ final class AppModel: ObservableObject {
             previewFailed = false
             if previous == inspectSession.currentURL { inspectSession.clearInspection() }
         }
+        updateSearch()
         guard !isSeedingSample else { return }
         if detectedInputLink != nil { telegramMode = false }
         let picker = inboxPicker
@@ -341,6 +367,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Words typed into the main input search the library: the loaded items at once, then the whole library.
+    private func updateSearch() {
+        let query = isSearching ? urlInput.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        guard query != libraryQuery else { return }
+        libraryQuery = query
+        searchTask?.cancel()
+        guard !query.isEmpty, !isHeadlessCapture else { return }
+        searchTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            await self?.refreshHistory(search: true)
+        }
+    }
+
     func enterInboxText(_ text: String) {
         urlInput = text
         guard !isHeadlessCapture, let id = inspectSession.beginAutomaticPreview(for: text) else { return }
@@ -352,11 +391,8 @@ final class AppModel: ObservableObject {
     }
 
     var selectedHistoryEntry: HistoryEntry? {
-        let filtered = filteredLibraryEntries
-        if let id = selectedHistoryID, let found = filtered.first(where: { $0.id == id }) {
-            return found
-        }
-        return filtered.first
+        guard let id = selectedHistoryID else { return nil }
+        return filteredLibraryEntries.first { $0.id == id }
     }
 
     var filteredLibraryEntries: [HistoryEntry] {
@@ -389,16 +425,36 @@ final class AppModel: ObservableObject {
     }
 
     func openWorkspace(section: WorkspaceSection? = nil) {
-        if let section {
-            showMCP = false
-            workspaceSection = section
-        }
+        if let section { show(section) }
         onOpenWorkspaceWindow?()
     }
 
-    func openWorkspace(route: WorkspaceRoute) {
-        openWorkspace(section: route.section)
-        showMCP = route.showMCP
+    /// Saving and the library share one page. Accounts are a group on the settings page.
+    func show(_ section: WorkspaceSection) {
+        if showsSettings != (section == .accounts || section == .settings) { activeDiagnosis = nil }
+        workspaceSection = section
+        switch section {
+        case .inbox: inputFocusRequest += 1
+        case .library: if isSearching { urlInput = "" }
+        case .accounts: settingsJump = SettingsJump(group: .accounts)
+        case .settings: settingsJump = nil
+        }
+    }
+
+    var showsSettings: Bool { workspaceSection == .accounts || workspaceSection == .settings }
+
+    func openSettings(_ group: SettingsGroup) {
+        if !showsSettings { activeDiagnosis = nil }
+        workspaceSection = .settings
+        settingsJump = SettingsJump(group: group)
+        onOpenWorkspaceWindow?()
+    }
+
+    func showInLibrary(_ entry: HistoryEntry) {
+        libraryFolderFilter = ""
+        librarySiteFilter = ""
+        selectedHistoryID = entry.id
+        openWorkspace(section: .library)
     }
 
     func refreshCLIResolution() {
@@ -427,9 +483,19 @@ final class AppModel: ObservableObject {
         configureGlobalHotkey()
     }
 
-    func setPopoverQuality(_ quality: VideoQuality) {
+    func setDestination(_ destination: SaveDestination) {
+        options.destination = destination
+        state.settings.defaultDestination = destination
+        saveSettings()
+    }
+
+    /// Picking a quality for a link applies to that link only.
+    func setQuality(_ quality: VideoQuality) {
         options.quality = quality
         selectedFormatID = ""
+        guard !hasLink else { return }
+        state.settings.defaultQuality = quality
+        saveSettings()
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -472,9 +538,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func applyPendingClipboardLink(inWorkspace: Bool = false) {
+    func applyPendingClipboardLink() {
         guard let pending = state.pendingClipboardLink else { return }
-        if inWorkspace { enterInboxText(pending.url) } else { urlInput = pending.url }
+        enterInboxText(pending.url)
         if let code = pending.passcode {
             cloudPasscode = code
         }
@@ -492,7 +558,6 @@ final class AppModel: ObservableObject {
             if let code = detected.passcode {
                 cloudPasscode = code
             }
-            statusBanner = detected.localizedSiteName(lang: lang)
         } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             urlInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -513,14 +578,15 @@ final class AppModel: ObservableObject {
 
     private func handleGlobalHotkey() {
         NSApp.activate(ignoringOtherApps: true)
-        pasteFromClipboard()
+        // Copied prose is not a link to save and would turn into a search.
+        if !LinkDetector.isSearch(NSPasteboard.general.string(forType: .string) ?? "") { pasteFromClipboard() }
         openWorkspace(section: .inbox)
     }
 
     // MARK: - Drag & Drop (.torrent, QR PNG/JPG, URLs)
 
-    func handleDrop(providers: [NSItemProvider], inWorkspace: Bool = false) -> Bool {
-        let previewSingleDrop = inWorkspace && providers.count == 1
+    func handleDrop(providers: [NSItemProvider]) -> Bool {
+        let previewSingleDrop = providers.count == 1
         var accepted = false
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
@@ -647,7 +713,8 @@ final class AppModel: ObservableObject {
                     arguments: args,
                     destinationLabel: destLabel,
                     scopeSummary: lang.isChinese ? "合集 \(selected.count) 集" : "\(selected.count) episodes",
-                    proxyOverride: effectiveOptions.proxy
+                    proxyOverride: effectiveOptions.proxy,
+                    thumbnailURL: inspectSummary?.thumbnailURL
                 )
                 if queued { urlInput = "" }
             } catch {
@@ -668,7 +735,6 @@ final class AppModel: ObservableObject {
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             activeDiagnosisTaskTitle = bound ? (inspectSummary?.title ?? targetRaw) : targetRaw
-            statusBanner = CLIRunnerError.binaryNotFound.localizedDescription
             return
         }
 
@@ -692,10 +758,12 @@ final class AppModel: ObservableObject {
             replayArguments: arguments,
             destinationLabel: destLabel,
             scopeSummary: scopeSummary,
-            proxyOverride: effectiveOptions.proxy
+            proxyOverride: effectiveOptions.proxy,
+            thumbnailURL: bound ? inspectSummary?.thumbnailURL : nil
         )
         // The queued task keeps the link and its options for retry.
         urlInput = ""
+        options.quality = state.settings.defaultQuality
         activeDiagnosis = nil
         activeDiagnosisTaskTitle = nil
         statusBanner = nil
@@ -730,8 +798,6 @@ final class AppModel: ObservableObject {
                 } else {
                     let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: targetRaw, lang: self.lang)
-                    self.activeDiagnosis = card
-                    self.activeDiagnosisTaskTitle = taskItem.title
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
                 }
             } catch is CancellationError {
@@ -739,8 +805,6 @@ final class AppModel: ObservableObject {
             } catch {
                 guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetRaw, lang: self.lang)
-                self.activeDiagnosis = card
-                self.activeDiagnosisTaskTitle = taskItem.title
                 self.state.failTask(taskID: taskItem.id, error: error.localizedDescription, diagnosisCode: card.code)
             }
         }
@@ -753,31 +817,31 @@ final class AppModel: ObservableObject {
 
         switch card.fixAction {
         case .openProxySettings:
-            openWorkspace(section: .settings)
+            openSettings(.general)
         case .loginWeixin:
             pendingAuthRetryTaskID = linkedTaskID
-            openWorkspace(section: .accounts)
+            openWorkspace()
             Task { await triggerWeixinZeroF12Login() }
         case .loginBilibiliQR:
             pendingAuthRetryTaskID = linkedTaskID
-            openWorkspace(section: .accounts)
+            openWorkspace()
             startQRLogin(for: "bilibili")
         case .openTelegramWizard:
             pendingAuthRetryTaskID = linkedTaskID
-            openWorkspace(section: .accounts)
+            openWorkspace()
             activeSheet = .telegramWizard
         case .openGDriveWizard:
             pendingAuthRetryTaskID = linkedTaskID
-            openWorkspace(section: .accounts)
+            openWorkspace()
             activeSheet = .gdriveWizard
         case .openAccounts:
             pendingAuthRetryTaskID = linkedTaskID
-            openWorkspace(section: .accounts)
+            openSettings(.accounts)
         case .runDoctor:
-            openWorkspace(section: .settings)
+            openSettings(.doctor)
             Task { await runDoctor() }
         case .buildPanEngine:
-            openWorkspace(section: .settings)
+            openSettings(.doctor)
             Task { await buildPanEngine() }
         case .retryTask:
             if let id = linkedTaskID, let failed = state.tasks.first(where: { $0.id == id }) {
@@ -977,7 +1041,6 @@ final class AppModel: ObservableObject {
             if let code = first.passcode {
                 cloudPasscode = code
             }
-            statusBanner = "QR · \(first.kind)"
         } else {
             statusBanner = scan.message
         }
@@ -994,13 +1057,13 @@ final class AppModel: ObservableObject {
         arguments: [String],
         destinationLabel: String = "",
         scopeSummary: String = "",
-        proxyOverride: String? = nil
+        proxyOverride: String? = nil,
+        thumbnailURL: String? = nil
     ) -> Bool {
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             let card = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             activeDiagnosis = card
             activeDiagnosisTaskTitle = title
-            statusBanner = CLIRunnerError.binaryNotFound.localizedDescription
             return false
         }
         let effectiveProxy = proxyOverride ?? state.settings.proxyOverride
@@ -1012,7 +1075,8 @@ final class AppModel: ObservableObject {
             replayArguments: arguments,
             destinationLabel: destinationLabel,
             scopeSummary: scopeSummary,
-            proxyOverride: effectiveProxy
+            proxyOverride: effectiveProxy,
+            thumbnailURL: thumbnailURL
         )
         activeDiagnosis = nil
         activeDiagnosisTaskTitle = nil
@@ -1050,8 +1114,6 @@ final class AppModel: ObservableObject {
                 } else {
                     let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: url, lang: self.lang)
-                    self.activeDiagnosis = card
-                    self.activeDiagnosisTaskTitle = taskItem.title
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
                     self.handlePotentialSessionExpiry(rawError: message, url: url)
                 }
@@ -1060,8 +1122,6 @@ final class AppModel: ObservableObject {
             } catch {
                 guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: url, lang: self.lang)
-                self.activeDiagnosis = card
-                self.activeDiagnosisTaskTitle = taskItem.title
                 self.state.failTask(taskID: taskItem.id, error: error.localizedDescription, diagnosisCode: card.code)
             }
         }
@@ -1092,7 +1152,7 @@ final class AppModel: ObservableObject {
                 explicitSelection: true,
                 folderPath: folder
             )
-            runDedicatedTransfer(
+            let queued = runDedicatedTransfer(
                 url: shareURL,
                 title: "\(tree.shareTitle) (\(validSelection.count))",
                 site: tree.provider,
@@ -1100,9 +1160,9 @@ final class AppModel: ObservableObject {
                 destinationLabel: folder.isEmpty ? "~/Downloads" : (folder as NSString).lastPathComponent,
                 scopeSummary: lang.isChinese ? "网盘 \(validSelection.count) 项" : "\(validSelection.count) files"
             )
+            if queued { urlInput = "" }
         } catch {
             cloudError = error.localizedDescription
-            statusBanner = error.localizedDescription
         }
     }
 
@@ -1120,7 +1180,7 @@ final class AppModel: ObservableObject {
                 explicitSelection: true,
                 folderPath: folder
             )
-            runDedicatedTransfer(
+            let queued = runDedicatedTransfer(
                 url: target,
                 title: "\(torrent.name) (\(selectedTorrentIndices.count))",
                 site: "BitTorrent",
@@ -1128,9 +1188,9 @@ final class AppModel: ObservableObject {
                 destinationLabel: folder.isEmpty ? "~/Downloads" : (folder as NSString).lastPathComponent,
                 scopeSummary: lang.isChinese ? "种子 \(selectedTorrentIndices.count) 项" : "\(selectedTorrentIndices.count) files"
             )
+            if queued { urlInput = "" }
         } catch {
             cloudError = error.localizedDescription
-            statusBanner = error.localizedDescription
         }
     }
 
@@ -1158,7 +1218,6 @@ final class AppModel: ObservableObject {
             )
         } catch {
             cloudError = error.localizedDescription
-            statusBanner = error.localizedDescription
         }
     }
 
@@ -1837,9 +1896,21 @@ final class AppModel: ObservableObject {
         state.cancelTask(taskID: task.id)
     }
 
+    /// Removes one failed task, or every finished one, with the explanation that belongs to it.
+    func dismissTasks(_ task: DownloadTaskItem? = nil) {
+        if let task { state.removeTask(taskID: task.id) } else { state.clearFinishedTasks() }
+        activeDiagnosis = nil
+        activeDiagnosisTaskTitle = nil
+    }
+
+    func explainFailure(of task: DownloadTaskItem, card: DiagnosisCard) {
+        activeDiagnosis = card
+        activeDiagnosisTaskTitle = task.title
+    }
+
     func retryTask(_ task: DownloadTaskItem) {
         if !task.replayArguments.isEmpty {
-            runDedicatedTransfer(
+            let queued = runDedicatedTransfer(
                 url: task.url,
                 title: task.title,
                 site: task.site,
@@ -1847,8 +1918,10 @@ final class AppModel: ObservableObject {
                 arguments: task.replayArguments,
                 destinationLabel: task.destinationLabel,
                 scopeSummary: task.scopeSummary,
-                proxyOverride: task.proxyOverride
+                proxyOverride: task.proxyOverride,
+                thumbnailURL: task.thumbnailURL
             )
+            if queued { state.removeTask(taskID: task.id) }
             return
         }
         urlInput = task.url
@@ -2011,27 +2084,27 @@ final class AppModel: ObservableObject {
     func commandPaletteItems(matching query: String) -> [PaletteItem] {
         var items: [PaletteItem] = []
 
-        // Navigation (compact single-line rows with ⌘1-⌘4 shortcuts)
-        for (idx, section) in WorkspaceSection.allCases.enumerated() {
-            items.append(PaletteItem(
-                id: "nav-\(section.rawValue)",
-                group: .paletteGroupNavigation,
-                title: section.title(lang: lang),
-                subtitle: "",
-                symbol: section.symbolName,
-                shortcut: "⌘\(idx + 1)",
-                action: { [weak self] in
-                    self?.openWorkspace(section: section)
-                    self?.isCommandPaletteOpen = false
-                }
-            ))
-        }
-
         items.append(PaletteItem(
-            id: "nav-mcp", group: .paletteGroupActions, title: t(.navMCP),
-            subtitle: t(.navSettings), symbol: "cpu", shortcut: nil,
+            id: "nav-home", group: .paletteGroupNavigation, title: t(.navHome),
+            subtitle: "", symbol: "tray.and.arrow.down", shortcut: "⌘F",
             action: { [weak self] in
-                if let route = WorkspaceRoute("mcp") { self?.openWorkspace(route: route) }
+                self?.openWorkspace(section: .inbox)
+                self?.isCommandPaletteOpen = false
+            }
+        ))
+        items.append(PaletteItem(
+            id: "nav-settings", group: .paletteGroupNavigation, title: t(.navSettings),
+            subtitle: "", symbol: "gearshape", shortcut: "⌘,",
+            action: { [weak self] in
+                self?.openWorkspace(section: .settings)
+                self?.isCommandPaletteOpen = false
+            }
+        ))
+        items.append(PaletteItem(
+            id: "nav-mcp", group: .paletteGroupNavigation, title: tr("AI 工具", "AI Tools"),
+            subtitle: "", symbol: "cpu", shortcut: nil,
+            action: { [weak self] in
+                self?.openSettings(.ai)
                 self?.isCommandPaletteOpen = false
             }
         ))
@@ -2058,7 +2131,7 @@ final class AppModel: ObservableObject {
             symbol: "stethoscope",
             shortcut: nil,
             action: { [weak self] in
-                self?.openWorkspace(section: .settings)
+                self?.openSettings(.doctor)
                 self?.isCommandPaletteOpen = false
                 Task { await self?.runDoctor() }
             }
@@ -2071,7 +2144,7 @@ final class AppModel: ObservableObject {
             symbol: "hammer",
             shortcut: nil,
             action: { [weak self] in
-                self?.openWorkspace(section: .settings)
+                self?.openSettings(.doctor)
                 self?.isCommandPaletteOpen = false
                 Task { await self?.buildPanEngine() }
             }
@@ -2144,7 +2217,7 @@ final class AppModel: ObservableObject {
                 shortcut: nil,
                 action: { [weak self] in
                     self?.helpSearchQuery = topic.title(lang: self?.lang ?? .zh)
-                    self?.openWorkspace(section: .settings)
+                    self?.openSettings(.help)
                     self?.isCommandPaletteOpen = false
                 }
             ))
@@ -2160,11 +2233,7 @@ final class AppModel: ObservableObject {
                 symbol: "clock.arrow.circlepath",
                 shortcut: nil,
                 action: { [weak self] in
-                    self?.libraryQuery = ""
-                    self?.libraryFolderFilter = ""
-                    self?.librarySiteFilter = ""
-                    self?.selectedHistoryID = entry.id
-                    self?.openWorkspace(section: .library)
+                    self?.showInLibrary(entry)
                     self?.isCommandPaletteOpen = false
                 }
             ))
@@ -2322,7 +2391,7 @@ final class AppModel: ObservableObject {
                 etaText: "00:09",
                 sizeText: "280.7 / 412.8 MB",
                 replayArguments: ["--as", "video", "--photos", "--quality", "4k-hdr", "--", samplePrimaryURL],
-                destinationLabel: zh ? "Apple 照片" : "Apple Photos",
+                destinationLabel: zh ? "照片" : "Photos",
                 scopeSummary: "4K UHD"
             ),
             DownloadTaskItem(
@@ -2336,7 +2405,7 @@ final class AppModel: ObservableObject {
                 errorMessage: zh ? "weixin hy_token missing" : "session login required",
                 diagnosisCode: zh ? "weixin_hy_token_missing" : "generic_login_required_or_expired",
                 replayArguments: ["--as", zh ? "video" : "photo", "--photos", "--", zh ? "https://weixin.qq.com/sph/AbCdEf987654" : "https://www.instagram.com/p/C9localFirstDemo/"],
-                destinationLabel: zh ? "Apple 照片" : "Apple Photos",
+                destinationLabel: zh ? "照片" : "Photos",
                 scopeSummary: zh ? "最高画质" : "Best"
             ),
             DownloadTaskItem(
@@ -2352,7 +2421,7 @@ final class AppModel: ObservableObject {
                 sizeText: "4.2 MB",
                 outputPath: articleFile?.path,
                 replayArguments: ["--article", "--photos", "--", "https://x.com/systems_weekly/status/1899123456"],
-                destinationLabel: zh ? "Apple 照片" : "Apple Photos",
+                destinationLabel: zh ? "照片" : "Photos",
                 scopeSummary: zh ? "文章" : "Article"
             ),
         ])

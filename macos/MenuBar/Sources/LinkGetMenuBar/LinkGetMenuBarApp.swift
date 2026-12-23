@@ -17,6 +17,7 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.mainMenu = MainMenu.make(lang: model.lang)
 
         let controller = WorkspaceWindowController(model: model)
         self.workspaceController = controller
@@ -28,7 +29,7 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
 
         let content = PopoverView(model: model, onDismissPopover: { [weak self] in self?.closePopover() })
         if LiquidGlass.isAvailable {
-            let panel = GlassPanelController(content: content.environment(\.isGlassPanel, true))
+            let panel = GlassPanelController(content: content.environment(\.isGlass, true))
             panel.onClose = { [weak self] in self?.statusItem?.button?.highlight(false) }
             glassPanel = panel
         } else {
@@ -117,6 +118,39 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
         button.imagePosition = model.badgeCount > 0 ? .imageLeading : .imageOnly
         button.title = model.badgeCount > 0 ? " \(model.badgeCount)" : ""
         button.toolTip = "LinkGet"
+    }
+}
+
+/// Without an Edit menu AppKit ignores ⌘V, ⌘C and ⌘A in text fields.
+@MainActor
+enum MainMenu {
+    static func make(lang: ResolvedLanguage) -> NSMenu {
+        let zh = lang.isChinese
+        func menu(_ title: String, _ items: [(String, Selector, String)]) -> NSMenuItem {
+            let item = NSMenuItem()
+            let menu = NSMenu(title: title)
+            for (name, action, key) in items { menu.addItem(withTitle: name, action: action, keyEquivalent: key) }
+            item.submenu = menu
+            return item
+        }
+        let main = NSMenu()
+        main.addItem(menu("LinkGet", [
+            (zh ? "隐藏 LinkGet" : "Hide LinkGet", #selector(NSApplication.hide(_:)), "h"),
+            (zh ? "退出 LinkGet" : "Quit LinkGet", #selector(NSApplication.terminate(_:)), "q"),
+        ]))
+        main.addItem(menu(zh ? "编辑" : "Edit", [
+            (zh ? "撤销" : "Undo", Selector(("undo:")), "z"),
+            (zh ? "重做" : "Redo", Selector(("redo:")), "Z"),
+            (zh ? "剪切" : "Cut", #selector(NSText.cut(_:)), "x"),
+            (zh ? "拷贝" : "Copy", #selector(NSText.copy(_:)), "c"),
+            (zh ? "粘贴" : "Paste", #selector(NSText.paste(_:)), "v"),
+            (zh ? "全选" : "Select All", #selector(NSText.selectAll(_:)), "a"),
+        ]))
+        main.addItem(menu(zh ? "窗口" : "Window", [
+            (zh ? "最小化" : "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            (zh ? "关闭" : "Close", #selector(NSWindow.performClose(_:)), "w"),
+        ]))
+        return main
     }
 }
 

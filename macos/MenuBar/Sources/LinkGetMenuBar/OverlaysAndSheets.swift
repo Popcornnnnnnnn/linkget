@@ -4,184 +4,65 @@ import UniformTypeIdentifiers
 
 // MARK: - U08: 24-Code Human Error Diagnosis Card (Consumer-First Actions, CLI Details Inside Disclosure)
 
-private struct DiagnosisCardSurface: ViewModifier {
-    @Environment(\.lgPalette) private var palette
-    let glass: Bool
-    let hairline: CGFloat
-
-    func body(content: Content) -> some View {
-        if glass {
-            content.liquidGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), fill: palette.glassFill)
-        } else {
-            content
-                .background(palette.surface)
-                .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                        .strokeBorder(palette.amber.opacity(0.40), lineWidth: hairline)
-                )
-                .shadow(color: palette.isDark ? Color.clear : Color.black.opacity(0.04), radius: 3, y: 1)
-        }
-    }
-}
-
+/// What went wrong and one button that fixes it. The full steps show in the wide version.
 struct ErrorDiagnosisCardView: View {
-    @Environment(\.isGlassPanel) private var glass
     @Environment(\.lgPalette) private var palette
-    @Environment(\.displayScale) private var displayScale
     let card: DiagnosisCard
     let lang: ResolvedLanguage
-    var compact: Bool = false
-    var linkedTaskTitle: String? = nil
+    var compact = false
+    var linkedTaskTitle: String?
     let onFix: () -> Void
     let onCopyCommand: () -> Void
-    var onDismiss: (() -> Void)? = nil
-    @State private var showTechnicalDetails: Bool = false
-
-    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
+    var onDismiss: (() -> Void)?
+    @State private var showsDetails = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 9 : 11) {
-            HStack(alignment: .center, spacing: 8) {
-                LinearPillBadge(
-                    text: card.badgeTitle(lang: lang),
-                    symbol: "exclamationmark.triangle.fill",
-                    tint: palette.amberText,
-                    background: palette.amberSoft
-                )
-                Spacer()
-                if card.retryable {
-                    LinearPillBadge(
-                        text: L10n.text(.diagnosisRetryable, lang: lang),
-                        tint: palette.textSecondary,
-                        background: palette.hover
-                    )
-                }
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(palette.amber)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(card.title).font(.system(size: 13.5, weight: .semibold))
+                    Text(card.plainReason).font(.system(size: 12.5)).foregroundStyle(palette.textSecondary)
+                    if let linkedTaskTitle, !linkedTaskTitle.isEmpty {
+                        Text(linkedTaskTitle).font(.system(size: 12)).foregroundStyle(palette.textTertiary).lineLimit(1)
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
                 if let onDismiss {
                     Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(palette.textTertiary)
+                        Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).foregroundStyle(palette.textSecondary)
+                    .accessibilityLabel(L10n.text(.dismissLater, lang: lang))
                 }
             }
-
-            if let linkedTaskTitle, !linkedTaskTitle.isEmpty {
-                HStack(spacing: 5) {
-                    Image(systemName: "doc.text")
-                        .font(.system(size: 10))
-                        .foregroundStyle(palette.textTertiary)
-                    Text(linkedTaskTitle)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.textSecondary)
-                        .lineLimit(1)
+            if !compact {
+                ForEach(Array(card.steps.enumerated()), id: \.offset) { index, step in
+                    Text("\(index + 1). \(step)").font(.system(size: 12.5)).foregroundStyle(palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(card.title)
-                    .font(.system(size: compact ? 12.5 : 13.5, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(card.plainReason)
-                    .font(.system(size: compact ? 11.5 : 12))
-                    .foregroundStyle(palette.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                if card.fixAction != .copySuggestedCommand {
+                    Button(card.primaryActionLabel(lang: lang), action: onFix).buttonStyle(PrimaryButtonStyle(height: 28))
+                }
+                Button(L10n.text(.technicalDetails, lang: lang)) { showsDetails.toggle() }
+                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.textSecondary)
             }
-
-            if !compact && !card.steps.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.text(.diagnosisStepsTitle, lang: lang))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(palette.textSecondary)
-                    ForEach(Array(card.steps.enumerated()), id: \.offset) { idx, step in
-                        HStack(alignment: .top, spacing: 6) {
-                            Text("\(idx + 1).")
-                                .font(.system(size: 11, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(palette.accentText)
-                            Text(step)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(palette.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                .padding(.top, 2)
-            }
-
-            // Consumer-first action row: concrete primary CTA + quiet Dismiss, with channel caption subtly below
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .center, spacing: 8) {
-                    Button(action: onFix) {
-                        HStack(spacing: 5) {
-                            Image(systemName: card.primaryActionSymbol)
-                                .font(.system(size: 11))
-                            Text(card.primaryActionLabel(lang: lang))
-                                .lineLimit(1)
-                        }
-                    }
-                    .buttonStyle(LinearPrimaryButtonStyle(compact: true))
-
-                    if let onDismiss {
-                        Button(L10n.text(.dismissLater, lang: lang), action: onDismiss)
-                            .buttonStyle(LinearGhostButtonStyle(compact: true))
-                    }
-
-                    Spacer(minLength: 0)
-                }
-
-                if let sub = card.primaryActionSubtitle(lang: lang) {
-                    Text(sub)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(palette.textTertiary)
-                        .lineLimit(1)
-                }
-            }
-
-            // Technical details + Copy Command neatly tucked inside DisclosureGroup
-            DisclosureGroup(isExpanded: $showTechnicalDetails) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text(lang.isChinese ? "错误标识：" : "Code:")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(palette.textTertiary)
-                        Text(card.code)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(palette.textSecondary)
-                    }
-                    HStack(spacing: 6) {
-                        Text(lang.isChinese ? "终端命令：" : "Command:")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(palette.textTertiary)
-                        Text(card.suggestedCommand)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(palette.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: 4)
-                        Button(action: onCopyCommand) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "doc.on.doc")
-                                    .font(.system(size: 9.5))
-                                Text(L10n.text(.diagnosisCopyCommand, lang: lang))
-                                    .font(.system(size: 10.5, weight: .medium))
-                            }
-                        }
-                        .buttonStyle(LinearGhostButtonStyle(compact: true))
-                    }
-                }
-                .padding(.top, 6)
-            } label: {
-                Text(L10n.text(.technicalDetails, lang: lang))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(palette.textTertiary)
+            if showsDetails {
+                HStack(spacing: 8) {
+                    Text(card.suggestedCommand).font(.system(size: 11.5, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 4)
+                    Button(L10n.text(.diagnosisCopyCommand, lang: lang), action: onCopyCommand).buttonStyle(RowButtonStyle())
+                }.foregroundStyle(palette.textSecondary).help(card.code)
             }
         }
-        .padding(compact ? (glass ? 14 : 11) : 14)
-        .modifier(DiagnosisCardSurface(glass: glass, hairline: hairline))
+        .foregroundStyle(palette.textPrimary)
+        .padding(14)
+        .raised(18)
     }
 }
 
@@ -343,17 +224,17 @@ struct CommandPaletteCardView: View {
         }
         .frame(width: 560)
         .background(palette.surface)
-        .clipShape(RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(alignment: .top) {
             if palette.isDark {
                 Rectangle()
                     .fill(Color.white.opacity(0.10))
                     .frame(height: 1)
-                    .padding(.horizontal, LGRadius.lg)
+                    .padding(.horizontal, 22)
             }
         }
         .overlay(
-            RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(palette.borderHover, lineWidth: standaloneWindow ? 1.0 : hairline)
         )
         .shadow(color: standaloneWindow ? .clear : Color.black.opacity(palette.isDark ? 0.60 : 0.18), radius: 32, y: 16)
@@ -507,17 +388,17 @@ struct OnboardingOverlay: View {
             .frame(width: 560)
             .fixedSize(horizontal: false, vertical: true)
             .background(palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(alignment: .top) {
                 if palette.isDark {
                     Rectangle()
                         .fill(Color.white.opacity(0.10))
                         .frame(height: 1)
-                        .padding(.horizontal, LGRadius.lg)
+                        .padding(.horizontal, 22)
                 }
             }
             .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(palette.borderHover, lineWidth: hairline)
             )
             .shadow(color: Color.black.opacity(palette.isDark ? 0.60 : 0.18), radius: 32, y: 16)
@@ -1080,9 +961,9 @@ struct QRLoginSheetView: View {
         .padding(isCompactCard ? 14 : 18)
         .frame(width: cardWidth)
         .background(palette.surface)
-        .clipShape(RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: LGRadius.lg, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(palette.borderHover, lineWidth: hairline)
         )
     }

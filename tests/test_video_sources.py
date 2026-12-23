@@ -120,6 +120,14 @@ class VideoSourceTests(unittest.TestCase):
         lookalike = inspect_url.inspect_target("https://pornhub.com.example.org/embed/phexample", no_network=True)
         self.assertEqual(lookalike["engine"], "web_article")
 
+    def test_direct_video_files_download_as_video_on_any_site(self):
+        for url in ("https://media.example.org/clips/flower.mp4", "https://media.example.org/live/index.M3U8?token=1"):
+            result = inspect_url.inspect_target(url, no_network=True)
+            self.assertEqual((result["engine"], result["site"]), ("yt-dlp", "media.example.org"), result)
+        self.assertEqual(inspect_url.inspect_target("https://media.example.org/flower.mp4.html", no_network=True)["engine"], "web_article")
+        self.assertEqual(inspect_url.inspect_target(url, article=True, no_network=True)["engine"], "web_article")
+        self.assertFalse(inspect_url.inspect_target("https://127.0.0.1/flower.mp4", no_network=True)["supported"])
+
     def test_pornhub_read_cache_keeps_distinct_video_ids(self):
         first = links.normalize_link("https://m.pornhub.com/view_video.php?viewkey=phfirst&utm_source=demo")
         second = links.normalize_link("https://www.pornhub.com/embed/phsecond")

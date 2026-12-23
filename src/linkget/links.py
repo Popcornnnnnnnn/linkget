@@ -39,6 +39,15 @@ SOUNDCLOUD_RESERVED_TOKENS = {"albums", "sets", "recommended", "comments", "repo
 BANDCAMP_RESERVED_HOSTS = {"bandcamp.com", "www.bandcamp.com", "daily.bandcamp.com"}
 
 
+def is_video_file(url):
+    """A link straight to a video file or stream, on any site."""
+    try:
+        path = urlsplit(url).path
+    except ValueError:
+        return False
+    return bool(re.search(r"\.(?:mp4|m4v|mov|webm|mkv|m3u8)$", path, re.I))
+
+
 def single_video_target(parsed):
     """Return the site, domain, and canonical URL for a supported video."""
     host, path = parsed.hostname, parsed.path

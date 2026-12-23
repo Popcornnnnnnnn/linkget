@@ -25,7 +25,7 @@ if __package__:
     from .failures import classify, redact
     from .version import VERSION
     from .session import LOGIN_URLS, prepare_session
-    from .links import SOUNDCLOUD_SHORT_HOSTS, canonical_post, normalize_link, single_url
+    from .links import SOUNDCLOUD_SHORT_HOSTS, canonical_post, normalize_link, is_video_file, single_url
     from .douyin import download as download_douyin, MediaUnavailable as DouyinMediaUnavailable
     from .douyin_browser import read_item as read_douyin_browser, load_item as load_douyin_page
     from .douyin import DownloadInterrupted as DouyinDownloadInterrupted
@@ -46,7 +46,7 @@ else:  # Homebrew launches this file directly.
     from failures import classify, redact
     from version import VERSION
     from session import LOGIN_URLS, prepare_session
-    from links import SOUNDCLOUD_SHORT_HOSTS, canonical_post, normalize_link, single_url
+    from links import SOUNDCLOUD_SHORT_HOSTS, canonical_post, normalize_link, is_video_file, single_url
     from douyin import download as download_douyin, MediaUnavailable as DouyinMediaUnavailable
     from douyin_browser import read_item as read_douyin_browser, load_item as load_douyin_page
     from douyin import DownloadInterrupted as DouyinDownloadInterrupted
@@ -2789,7 +2789,7 @@ def download(args, setup_results, records=None, media_consumer=None):
             url = single_url(url)
             site = urlsplit(url).hostname or "Web"
             engine, domain = "sniff", urlsplit(url).hostname
-        elif video_mode:
+        elif video_mode or (not photo_mode and not getattr(args, "article", False) and is_video_file(single_url(url))):
             url, site, domain = route_video(single_url(url))
             engine = "yt-dlp"
         else:

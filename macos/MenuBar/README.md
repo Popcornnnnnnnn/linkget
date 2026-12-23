@@ -4,18 +4,15 @@ Linear-grade, dual-form macOS application (`LSUIElement = true`, no Dock icon) f
 
 ## Dual-Form Architecture
 
-1. **Menu Bar Popover (`400 × 540`)**:
-   - On macOS 26 and later it is a Liquid Glass panel (`Glass.swift`); earlier systems, and builds with an SDK older than macOS 26, use the solid `NSPopover`.
-   - Linear Command-bar input with clipboard detection badge, 1-click **Scan Clipboard QR**, and drag-and-drop (`.torrent`, QR PNG/JPG screenshots, URLs).
-   - Smart Detection Pill with auto-extracted passcode badge, 7-mode strip (`Auto` / `Video` / `Photo` / `Audio` / `Article` / `AI Read` / `Sniff`), Destination pill (`Apple Photos` / `Local Folder`), Quality preset, collapsible Advanced Options, inline Error Diagnosis Card, and Live Queue Strip.
-2. **Workspace** (`⌘⇧W`, minimum 920 × 620)
-   - **Inbox (⌘1)** accepts links and dropped files. Inbox automatically previews a single media link. Press Return to save at any time, or choose Quality, Range (including galleries and episodes), Type and Save to. Inspection may fetch a single HTTPS thumbnail using the configured proxy. Failed queue rows offer a fix, with diagnosis and retry in the context menu.
-   - Cloud shares, magnet links, Thunder links, torrents and Telegram links show their pickers in Inbox. Use **+** for clipboard QR, local torrents and Telegram Saved Messages or channel names. Fetching magnet metadata requires network access. Private torrent isolation, no-seed enforcement and Telegram 1:1 DM blocking still apply.
-   - **Library (⌘2)** shows a cover grid or list with search (⌘F), folders, sorting and an article reader. Arrow keys select items. Use Space for Quick Look, right-click for file and link actions, or drag a local file to Finder. Completed queue rows support the same actions when a file is available. Saved covers live in the private `covers/` directory beside the library database. Missing covers fall back to Quick Look, article titles or media icons.
-   - **Accounts (⌘3)** manages platform sign-ins, QR login and the Telegram and Google Drive setup wizards.
-   - **Settings (⌘4)** includes preferences, engine status, diagnostics, help and onboarding. **AI & MCP** lists all 20 tools and copies configurations for Claude Desktop, Cursor, Codex and T3 Code.
+1. **Menu bar panel** (`PopoverView.swift`, 360 pt wide, height follows the content)
+   - On macOS 26 and later it is a Liquid Glass panel (`Glass.swift`); earlier systems, and builds with an SDK older than macOS 26, use a solid `NSPopover`.
+   - One link input, a preview, where to save, quality, and the running tasks. The "…" menu holds the content options, clipboard QR and Quit.
+2. **Main window** (`⌘⇧W`, 860 × 640, minimum 680 × 480)
+   - **Home** (`HomeView.swift`): one input saves links and searches the library. Links show a card with destination, quality, range and content. Cloud shares, magnet links, Thunder links, torrents and Telegram links show their pickers in place. Running and failed tasks come next, then saved items as a cover grid or list. Arrow keys select, Space opens Quick Look, right-click shows file and link actions, and local files drag to Finder.
+   - **Settings** (`SettingsView.swift`, ⌘,): accounts, saving, general, AI tools, diagnostics and help in one page of groups that open and close.
+   - Fetching magnet metadata requires network access. Private torrent isolation, no-seed enforcement and Telegram 1:1 DM blocking always apply. Saved covers live in the private `covers/` directory beside the library database.
 
-Use **⌘K** to search views, actions, accounts, help and history.
+**⌘F** goes to the input, **⌘K** searches actions, accounts, help and history, and **⌘[** leaves settings. `SaveControls.swift` holds the rows both windows share.
 
 ## Build, Test, and Screenshot Harness
 

@@ -1,12 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Hosts Form 2 (`980 × 680` Workspace window) as a first-class macOS application window.
-/// Dynamically switches `NSApp.activationPolicy` between `.regular` (while open, so macOS
-/// Stage Manager gives LinkGet its own isolated stage instead of stacking it over other apps)
-/// and `.accessory` (when closed, so LinkGet returns quietly to the menu bar with zero Dock icon).
+/// Hosts the main window. LinkGet has a Dock icon only while it is open.
 @MainActor
 final class WorkspaceWindowController: NSObject, NSWindowDelegate {
+    private static let cornerRadius: CGFloat = 26
     private var window: NSWindow?
     private weak var model: AppModel?
 
@@ -39,25 +37,30 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         }
         guard let model else { return }
 
-        let hosting = NSHostingController(rootView: WorkspaceView(model: model))
-        if #available(macOS 13.0, *) {
-            hosting.sizingOptions = [.minSize]
-        }
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 980, height: 680),
+        let win = WorkspaceWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 860, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        win.onPaste = { [weak model] in model?.pasteFromClipboard() }
         win.title = "LinkGet"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
+        // An empty toolbar gives the window the larger corners and a taller title bar.
+        win.toolbar = NSToolbar()
+        win.toolbarStyle = .unified
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
         win.collectionBehavior = [.managed, .fullScreenPrimary]
-        win.minSize = NSSize(width: 920, height: 620)
-        win.contentViewController = hosting
-        win.setContentSize(NSSize(width: 980, height: 680))
+        win.minSize = NSSize(width: 680, height: 480)
+        let hosting = NSHostingView(rootView: WorkspaceView(model: model).environment(\.isGlass, LiquidGlass.isAvailable))
+        hosting.sizingOptions = []
+        if LiquidGlass.isAvailable {
+            win.isOpaque = false
+            win.backgroundColor = .clear
+        }
+        win.contentView = LiquidGlass.container(around: hosting, radius: Self.cornerRadius)
         win.center()
         win.delegate = self
         applyAppearance(to: win)
@@ -92,6 +95,14 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        LiquidGlass.setRadius(0, of: window?.contentView)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        LiquidGlass.setRadius(Self.cornerRadius, of: window?.contentView)
+    }
+
     func windowWillClose(_ notification: Notification) {
         model?.isCommandPaletteOpen = false
         window?.orderOut(nil)
@@ -103,4 +114,10 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
             }
         }
     }
+}
+
+/// ⌘V works anywhere in the window. Text fields handle it first.
+private final class WorkspaceWindow: NSWindow {
+    var onPaste: (() -> Void)?
+    @objc func paste(_ sender: Any?) { onPaste?() }
 }
