@@ -52,7 +52,6 @@ struct LibraryDetailView: View {
                                  reading ? model.tr("收起", "Shrink") : model.tr("读全文", "Read")) { reading.toggle() }
                 }
                 cornerButton("xmark", model.tr("关闭", "Close")) { model.selectedHistoryID = nil }
-                    .keyboardShortcut(.cancelAction)
             }.padding(20)
         }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))

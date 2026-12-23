@@ -62,8 +62,11 @@ final class AppModel: ObservableObject {
     @Published var previewLoading = false
     @Published var previewFailed = false
     private var previewTask: Task<Void, Never>?
-    @Published var activeDiagnosis: DiagnosisCard?
+    @Published var activeDiagnosis: DiagnosisCard? {
+        didSet { (activeDiagnosisTaskTitle, activeDiagnosisTaskID) = (nil, nil) } // Set both after the card.
+    }
     @Published var activeDiagnosisTaskTitle: String?
+    private(set) var activeDiagnosisTaskID: String?
     @Published var statusBanner: String? {
         didSet {
             bannerTask?.cancel()
@@ -790,7 +793,6 @@ final class AppModel: ObservableObject {
         urlInput = ""
         options.quality = state.settings.defaultQuality
         activeDiagnosis = nil
-        activeDiagnosisTaskTitle = nil
         statusBanner = nil
 
         Task { [weak self] in
@@ -1104,7 +1106,6 @@ final class AppModel: ObservableObject {
             thumbnailURL: thumbnailURL
         )
         activeDiagnosis = nil
-        activeDiagnosisTaskTitle = nil
         cloudError = nil
         cloudDiagnosis = nil
         statusBanner = nil
@@ -1925,12 +1926,12 @@ final class AppModel: ObservableObject {
     func dismissTasks(_ task: DownloadTaskItem? = nil) {
         if let task { state.removeTask(taskID: task.id) } else { state.clearFinishedTasks() }
         activeDiagnosis = nil
-        activeDiagnosisTaskTitle = nil
     }
 
     func explainFailure(of task: DownloadTaskItem, card: DiagnosisCard) {
         activeDiagnosis = card
         activeDiagnosisTaskTitle = task.title
+        activeDiagnosisTaskID = task.id
     }
 
     func retryTask(_ task: DownloadTaskItem) {

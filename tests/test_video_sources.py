@@ -124,6 +124,8 @@ class VideoSourceTests(unittest.TestCase):
         for url in ("https://media.example.org/clips/flower.mp4", "https://media.example.org/live/index.M3U8?token=1"):
             result = inspect_url.inspect_target(url, no_network=True)
             self.assertEqual((result["engine"], result["site"]), ("yt-dlp", "media.example.org"), result)
+            self.assertIsNone(article_archive.classify_article_target(url))
+            self.assertIsNotNone(article_archive.classify_article_target(url, force_article=True))
         self.assertEqual(inspect_url.inspect_target("https://media.example.org/flower.mp4.html", no_network=True)["engine"], "web_article")
         self.assertEqual(inspect_url.inspect_target(url, article=True, no_network=True)["engine"], "web_article")
         self.assertFalse(inspect_url.inspect_target("https://127.0.0.1/flower.mp4", no_network=True)["supported"])

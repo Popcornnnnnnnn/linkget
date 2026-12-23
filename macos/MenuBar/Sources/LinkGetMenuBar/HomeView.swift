@@ -40,7 +40,7 @@ struct HomeView: View {
                             if let picker = model.inboxPicker {
                                 CloudBtTgView(model: model, picker: picker)
                             } else if model.hasLink {
-                                LinkCard(model: model)
+                                LinkCard(model: model, narrow: geo.size.width < 520)
                             }
                             DiagnosisSlot(model: model)
                             JobList(model: model, inWindow: true)
@@ -215,10 +215,12 @@ struct ScrollEdgeFade: View {
 struct LinkCard: View {
     @Environment(\.lgPalette) private var palette
     @ObservedObject var model: AppModel
+    var narrow = false
 
     var body: some View {
         let summary = model.visiblePreview
-        HStack(alignment: .top, spacing: 18) {
+        let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+        layout {
             MediaCover(title: summary?.title ?? "", kind: summary?.kind ?? "", thumbnail: summary?.thumbnailURL,
                        proxy: model.state.settings.proxyOverride, duration: summary?.durationText ?? "",
                        demo: model.isHeadlessCapture && summary != nil ? 0 : nil, radius: 13)

@@ -94,7 +94,7 @@ struct WorkspaceView: View {
 
     private var settingsHeader: some View {
         Group {
-            GlassIconButton(symbol: "chevron.left", label: model.t(.backAction), size: 42) { model.show(.inbox) }
+            GlassIconButton(symbol: "chevron.left", label: model.tr("返回", "Back"), size: 42) { model.show(.inbox) }
                 .keyboardShortcut("[", modifiers: .command)
             Text(model.t(.navSettings)).font(.system(size: 16, weight: .semibold)).foregroundStyle(palette.textPrimary)
                 .padding(.leading, 4)
@@ -113,9 +113,11 @@ struct WorkspaceView: View {
             Button("") { model.show(.inbox) }.keyboardShortcut("f")
             Button("") { model.show(.settings) }.keyboardShortcut(",")
             // While typing, the field handles Esc itself, so an input method can use it first.
-            if !inputFocused, !showsSettings, !model.urlInput.isEmpty, model.selectedHistoryID == nil,
+            if !inputFocused, !showsSettings, !model.urlInput.isEmpty || model.selectedHistoryID != nil,
                !model.isCommandPaletteOpen, model.activeSheet == nil {
-                Button("") { model.urlInput = ""; inputFocused = true }.keyboardShortcut(.escape, modifiers: [])
+                Button("") {
+                    if model.selectedHistoryID != nil { model.selectedHistoryID = nil } else { model.urlInput = ""; inputFocused = true }
+                }.keyboardShortcut(.escape, modifiers: [])
             }
         }
         .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)

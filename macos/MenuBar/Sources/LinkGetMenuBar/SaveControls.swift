@@ -536,9 +536,9 @@ struct DiagnosisSlot: View {
     var body: some View {
         if let card = model.activeDiagnosis, model.cloudDiagnosis == nil {
             ErrorDiagnosisCardView(card: card, lang: model.lang, linkedTaskTitle: model.activeDiagnosisTaskTitle,
-                                   onFix: { model.executeDiagnosisFix(card) },
+                                   onFix: { model.executeDiagnosisFix(card, forTaskID: model.activeDiagnosisTaskID) },
                                    onCopyCommand: { model.copyToClipboard(card.suggestedCommand) },
-                                   onDismiss: { model.activeDiagnosis = nil; model.activeDiagnosisTaskTitle = nil })
+                                   onDismiss: { model.activeDiagnosis = nil })
         }
     }
 }

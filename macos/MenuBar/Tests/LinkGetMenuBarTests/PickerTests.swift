@@ -130,6 +130,21 @@ final class PickerTests: XCTestCase {
         XCTAssertEqual(model.urlInput, "https://youtu.be/abc")
     }
 
+    @MainActor func testFixingFromTheExplanationUsesThatTask() {
+        let model = AppModel(isHeadlessCapture: true)
+        for id in ["a", "b"] {
+            model.state.enqueueTask(id: id, url: "https://youtu.be/\(id)", title: id)
+            model.state.failTask(taskID: id, error: "x", diagnosisCode: "generic_network_error")
+        }
+        let card = ErrorDiagnoser.card(for: "generic_network_error", lang: .en)
+        model.explainFailure(of: model.state.tasks.first { $0.id == "a" }!, card: card)
+        XCTAssertEqual(model.activeDiagnosisTaskID, "a")
+        XCTAssertEqual(model.activeDiagnosisTaskTitle, "a")
+        model.activeDiagnosis = card
+        XCTAssertNil(model.activeDiagnosisTaskID)
+        XCTAssertNil(model.activeDiagnosisTaskTitle)
+    }
+
     func testCopiedQRCodeBecomesALink() throws {
         func png(_ text: String) throws -> Data {
             let filter = try XCTUnwrap(CIFilter(name: "CIQRCodeGenerator"))
