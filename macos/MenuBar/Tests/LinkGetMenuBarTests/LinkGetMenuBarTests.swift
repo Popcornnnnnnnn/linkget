@@ -265,11 +265,10 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertFalse(CommandBuilder.validateGDriveClientJSON(invalidGDrive))
     }
 
-    // MARK: - 24-Code Diagnosis Engine & 20-Tool MCP Catalog
+    // MARK: - Diagnosis Engine & 20-Tool MCP Catalog
 
-    func testErrorDiagnoserCoversAll24CodesBilingually() {
-        XCTAssertEqual(ErrorDiagnoser.all24Codes.count, 24)
-        for code in ErrorDiagnoser.all24Codes {
+    func testErrorDiagnoserCoversAllCodesBilingually() {
+        for code in ErrorDiagnoser.allCodes {
             let zh = ErrorDiagnoser.card(for: code, lang: .zh)
             let en = ErrorDiagnoser.card(for: code, lang: .en)
             XCTAssertEqual(zh.code, code)
@@ -296,11 +295,31 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(proxyDiag.badgeTitle(lang: .zh), "连接问题")
         XCTAssertTrue(proxyDiag.steps.joined().contains("「设置」"))
         XCTAssertFalse(proxyDiag.steps.joined().contains("设置与体检"))
-        XCTAssertTrue(ErrorDiagnoser.all24Codes.contains("proxy_overseas_timeout"))
-        XCTAssertFalse(ErrorDiagnoser.all24Codes.contains("proxy_gfw_timeout"))
+        XCTAssertTrue(ErrorDiagnoser.allCodes.contains("proxy_overseas_timeout"))
+        XCTAssertFalse(ErrorDiagnoser.allCodes.contains("proxy_gfw_timeout"))
 
         let ytdlpDiag = ErrorDiagnoser.card(for: "ytdlp_outdated_extractor", lang: .en)
         XCTAssertEqual(ytdlpDiag.suggestedCommand, "linkget upgrade --engines")
+    }
+
+    func testDiagnosisNamesPostsWithoutMediaAndIgnoresDigitsInLinks() {
+        let stderr = """
+          No media found          No downloadable media on this X post or its direct quote.
+          Hint                    内容已被删除、设为私密或分享链接已失效
+        """
+        let card = ErrorDiagnoser.diagnose(rawError: stderr, url: "https://x.com/someone/status/2135239289864966291", lang: .zh)
+        XCTAssertEqual(card.code, "no_media_found")
+        XCTAssertEqual(card.fixAction, .openOriginal)
+        XCTAssertFalse(card.retryable)
+
+        for id in ["2140152392898649662", "2140452392898649662", "2142952392898649662"] {
+            let link = "https://x.com/someone/status/\(id)"
+            XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: "Failed to read \(link)", url: link, lang: .en).code, "unknown_error")
+        }
+        let link = "https://x.com/someone/status/1"
+        XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: "HTTP Error 404: gone", url: link, lang: .en).code, "media_unavailable_or_deleted")
+        XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: "HTTP Error 429", url: link, lang: .en).code, "generic_rate_limit")
+        XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: "connection timed out", url: link, lang: .en).code, "proxy_overseas_timeout")
     }
 
     func testHonestQRStateLocalizedSitesAndZeroConsumerJargon() {
