@@ -758,7 +758,7 @@ struct PopoverView: View {
         case .completed:
             return "\(site) · \(isZh ? "已完成" : "Completed")"
         case .failed:
-            return "\(site) · \(isZh ? "失败" : "Failed")"
+            return "\(site) · \(ErrorDiagnoser.shortFailureReason(for: task.diagnosisCode, lang: model.lang) ?? (isZh ? "失败" : "Failed"))"
         case .cancelled:
             return "\(site) · \(isZh ? "已取消" : "Cancelled")"
         }

@@ -39,6 +39,10 @@ class PhotosVerificationPending(RuntimeError):
                           if recovery_command else 'Keep the staged originals and review the Photos import before retrying.')
 
 
+NO_MEDIA = re.compile(
+    r'No downloadable media on this X post or its direct quote\.'
+    r'|No (?:photos or videos were|audio was) downloaded from this post\.'
+    r'|No downloadable media streams were detected on this page\.')
 _URL = re.compile(r'https?://[^\s<>"\']+', re.I)
 _HEADER = re.compile(r'\b(authorization|proxy-authorization|cookies?|set-cookie)["\']?\s*[:=]\s*[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*', re.I)
 _SECRET_KEY = (
@@ -428,9 +432,9 @@ def classify(error, *, phase=None):
     if code in {401, 403} or observed('access_refused', r'HTTP(?: Error)?[ :]+(?:401|403)|forbidden|blocked by network security'):
         return Failure('access_refused', 'Access refused', message,
                        'Open the post yourself to check access or website verification. The response does not establish expired login.')
-    if message == "No downloadable media on this X post or its direct quote.":
+    if NO_MEDIA.fullmatch(message):
         return Failure('unavailable', 'No media found', message,
-                       'Check whether the original or quoted post has visible media. Try the media post link directly.')
+                       'Open the post to check that it has photos, video or audio. A text-only post has nothing to save.')
     if code in {404, 410} or observed('unavailable', r"HTTP(?: Error)?[ :]+(?:404|410)|unavailable, deleted, or private|video unavailable|post (?:is )?(?:deleted|unavailable)|expired (?:share )?link|\[[a-z0-9_-]+\]\[error\]\s*['\"]?unavailable['\"]?"):
         return Failure('unavailable', 'Unavailable', message,
                        'Check that the post still opens, or copy a fresh full share link; the server did not provide the requested resource.')

@@ -10,6 +10,7 @@ public enum DiagnosisFixAction: String, Codable, Sendable, Equatable {
     case runDoctor
     case buildPanEngine
     case retryTask
+    case openOriginal
     case copySuggestedCommand
 }
 
@@ -56,6 +57,7 @@ public struct DiagnosisCard: Identifiable, Equatable, Codable, Sendable {
         case .runDoctor: return zh ? "运行环境体检" : "Run Diagnostics"
         case .buildPanEngine: return zh ? "安装 / 修复网盘组件" : "Install Cloud Engine"
         case .retryTask: return zh ? "重试任务" : "Retry Download"
+        case .openOriginal: return zh ? "打开原帖" : "Open Post"
         case .copySuggestedCommand: return zh ? "复制终端命令" : "Copy Command"
         }
     }
@@ -78,6 +80,7 @@ public struct DiagnosisCard: Identifiable, Equatable, Codable, Sendable {
         case .runDoctor: return "stethoscope"
         case .buildPanEngine: return "wrench.and.screwdriver"
         case .retryTask: return "arrow.clockwise"
+        case .openOriginal: return "safari"
         case .copySuggestedCommand: return "doc.on.doc"
         }
     }
@@ -87,15 +90,17 @@ public struct DiagnosisCard: Identifiable, Equatable, Codable, Sendable {
         switch code {
         case "proxy_overseas_timeout", "proxy_gfw_timeout", "generic_network_error", "generic_rate_limit", "telegram_flood_wait":
             return zh ? "连接问题" : "Connection Issue"
+        case "no_media_found":
+            return zh ? "没有媒体" : "No Media"
         default:
             return zh ? "需要处理" : "Action Needed"
         }
     }
 }
 
-/// Complete 24-code bilingual Human Error Diagnosis Engine mirroring `linkget.onboarding_guide.DIAGNOSIS_CODES`.
+/// Bilingual Human Error Diagnosis Engine mirroring `linkget.onboarding_guide.DIAGNOSIS_CODES`.
 public enum ErrorDiagnoser {
-    public static let all24Codes: [String] = [
+    public static let allCodes: [String] = [
         "proxy_overseas_timeout",
         "weixin_hy_token_missing",
         "weixin_hy_token_expired",
@@ -116,6 +121,7 @@ public enum ErrorDiagnoser {
         "disk_space_or_permission",
         "browser_not_found_or_permission",
         "generic_login_required_or_expired",
+        "no_media_found",
         "media_unavailable_or_deleted",
         "generic_rate_limit",
         "generic_network_error",
@@ -123,10 +129,17 @@ public enum ErrorDiagnoser {
     ]
 
     public static func diagnose(rawError: String, url: String = "", lang: ResolvedLanguage) -> DiagnosisCard {
-        let lower = "\(rawError) \(url)".lowercased()
+        // Keep only hosts: digits or words inside a link are not evidence of a failure.
+        let lower = hostsOnly("\(rawError) \(url)").lowercased()
+        func hasStatus(_ code: Int) -> Bool {
+            lower.range(of: "(?<![a-z0-9_-])\(code)(?![a-z0-9_-])", options: .regularExpression) != nil
+        }
 
+        if lower.contains("no downloadable media") || lower.contains("no photos or videos were downloaded") || lower.contains("no audio was downloaded") {
+            return card(for: "no_media_found", lang: lang)
+        }
         if lower.contains("hy_token") || (lower.contains("weixin") && (lower.contains("token") || lower.contains("yuanbao"))) {
-            let code = (lower.contains("expired") || lower.contains("invalid") || lower.contains("401"))
+            let code = (lower.contains("expired") || lower.contains("invalid") || hasStatus(401))
                 ? "weixin_hy_token_expired"
                 : "weixin_hy_token_missing"
             return card(for: code, lang: lang)
@@ -182,13 +195,13 @@ public enum ErrorDiagnoser {
         if lower.contains("browser") && (lower.contains("not found") || lower.contains("cdp") || lower.contains("permission")) {
             return card(for: "browser_not_found_or_permission", lang: lang)
         }
-        if lower.contains("401") || lower.contains("403") || lower.contains("login required") || lower.contains("sign in") || lower.contains("cookie") {
+        if hasStatus(401) || hasStatus(403) || lower.contains("login required") || lower.contains("sign in") || lower.contains("cookie") {
             return card(for: "generic_login_required_or_expired", lang: lang)
         }
-        if lower.contains("404") || lower.contains("deleted") || lower.contains("private video") || lower.contains("unavailable") {
+        if hasStatus(404) || lower.contains("deleted") || lower.contains("private video") || lower.contains("unavailable") {
             return card(for: "media_unavailable_or_deleted", lang: lang)
         }
-        if lower.contains("429") || lower.contains("too many requests") || lower.contains("rate limit") {
+        if hasStatus(429) || lower.contains("too many requests") || lower.contains("rate limit") {
             return card(for: "generic_rate_limit", lang: lang)
         }
         if (lower.contains("timed out") || lower.contains("timeout") || lower.contains("connection reset") || lower.contains("eof"))
@@ -199,6 +212,10 @@ public enum ErrorDiagnoser {
             return card(for: "generic_network_error", lang: lang)
         }
         return card(for: "unknown_error", lang: lang)
+    }
+
+    private static func hostsOnly(_ text: String) -> String {
+        text.replacingOccurrences(of: "(?i)\\b(https?://[^/?#\\s]+)[^\\s]*", with: "$1", options: .regularExpression)
     }
 
     public static func card(for code: String, lang: ResolvedLanguage) -> DiagnosisCard {
@@ -449,6 +466,18 @@ public enum ErrorDiagnoser {
                 retryable: true,
                 fixAction: .openAccounts
             )
+        case "no_media_found":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "没有找到可保存的图片、视频或音频" : "No Photos, Video or Audio Found",
+                plainReason: zh ? "链接里没有可下载的媒体，通常是因为帖子只有文字。" : "This link has no media to download. The post is probably text only.",
+                steps: zh
+                    ? ["打开原帖，确认里面有图片、视频或音频。", "如果媒体在它引用或回复的另一条帖子里，请复制那条帖子的链接。"]
+                    : ["Open the post and check that it has photos, video or audio.", "If the media is in another post it quotes or replies to, copy that post's link."],
+                suggestedCommand: "linkget inspect --json",
+                retryable: false,
+                fixAction: .openOriginal
+            )
         case "media_unavailable_or_deleted":
             return DiagnosisCard(
                 code: code,
@@ -514,6 +543,7 @@ public enum ErrorDiagnoser {
         case "generic_network_error": return zh ? "网络连接中断" : "Network error"
         case "generic_rate_limit", "telegram_flood_wait": return zh ? "触发频率限制" : "Rate limited"
         case "drm_encrypted_video": return zh ? "受 DRM 加密保护" : "DRM protected"
+        case "no_media_found": return zh ? "没有可保存的媒体" : "No media found"
         case "media_unavailable_or_deleted": return zh ? "内容不可访问" : "Unavailable"
         default: return nil
         }

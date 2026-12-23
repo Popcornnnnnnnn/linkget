@@ -6,7 +6,7 @@ Linear-grade, dual-form macOS application (`LSUIElement = true`, no Dock icon) f
 
 1. **Menu Bar Popover (`400 × 540`)**:
    - Linear Command-bar input with clipboard detection badge, 1-click **Scan Clipboard QR**, and drag-and-drop (`.torrent`, QR PNG/JPG screenshots, URLs).
-   - Smart Detection Pill with auto-extracted passcode badge, 7-mode strip (`Auto` / `Video` / `Photo` / `Audio` / `Article` / `AI Read` / `Sniff`), Destination pill (`Apple Photos` / `Local Folder`), Quality preset, collapsible Advanced Options, inline 24-code Error Diagnosis Card, and Live Queue Strip.
+   - Smart Detection Pill with auto-extracted passcode badge, 7-mode strip (`Auto` / `Video` / `Photo` / `Audio` / `Article` / `AI Read` / `Sniff`), Destination pill (`Apple Photos` / `Local Folder`), Quality preset, collapsible Advanced Options, inline Error Diagnosis Card, and Live Queue Strip.
 2. **Workspace** (`⌘⇧W`, minimum 920 × 620)
    - **Inbox (⌘1)** accepts links and dropped files. Inbox automatically previews a single media link. Press Return to save at any time, or choose Quality, Range (including galleries and episodes), Type and Save to. Inspection may fetch a single HTTPS thumbnail using the configured proxy. Failed queue rows offer a fix, with diagnosis and retry in the context menu.
    - Cloud shares, magnet links, Thunder links, torrents and Telegram links show their pickers in Inbox. Use **+** for clipboard QR, local torrents and Telegram Saved Messages or channel names. Fetching magnet metadata requires network access. Private torrent isolation, no-seed enforcement and Telegram 1:1 DM blocking still apply.

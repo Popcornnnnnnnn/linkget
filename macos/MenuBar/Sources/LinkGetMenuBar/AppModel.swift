@@ -797,6 +797,10 @@ final class AppModel: ObservableObject {
             } else {
                 startQuickSave()
             }
+        case .openOriginal:
+            if let raw = state.tasks.first(where: { $0.id == linkedTaskID })?.url {
+                openExternalURL(LinkDetector.detect(in: raw)?.url ?? raw)
+            }
         case .copySuggestedCommand:
             copyToClipboard(card.suggestedCommand)
         }

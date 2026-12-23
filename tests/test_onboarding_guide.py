@@ -731,6 +731,10 @@ class HumanErrorDoctorTests(unittest.TestCase):
             (OSError(errno.ENOSPC, "No space left on device"), None, "disk_space_or_permission"),
             (isolated_browser.BrowserNotFoundError("No supported browser executable found"), None, "browser_not_found_or_permission"),
             (failures.Failure("login_required", "Login required", "Please sign in", "connect"), "https://x.com/user/status/1", "generic_login_required_or_expired"),
+            (RuntimeError("No downloadable media on this X post or its direct quote."), "https://x.com/user/status/1", "no_media_found"),
+            (RuntimeError("No photos or videos were downloaded from this post."), None, "no_media_found"),
+            ("No audio was downloaded from this post.", None, "no_media_found"),
+            ("No downloadable media streams were detected on this page.", None, "no_media_found"),
             ("HTTP Error 404: Video unavailable or deleted", "https://example.com/post/1", "media_unavailable_or_deleted"),
             ("HTTP Error 429: Too Many Requests", "https://example.com/feed", "generic_rate_limit"),
             ("Connection reset by peer", "https://www.bilibili.com/video/BV1xx", "generic_network_error"),
@@ -752,7 +756,7 @@ class HumanErrorDoctorTests(unittest.TestCase):
                 json.dumps(diag.to_dict(), ensure_ascii=False)
             seen_codes.add(expected_code)
 
-        # Verify >18 distinct diagnosis codes were exercised (24 total defined!)
+        # Verify >18 distinct diagnosis codes were exercised (all are listed in DIAGNOSIS_CODES)
         self.assertGreaterEqual(len(seen_codes), 22)
         self.assertEqual(seen_codes, set(og.DIAGNOSIS_CODES))
 

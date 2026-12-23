@@ -180,6 +180,7 @@ DIAGNOSIS_CODES: tuple[str, ...] = (
     "disk_space_or_permission",
     "browser_not_found_or_permission",
     "generic_login_required_or_expired",
+    "no_media_found",
     "media_unavailable_or_deleted",
     "generic_rate_limit",
     "generic_network_error",
@@ -3051,6 +3052,34 @@ def explain_error_for_human(
                 ),
             ),
             suggested_command=cmd,
+            docs_url=None,
+            retryable=False,
+            lang=chosen,
+        )
+
+    # Reachable post without photos, video or audio
+    if category_hint == "no_media_found" or failures.NO_MEDIA.search(raw_text):
+        return _make_diagnosis(
+            code="no_media_found",
+            title=LocalizedText(
+                zh="没有找到可保存的图片、视频或音频",
+                en="No photos, video or audio found",
+            ),
+            plain_reason=LocalizedText(
+                zh="链接可以访问，但里面没有可下载的媒体，通常是因为帖子只有文字。",
+                en="The link opens, but it has no media to download. The post is probably text only.",
+            ),
+            steps=(
+                LocalizedText(
+                    zh="打开原帖，确认里面有图片、视频或音频。",
+                    en="Open the post and check that it has photos, video or audio.",
+                ),
+                LocalizedText(
+                    zh="如果媒体在它引用或回复的另一条帖子里，请复制那条帖子的链接。",
+                    en="If the media is in another post it quotes or replies to, copy that post's link.",
+                ),
+            ),
+            suggested_command=None,
             docs_url=None,
             retryable=False,
             lang=chosen,
