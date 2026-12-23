@@ -48,7 +48,8 @@ read as new permission to trust or delete its current pathname.
    clipping, pairing or audio conversion keeps the stage.
 
    `--save-subs` and `--danmaku ass` require separate, verified exports.
-   A folder save binds each downloaded track to its new output in this run.
+   A folder save binds each selected track to its new output in this run.
+   Other languages that yt-dlp fetched need no copy once every selected track is saved.
    Subtitle conversion and XML-to-ASS rendering can change the bytes, so
    cleanup verifies the recorded export against its own SHA-256. Photos
    does not save separate text tracks. When an export is missing, LinkGet

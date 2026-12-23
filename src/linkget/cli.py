@@ -3603,6 +3603,12 @@ def download(args, setup_results, records=None, media_consumer=None):
             check_batch_cancelled()
             if not engine_outputs:
                 staging.remember(stage, stage_id)
+            # yt-dlp also fetches languages that were not selected. Once every
+            # selected track is saved, the others need no copy of their own.
+            selected_outputs = [sidecar_outputs.get(ownership.canonical(track.path)) for track in selected_sub_tracks]
+            if selected_outputs and all(selected_outputs):
+                for path in sub_files:
+                    sidecar_outputs.setdefault(ownership.canonical(path), selected_outputs[0])
             staging.cleanup(status, folder, sidecar_outputs=sidecar_outputs)
             stage = None
         title = cell_text(lib_meta.get("title") or "")

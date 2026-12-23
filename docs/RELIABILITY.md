@@ -51,8 +51,9 @@ continues through normal and duplicate saves, retained Photos copies, managed
 copy verification and recovery. Observation is separate from creation authority;
 unknown files, older receipts and shared originals are kept. In a task-created
 stage, pre-recorded yt-dlp and gallery-dl outputs can be removed after every
-content file matches an independent saved copy. Cleanup checks fresh bytes
-again after each atomic claim, including for verified Photos destinations.
+content file matches an independent saved copy. After each atomic claim, cleanup
+checks the matching copy's fresh bytes for content, and the saved files' identity
+for logs and metadata, including for verified Photos destinations.
 Explicit redownload protects old stages before clearing the old manifest,
 even without an earlier ordinary retry. Content-reading stages remain separate.
 Manifest/disk-write failure may leave an unrecorded successful transfer; that file

@@ -200,6 +200,21 @@ class RecoveryFileLossTests(unittest.TestCase):
             self.assertIn(text, target.read_text())
             self.assertEqual(receipts[target], sha256(target.read_bytes()))
 
+    def test_unselected_subtitle_languages_do_not_keep_the_stage(self):
+        text = b"1\n00:00:00,000 --> 00:00:01,000\nHi\n"
+        files = {"video.mp4": b"movie", "video.zh.srt": text, "video.en.srt": text + b"\n", "video.en-GB.srt": text}
+        folder = self.root / "languages"
+        stage, code, output = self._engine_save(files, "--folder", str(folder), "--save-subs")
+        self.assertEqual(code, 0, output)
+        self.assertFalse(stage.exists(), output)
+        self.assertEqual({path.name for path in folder.iterdir()}, {"video.mp4", "video.zh.srt"})
+
+        # The selected language itself was not written: every track stays.
+        with patch.object(cli.media_extras, "save_subtitle_files", return_value=[]):
+            stage, code, output = self._engine_save(files, "--folder", str(self.root / "missing"), "--save-subs")
+        for name, data in files.items():
+            self.assertEqual((stage / "media" / name).read_bytes(), data)
+
     def test_missing_sidecar_writer_output_keeps_source(self):
         for name, data, module, helper, options in (
                 ("video.en.srt", b"1\n00:00:00,000 --> 00:00:01,000\nHi\n",
