@@ -5,6 +5,7 @@ Linear-grade, dual-form macOS application (`LSUIElement = true`, no Dock icon) f
 ## Dual-Form Architecture
 
 1. **Menu Bar Popover (`400 × 540`)**:
+   - On macOS 26 and later it is a Liquid Glass panel (`Glass.swift`); earlier systems, and builds with an SDK older than macOS 26, use the solid `NSPopover`.
    - Linear Command-bar input with clipboard detection badge, 1-click **Scan Clipboard QR**, and drag-and-drop (`.torrent`, QR PNG/JPG screenshots, URLs).
    - Smart Detection Pill with auto-extracted passcode badge, 7-mode strip (`Auto` / `Video` / `Photo` / `Audio` / `Article` / `AI Read` / `Sniff`), Destination pill (`Apple Photos` / `Local Folder`), Quality preset, collapsible Advanced Options, inline Error Diagnosis Card, and Live Queue Strip.
 2. **Workspace** (`⌘⇧W`, minimum 920 × 620)

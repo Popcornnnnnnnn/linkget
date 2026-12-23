@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
 struct PopoverView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.isGlassPanel) private var glass
     @ObservedObject private var systemAppearance = SystemAppearanceMonitor.shared
     @ObservedObject var model: AppModel
     var forcedPalette: LinkGetPalette? = nil
@@ -54,31 +55,31 @@ struct PopoverView: View {
         VStack(spacing: 0) {
             // 1. Quiet 1-Line Native Header (no bloated 100% ring)
             compactHeader
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+                .padding(.horizontal, glass ? 20 : 12)
+                .padding(.top, glass ? 15 : 10)
+                .padding(.bottom, glass ? 11 : 8)
 
             // 2. Maccy Auto-Focused Quick Capture Input
             captureInputSection
-                .padding(.horizontal, 10)
+                .padding(.horizontal, glass ? 12 : 10)
                 .padding(.bottom, 8)
 
             // 3. Quiet 1-Click Clipboard Row
             if let pending = model.state.pendingClipboardLink, pending.url != model.urlInput {
                 clipboardSuggestionRow(pending)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, glass ? 12 : 10)
                     .padding(.bottom, 8)
             }
 
             // 4. Airy Borderless Inline Option Line (Raycast / Linear / Apple Native style)
             controlStrip
-                .padding(.horizontal, 10)
-                .padding(.bottom, 7)
+                .padding(.horizontal, glass ? 14 : 10)
+                .padding(.bottom, glass ? 10 : 7)
 
             if showAdvancedOptions {
                 popoverDivider
                 advancedOptionsPanel
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, glass ? 14 : 10)
                     .padding(.vertical, 8)
             }
 
@@ -100,7 +101,8 @@ struct PopoverView: View {
                         model.activeDiagnosisTaskTitle = nil
                     }
                 )
-                .padding(10)
+                .padding(.horizontal, glass ? 12 : 10)
+                .padding(.vertical, glass ? 2 : 10)
             }
 
             popoverDivider
@@ -112,14 +114,23 @@ struct PopoverView: View {
             popoverDivider
 
             // 6. Maccy Native Footer Menu
-            nativeMenuFooter
-                .padding(.horizontal, 6)
-                .padding(.vertical, 6)
+            if glass {
+                glassFooter
+                    .padding(.horizontal, 14)
+                    .padding(.top, 6)
+                    .padding(.bottom, 14)
+            } else {
+                nativeMenuFooter
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
+            }
         }
         .frame(width: 356)
         .fixedSize(horizontal: false, vertical: true)
         .background {
-            if forcedPalette != nil || model.isHeadlessCapture {
+            if glass {
+                palette.glassBase
+            } else if forcedPalette != nil || model.isHeadlessCapture {
                 palette.canvas
             } else {
                 Color.clear
@@ -144,11 +155,16 @@ struct PopoverView: View {
         .preferredColorScheme(forcedPalette != nil ? (palette.isDark ? .dark : .light) : (model.state.settings.theme == .system ? nil : (palette.isDark ? .dark : .light)))
     }
 
-    private var popoverDivider: some View {
-        Rectangle()
-            .fill(palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
-            .frame(height: hairline)
+    @ViewBuilder private var popoverDivider: some View {
+        if !glass {
+            Rectangle()
+                .fill(palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
+                .frame(height: hairline)
+        }
     }
+
+    /// Glass shows whatever is behind the panel, so small text needs the stronger grey.
+    private var quietText: Color { glass ? palette.textSecondary : palette.textTertiary }
 
     // MARK: - 1. Quiet 1-Line Native Header
 
@@ -199,7 +215,7 @@ struct PopoverView: View {
                      : "\(model.state.history.count) saved · \(connectedAccountCount)/\(model.accounts.count)")
                     .font(.system(size: 10.5, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(palette.textTertiary)
+                    .foregroundStyle(quietText)
                     .lineLimit(1)
             }
         }
@@ -250,20 +266,25 @@ struct PopoverView: View {
                 .help(model.primarySaveButtonTitle)
                 .accessibilityLabel(model.primarySaveButtonTitle)
             }
-            .padding(.leading, 9)
+            .padding(.leading, glass ? 12 : 9)
             .padding(.trailing, 6)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(palette.isDark ? Color.white.opacity(0.07) : Color.white.opacity(0.88))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        isURLFocused ? palette.accent.opacity(0.65) : (palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.09)),
-                        lineWidth: isURLFocused ? 1.25 : hairline
-                    )
-            )
+            .padding(.vertical, glass ? 8 : 6)
+            .background {
+                if !glass {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(palette.isDark ? Color.white.opacity(0.07) : Color.white.opacity(0.88))
+                }
+            }
+            .overlay {
+                if !glass {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            isURLFocused ? palette.accent.opacity(0.65) : (palette.isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.09)),
+                            lineWidth: isURLFocused ? 1.25 : hairline
+                        )
+                }
+            }
+            .modifier(GlassIsland(enabled: glass, shape: Capsule()))
 
             if let detected = model.detectedInputLink {
                 HStack(spacing: 6) {
@@ -288,7 +309,7 @@ struct PopoverView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, glass ? 10 : 4)
             }
         }
     }
@@ -338,11 +359,11 @@ struct PopoverView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5.5)
             .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(isClipboardHovered ? palette.accent : (palette.isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.035)))
+                RoundedRectangle(cornerRadius: glass ? 14 : 7.5, style: .continuous)
+                    .fill(isClipboardHovered ? palette.accent : (glass ? palette.glassFill.opacity(0.6) : palette.isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.035)))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                RoundedRectangle(cornerRadius: glass ? 14 : 7.5, style: .continuous)
                     .strokeBorder(isClipboardHovered ? Color.clear : (palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.06)), lineWidth: hairline)
             )
             .contentShape(Rectangle())
@@ -474,7 +495,7 @@ struct PopoverView: View {
                 .padding(.horizontal, 6)
                 .frame(height: 22)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: glass ? 11 : 5, style: .continuous)
                         .fill(showAdvancedOptions
                               ? palette.accentSoft
                               : (hoveredControl == "more"
@@ -523,7 +544,7 @@ struct PopoverView: View {
         .padding(.horizontal, 6)
         .frame(height: 22)
         .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
+            RoundedRectangle(cornerRadius: glass ? 11 : 5, style: .continuous)
                 .fill(hovered ? (palette.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)) : Color.clear)
         )
         .contentShape(Rectangle())
@@ -606,35 +627,35 @@ struct PopoverView: View {
             HStack {
                 Text(isZh ? "实时队列" : "Activity")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(palette.textTertiary)
+                    .foregroundStyle(quietText)
                     .textCase(.uppercase)
                 Spacer()
                 if model.state.activeTaskCount > 0 {
                     Text(isZh ? "\(model.state.activeTaskCount) 项进行中" : "\(model.state.activeTaskCount) active")
                         .font(.system(size: 10.5, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(Color(hex: 0x007AFF))
+                        .foregroundStyle(glass ? palette.accentText : Color(hex: 0x007AFF))
                 } else if !model.state.tasks.isEmpty {
                     Button(isZh ? "清除已完成" : "Clear") {
                         model.state.clearFinishedTasks()
                     }
                     .font(.system(size: 10.5))
-                    .foregroundStyle(palette.textTertiary)
+                    .foregroundStyle(quietText)
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, glass ? 20 : 12)
             .padding(.bottom, 2)
 
             if model.state.tasks.isEmpty {
                 HStack(spacing: 7) {
                     Text(isZh ? "暂无任务 · 拖入链接、.torrent 或二维码即可保存" : "Idle · Drop any link, .torrent, or QR image")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(palette.textTertiary)
+                        .foregroundStyle(quietText)
                         .lineLimit(1)
                     Spacer()
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, glass ? 20 : 12)
                 .padding(.vertical, 5)
             } else {
                 VStack(spacing: 2) {
@@ -642,7 +663,7 @@ struct PopoverView: View {
                         queueRow(task)
                     }
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, glass ? 12 : 6)
             }
         }
     }
@@ -732,7 +753,7 @@ struct PopoverView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5.5)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: glass ? 12 : 7, style: .continuous)
                 .fill(hovered ? (palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.045)) : Color.clear)
         )
         .onHover { hoveredTaskID = $0 ? task.id : (hoveredTaskID == task.id ? nil : hoveredTaskID) }
@@ -804,10 +825,43 @@ struct PopoverView: View {
         }
     }
 
+    private var glassFooter: some View {
+        HStack(spacing: 8) {
+            Button {
+                onDismissPopover?()
+                model.openWorkspace()
+            } label: {
+                Label(isZh ? "打开主窗口" : "Open Window", systemImage: "macwindow")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.textPrimary)
+                    .padding(.horizontal, 13)
+                    .frame(height: 30)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .liquidGlass(in: Capsule(), fill: palette.glassFill, interactive: true)
+            .keyboardShortcut("w", modifiers: [.command, .shift])
+            .help("⌘⇧W")
+
+            Spacer(minLength: 8)
+
+            GlassIconButton(symbol: "gearshape", label: isZh ? "偏好设置（⌘,）" : "Settings (⌘,)") {
+                onDismissPopover?()
+                model.openWorkspace(section: .settings)
+            }
+            .keyboardShortcut(",", modifiers: .command)
+
+            GlassIconButton(symbol: "power", label: isZh ? "退出 LinkGet（⌘Q）" : "Quit LinkGet (⌘Q)") {
+                NSApplication.shared.terminate(nil)
+            }
+            .keyboardShortcut("q", modifiers: .command)
+        }
+    }
+
     private var dropHighlightOverlay: some View {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
+        RoundedRectangle(cornerRadius: glass ? 20 : 10, style: .continuous)
             .strokeBorder(palette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-            .background(palette.accentSoft.clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous)))
+            .background(palette.accentSoft.clipShape(RoundedRectangle(cornerRadius: glass ? 20 : 10, style: .continuous)))
             .overlay(
                 VStack(spacing: 6) {
                     Image(systemName: "arrow.down.doc.fill")

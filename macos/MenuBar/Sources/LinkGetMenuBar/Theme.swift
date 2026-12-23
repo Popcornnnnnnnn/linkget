@@ -515,6 +515,9 @@ struct LinearSegmentedOption<Value: Hashable>: Identifiable {
 /// High-contrast native TextField using SwiftUI `prompt:` (guaranteed >= 5.0:1 AA in Dark & Light, zero IME/AX overlap)
 struct LinearTextField: View {
     @Environment(\.lgPalette) private var palette
+    @Environment(\.isGlassPanel) private var glass
+    /// Input method text is on screen but not in `text` yet.
+    @State private var isComposing = false
     let placeholder: String
     @Binding var text: String
     var font: Font = .system(size: 12.5)
@@ -524,11 +527,28 @@ struct LinearTextField: View {
         TextField(
             "",
             text: $text,
-            prompt: Text(placeholder).foregroundColor(palette.textTertiary)
+            prompt: Text(glass ? "" : placeholder).foregroundColor(palette.textTertiary)
         )
         .textFieldStyle(.plain)
         .font(font)
         .foregroundStyle(palette.textPrimary)
+        .overlay(alignment: .leading) {
+            // The system prompt ignores its color and is too faint on glass.
+            if glass && text.isEmpty && !isComposing {
+                Text(placeholder)
+                    .font(font)
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+                    .padding(.leading, 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityLabel(placeholder)
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
+            guard glass, let editor = note.object as? NSTextView else { return }
+            isComposing = editor.hasMarkedText()
+        }
         .onSubmit {
             onSubmit?()
         }
@@ -676,6 +696,7 @@ struct LinearKeyCap: View {
 struct LinearPrimaryButtonStyle: ButtonStyle {
     @Environment(\.lgPalette) private var palette
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isGlassPanel) private var glass
     var compact: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -683,14 +704,14 @@ struct LinearPrimaryButtonStyle: ButtonStyle {
             .lineLimit(1)
             .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
             .foregroundStyle(isEnabled ? Color.white : Color.white.opacity(0.75))
-            .padding(.horizontal, compact ? 10 : 14)
+            .padding(.horizontal, compact ? (glass ? 13 : 10) : 14)
             .padding(.vertical, compact ? 5 : 7)
             .background(
                 isEnabled
                     ? (configuration.isPressed ? palette.accentHover : palette.accent)
                     : palette.accent.opacity(0.38)
             )
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: glass ? LGRadius.pill : LGRadius.sm, style: .continuous))
             .opacity(configuration.isPressed ? 0.92 : 1.0)
             .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
@@ -699,6 +720,7 @@ struct LinearPrimaryButtonStyle: ButtonStyle {
 struct LinearGhostButtonStyle: ButtonStyle {
     @Environment(\.lgPalette) private var palette
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isGlassPanel) private var glass
     @Environment(\.displayScale) private var displayScale
     var compact: Bool = false
 
@@ -709,16 +731,16 @@ struct LinearGhostButtonStyle: ButtonStyle {
             .lineLimit(1)
             .font(.system(size: compact ? 11 : 12, weight: .medium))
             .foregroundStyle(isEnabled ? palette.textPrimary : palette.textTertiary)
-            .padding(.horizontal, compact ? 8.5 : 11)
+            .padding(.horizontal, compact ? (glass ? 12 : 8.5) : 11)
             .padding(.vertical, compact ? 4.5 : 6)
             .background(
                 configuration.isPressed
                     ? palette.hover
                     : palette.secondaryControlFill
             )
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: glass ? LGRadius.pill : LGRadius.sm, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                RoundedRectangle(cornerRadius: glass ? LGRadius.pill : LGRadius.sm, style: .continuous)
                     .strokeBorder(
                         configuration.isPressed ? palette.borderHover : palette.secondaryControlBorder,
                         lineWidth: palette.isDark ? hairline : 1.0

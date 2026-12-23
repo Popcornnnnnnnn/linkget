@@ -4,7 +4,29 @@ import UniformTypeIdentifiers
 
 // MARK: - U08: 24-Code Human Error Diagnosis Card (Consumer-First Actions, CLI Details Inside Disclosure)
 
+private struct DiagnosisCardSurface: ViewModifier {
+    @Environment(\.lgPalette) private var palette
+    let glass: Bool
+    let hairline: CGFloat
+
+    func body(content: Content) -> some View {
+        if glass {
+            content.liquidGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), fill: palette.glassFill)
+        } else {
+            content
+                .background(palette.surface)
+                .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
+                        .strokeBorder(palette.amber.opacity(0.40), lineWidth: hairline)
+                )
+                .shadow(color: palette.isDark ? Color.clear : Color.black.opacity(0.04), radius: 3, y: 1)
+        }
+    }
+}
+
 struct ErrorDiagnosisCardView: View {
+    @Environment(\.isGlassPanel) private var glass
     @Environment(\.lgPalette) private var palette
     @Environment(\.displayScale) private var displayScale
     let card: DiagnosisCard
@@ -158,14 +180,8 @@ struct ErrorDiagnosisCardView: View {
                     .foregroundStyle(palette.textTertiary)
             }
         }
-        .padding(compact ? 11 : 14)
-        .background(palette.surface)
-        .clipShape(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous)
-                .strokeBorder(palette.amber.opacity(0.40), lineWidth: hairline)
-        )
-        .shadow(color: palette.isDark ? Color.clear : Color.black.opacity(0.04), radius: 3, y: 1)
+        .padding(compact ? (glass ? 14 : 11) : 14)
+        .modifier(DiagnosisCardSurface(glass: glass, hairline: hairline))
     }
 }
 
