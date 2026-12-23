@@ -30,6 +30,7 @@ from linkget import (
     read_tasks,
     recovery,
     runtime,
+    staging,
     toutiao,
 )
 from media_stub import uninspected
@@ -73,6 +74,59 @@ class LifecycleInvariantTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         with ownership.Writer(path, register=True) as writer:
             writer.write(data)
+
+    def test_claim_rechecks_destination_and_survives_interruption(self):
+        # Replay the post-claim replacement from the verified-duplicate model.
+        for case in ("destination", "source", "late file", "interrupted"):
+            with self.subTest(case=case):
+                task = jobs.Journal.create(["https://example.com"], None)
+                stage = Path(tempfile.mkdtemp(prefix="linkget-"))
+                media = stage / "media"
+                media.mkdir()
+                sources = [media / "one.png", media / "two.png"]
+                for source in sources:
+                    source.write_bytes(source.name.encode())
+                proofs = [ownership.FileProof.observe(path) for path in sources]
+                files = ownership.FileList(sources, proofs)
+                saved = self.root / case
+                rename = os.rename
+                claims = []
+
+                def race(source, claimed):
+                    claims.append(source)
+                    if case == "source":
+                        replacement = stage / "replacement"
+                        replacement.write_bytes(source.read_bytes())
+                        replacement.replace(source)
+                    rename(source, claimed)
+                    if case == "destination":
+                        (saved / source.name).unlink()
+                    elif case == "late file":
+                        (media / "late.json").write_bytes(b"keep")
+                    elif case == "interrupted" and len(claims) == 2:
+                        raise SystemExit()
+
+                with jobs.item(task, 1):
+                    jobs.record(status="running", stage=str(stage), stage_identity=staging.identity(stage),
+                                ready={"files": jobs.snapshot(files)})
+                    staging.remember(stage, staging.identity(stage), engine_outputs=proofs,
+                                     media_dir=(media, staging.identity(media)))
+                    destinations.save_folder(files, saved)
+                    with patch.object(os, "rename", side_effect=race):
+                        if case == "interrupted":
+                            with self.assertRaises(SystemExit):
+                                staging.cleanup(lambda *args: None, saved)
+                        else:
+                            staging.cleanup(lambda *args: None, saved)
+                self.assertTrue(claims)
+                if case == "late file":
+                    self.assertEqual((media / "late.json").read_bytes(), b"keep")
+                else:
+                    self.assertEqual(claims[-1].read_bytes(), claims[-1].name.encode())
+                row = jobs.Journal.load(task.identifier).data["items"][0]
+                self.assertIn(str(stage), row["protected_stages"])
+                self.assertEqual(row["status"], "completed")
+                self.assertIsNone(row["ready"])
 
     # --- 1. Cross-task shared original protection & atomic shared staging ---
 

@@ -49,10 +49,13 @@ The common [file-evidence model](FILE_OWNERSHIP.md) starts at an exclusive
 writer descriptor, before completion registration. Its immutable identity/hash
 continues through normal and duplicate saves, retained Photos copies, managed
 copy verification and recovery. Observation is separate from creation authority;
-unknown files, older receipts, shared originals and uninstrumented engine/tool
-outputs are kept. Explicit redownload protects old stages before clearing the old
-manifest, even without an earlier ordinary retry. This intentionally retains more
-temporary files, including content-reading stages; it adds no automatic purge.
+unknown files, older receipts and shared originals are kept. In a task-created
+stage, pre-recorded yt-dlp and gallery-dl outputs can be removed after every
+content file matches an independent saved copy. After each atomic claim, cleanup
+checks the matching copy's fresh bytes for content, and the saved files' identity
+for logs and metadata, including for verified Photos destinations.
+Explicit redownload protects old stages before clearing the old manifest,
+even without an earlier ordinary retry. Content-reading stages remain separate.
 Manifest/disk-write failure may leave an unrecorded successful transfer; that file
 is retained but cannot be safely reused without a durable valid receipt.
 

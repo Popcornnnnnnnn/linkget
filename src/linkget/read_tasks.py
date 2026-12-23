@@ -486,6 +486,8 @@ def worker(identifier):
         _current = identifier
         def interrupt(signum, frame):
             raise KeyboardInterrupt
+        # A task started from a script's background job inherits an ignored SIGINT.
+        signal.signal(signal.SIGINT, interrupt)
         signal.signal(signal.SIGTERM, interrupt)
         code = 1
         try:

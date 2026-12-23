@@ -90,6 +90,18 @@ class BackgroundReadTests(unittest.TestCase):
         for path in (read_tasks.paths(identity)[0], read_tasks.paths(identity)[3]):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def test_cancel_works_when_submitted_from_a_background_job(self):
+        # `linkget read ... &` in a script starts with SIGINT ignored, and children inherit that.
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            identity = self.submit()
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        self.assertTrue(self.entered.wait(5))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(read_tasks.cancel([identity]), 0)
+        self.assertEqual(self.wait_terminal(identity)['status'], 'cancelled')
+
     def test_cancel_interrupts_only_the_held_worker_and_preserves_source(self):
         identity = self.submit(); self.assertTrue(self.entered.wait(5))
         with contextlib.redirect_stdout(io.StringIO()):

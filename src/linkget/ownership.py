@@ -95,6 +95,12 @@ class FileProof:
         if not self.created:
             raise ValueError('An observed file has no creation-time cleanup authority; files were kept.')
         self.verify(fresh=True)
+        self._claim_and_remove(lambda: None)
+
+    def _claim_and_remove(self, recheck):
+        """Internal primitive shared by owners and verified stage cleanup."""
+        if file_identity(self.path) != self.identity:
+            raise RuntimeError('A verified file was replaced or changed; originals were kept.')
         quarantine = self.path.parent / ('.linkget-cleanup-' + secrets.token_hex(16))
         quarantine.mkdir(mode=0o700)
         claimed = quarantine / 'claimed'
@@ -104,6 +110,9 @@ class FileProof:
             if (actual[:4] != self.identity[:4] or _jobs().digest(claimed, fresh=True) != self.sha256
                     or file_identity(claimed) != actual):
                 raise RuntimeError('A file changed while being claimed; files were kept.')
+            recheck()
+            if file_identity(claimed) != actual:
+                raise RuntimeError('The claimed file changed during verification; files were kept.')
             claimed.unlink()
         except BaseException:
             if claimed.exists():
