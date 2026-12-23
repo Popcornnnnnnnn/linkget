@@ -216,8 +216,8 @@ public enum HelpCatalog {
             categoryEN: "AI Read",
             titleZH: "离线文章归档、语音转写与 MCP 集成",
             titleEN: "Offline Articles, Whisper ASR & MCP Server",
-            summaryZH: "粘贴链接后，在「内容」里选 AI 阅读。在「设置 → AI 工具」复制客户端配置，查看 20 个工具。",
-            summaryEN: "Paste a link and choose AI Read under Content. Open Settings → AI Tools to copy a client configuration and browse all 20 tools.",
+            summaryZH: "粘贴链接后，在「保存什么」里选 AI 阅读。在「设置 → AI 工具」复制客户端配置，查看 20 个工具。",
+            summaryEN: "Paste a link and choose AI Read under What to Save. Open Settings → AI Tools to copy a client configuration and browse all 20 tools.",
             commandExample: "linkget read --json -- <url>"
         ),
         HelpTopic(

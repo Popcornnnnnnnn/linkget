@@ -7,6 +7,7 @@
 - Say so when a link has no photos, video or audio, such as a text-only X post, instead of reporting an unknown error or deleted content. The app offers to open the post.
 - Redesign the menu bar panel and the main window, with Liquid Glass on macOS 26 and later. Earlier versions get the same layout with solid surfaces.
 - The main window now has one input: paste a link to save it, or type words to search what you saved. Saved items, running tasks and failures share the same page, and accounts, preferences, AI tools and help share one settings page.
+- Opening the panel fills in the link you just copied, and a copied QR code is recognized on its own.
 - A failed task shows one button that starts the fix. Add Edit and Window menus, so ⌘C, ⌘V and ⌘A work in every text field.
 - Use a larger, solid LinkGet mark as the menu bar icon. A dot shows that a copied link is waiting.
 - Save a Bilibili video without signing in when `--quality` asks for a quality that is already available, such as 480p.

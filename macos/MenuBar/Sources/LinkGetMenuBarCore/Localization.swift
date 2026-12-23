@@ -347,7 +347,7 @@ public enum L10n {
 
     private static let zhTable: [L10nKey: String] = [
         .general: "通用",
-        .earlier: "更早",
+        .earlier: "更早保存",
         .summary: "摘要",
         .quickLook: "快速查看",
         .fileUnavailable: "没有可用的本地文件",
@@ -377,7 +377,7 @@ public enum L10n {
         .navAccounts: "账号",
         .navSettings: "设置",
 
-        .modeAuto: "自动",
+        .modeAuto: "自动识别",
         .modeVideo: "视频",
         .modePhoto: "图片",
         .modeAudio: "音频",
@@ -596,7 +596,7 @@ public enum L10n {
         .navAccounts: "Accounts",
         .navSettings: "Settings",
 
-        .modeAuto: "Auto",
+        .modeAuto: "Automatic",
         .modeVideo: "Video",
         .modePhoto: "Photo",
         .modeAudio: "Audio",

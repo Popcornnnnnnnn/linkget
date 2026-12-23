@@ -227,7 +227,7 @@ struct SaveOptionRows: View {
                     .popover(item: $rangePicker) { RangePicker(model: model, tab: $0, summary: summary) }
             }
             if showsRange {
-                MenuRow(symbol: "slider.horizontal.3", title: model.tr("内容", "Content"), value: contentName) {
+                MenuRow(symbol: "slider.horizontal.3", title: model.tr("保存什么", "What to Save"), value: contentName) {
                     ContentOptions(model: model)
                 }
             }
@@ -278,7 +278,10 @@ struct SaveOptionRows: View {
         switch model.inspectorTab {
         case .gallery: return model.tr("已选 \(model.selectedGalleryIndices.count) 张", "\(model.selectedGalleryIndices.count) selected")
         case .collection: return model.tr("已选 \(model.effectiveSelectedEpisodeIndices.count) 集", "\(model.effectiveSelectedEpisodeIndices.count) selected")
-        case .formats: return model.t(summary.collection == nil ? .allItems : .thisEpisode)
+        case .formats:
+            guard let collection = summary.collection else { return model.t(.allItems) }
+            let count = collection.episodes.count
+            return model.t(.thisEpisode) + (count > 1 ? model.tr(" · 共 \(count) 集", " of \(count)") : "")
         }
     }
 
@@ -367,7 +370,8 @@ struct JobList: View {
                          title: active > 0 ? model.tr("正在保存", "Saving")
                              : failed > 0 ? model.tr("没有保存成功", "Not Saved") : model.tr("已保存", "Saved")) {
                     if active > 0 {
-                        Text(model.tr("还剩 \(active) 个", "\(active) left")).monospacedDigit()
+                        Text(failed > 0 ? model.tr("\(active) 个进行中 · \(failed) 个没成功", "\(active) in progress · \(failed) failed")
+                            : model.tr("\(active) 个", "\(active)")).monospacedDigit()
                     } else {
                         Button(model.tr("清除", "Clear")) { model.dismissTasks() }.buttonStyle(.plain)
                     }
@@ -451,14 +455,14 @@ struct JobRow: View {
                 Text("\(Int(task.progress * 100))%").font(.system(size: 12.5, weight: .medium)).monospacedDigit()
                     .foregroundStyle(palette.textSecondary)
             }
-            closeButton(model.t(.cancelAction)) { model.cancelTask(task) }
+            closeButton(model.tr("停止下载", "Stop Download"), symbol: "stop.fill") { model.cancelTask(task) }
         case .failed:
             // Without a real fix, the button explains what happened.
             Button(card.fixAction == .copySuggestedCommand ? model.tr("查看原因", "Why") : card.shortActionLabel(lang: model.lang)) {
                 if card.fixAction == .copySuggestedCommand { model.explainFailure(of: task, card: card) } else { model.executeDiagnosisFix(card, forTaskID: task.id) }
             }
             .buttonStyle(RowButtonStyle())
-            closeButton(model.t(.clearAction)) { model.dismissTasks(task) }
+            closeButton(model.tr("移除这条记录", "Remove from List")) { model.dismissTasks(task) }
         case .completed:
             if let record {
                 Button(model.tr("查看", "View")) { model.showInLibrary(record) }.buttonStyle(RowButtonStyle())
@@ -471,9 +475,9 @@ struct JobRow: View {
         }
     }
 
-    private func closeButton(_ label: String, action: @escaping () -> Void) -> some View {
+    private func closeButton(_ label: String, symbol: String = "xmark", action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).frame(width: 20, height: 24)
+            Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).frame(width: 20, height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(palette.textSecondary).accessibilityLabel(label).help(label)

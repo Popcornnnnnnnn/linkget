@@ -188,6 +188,7 @@ final class AppModel: ObservableObject {
 
     private let runner = CLIRunner()
     private let hotkeyManager = GlobalHotkeyManager()
+    private var scannedImageChange = NSPasteboard.general.changeCount
     private var clipboardTracker = ClipboardTracker(initialChangeCount: NSPasteboard.general.changeCount)
     private var clipboardTimer: Timer?
     private var qrCountdownTimer: Timer?
@@ -422,6 +423,13 @@ final class AppModel: ObservableObject {
     func onPopoverAppear() {
         state.markClipboardSeen()
         refreshCLIResolution()
+        // A link copied just before opening the panel only needs Return. Setting the text directly
+        // skips the preview, so opening the panel never contacts a website.
+        if urlInput.isEmpty, !telegramMode, let pending = state.pendingClipboardLink {
+            urlInput = pending.url
+            if let code = pending.passcode { cloudPasscode = code }
+            state.clearPendingClipboard()
+        }
     }
 
     func openWorkspace(section: WorkspaceSection? = nil) {
@@ -535,7 +543,24 @@ final class AppModel: ObservableObject {
         let text = pasteboard.string(forType: .string)
         if let detected = clipboardTracker.poll(changeCount: pasteboard.changeCount, contents: text) {
             state.recordClipboardDetection(detected)
+        } else if pasteboard.changeCount != scannedImageChange, text == nil {
+            scannedImageChange = pasteboard.changeCount
+            guard let image = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) else { return }
+            Task { [weak self] in
+                let link = await Task.detached { Self.qrLink(in: image) }.value
+                guard let self, let link, NSPasteboard.general.changeCount == self.scannedImageChange else { return }
+                self.state.recordClipboardDetection(link)
+            }
         }
+    }
+
+    /// A copied QR code works like a copied link.
+    nonisolated static func qrLink(in image: Data) -> DetectedLink? {
+        guard let image = CIImage(data: image),
+              let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]) else { return nil }
+        return detector.features(in: image).lazy
+            .compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+            .compactMap { LinkDetector.detect(in: $0) }.first { $0.isSupportedByDefault }
     }
 
     func applyPendingClipboardLink() {
