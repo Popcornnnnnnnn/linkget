@@ -1,6 +1,6 @@
 \* TLA+ specification of linkget's critical media, batch, and detached read-task lifecycles.
 \*
-\* Code mapping (verified at sync_commit 86dea7e758558fe6aee0def889b8ba4c16a72c03):
+\* Code mapping (verified at sync_commit f4baf9fb75e98787083f117ea0ddc690a9e8853f):
 \*   - Photos shared original staging, receipt recording, redownload preservation, and cleanup:
 \*       src/linkget/ownership.py    (copy, FileProof.remove, FileProof._claim_and_remove)
 \*       src/linkget/photos.py       (originals_lock, referenced_originals, retain_originals, prune_receipt)
@@ -598,7 +598,8 @@ Done ==
          \/ (mode = "read" /\ readStatus \in TerminalRead /\ ~workerLock) )
     /\ UNCHANGED <<vars, duplicate>>
 
-\* One engine file, with eligibility summarising the whole stage. A claim
+\* One engine file, with eligibility summarising the whole stage, including
+\* requested text exports. Intact refers to this file's matching output. A claim
 \* moves bytes to quarantine. A crash there leaves a completed, protected item.
 StartDuplicate ==
     /\ mode = "idle"

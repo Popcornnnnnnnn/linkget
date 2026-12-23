@@ -9,7 +9,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
 
 ## Coverage and Sync Record
 
-- `sync_commit`: `86dea7e758558fe6aee0def889b8ba4c16a72c03`
+- `sync_commit`: `f4baf9fb75e98787083f117ea0ddc690a9e8853f`
 - **Covered files and symbols:**
   - `src/linkget/photos.py`: `originals_lock`, `referenced_originals`, `retain_originals`, `prune_receipt`
   - `src/linkget/jobs.py`: `Journal.update` (`pending_receipt`, `receipt`)
@@ -28,7 +28,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
   - `src/linkget/read_formats.py`: `write_text`
 - **Check for code drift since last sync:**
   ```sh
-  git diff 86dea7e758558fe6aee0def889b8ba4c16a72c03..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/ownership.py src/linkget/staging.py src/linkget/cli.py src/linkget/commands_wave2.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
+  git diff f4baf9fb75e98787083f117ea0ddc690a9e8853f..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/ownership.py src/linkget/staging.py src/linkget/cli.py src/linkget/commands_wave2.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
   ```
 
 If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecycle.tla` and confirm it accurately models `HEAD` (including a mutation check) before moving `sync_commit` forward.
@@ -48,12 +48,13 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 ## Bounds, Assumptions, and Out of Scope
 
 - **Bounds:** Four disjoint protocol branches selected from `Idle` (`photos`, `batch`, `read`, `duplicate`): 2 tasks sharing `orig1` plus unshared `orig2` with `--redownload` retry (both preserving `genA` and producing a newer `genB` stage/ready set whose folder save failed), separate protection, per-file pruning and stage cleanup steps (`TaskAProtectUnsaved`, `TaskARemoveOrig2`, `TaskARemoveOrig1`, `TaskACleanVerifiedStage`), folder recovery of `genB` (`TaskARecoverGenB`), post-save user replacement of the saved folder copy (`UserReplaceSavedB`), `CleanApply` (`linkget clean --apply`), one staged download, one cover attempt and separate stage cleanup; 1 batch coordinator with 1 worker entering `batch_interaction()` and at most 1 unhandled crash; 1 detached read task modeling separate lock acquisition (`ReadWorkerAcquireLock`), startup (`ReadWorkerBegin`), `.read-job.json` commit (`ReadCommitJob`), post-commit interrupt or hard crash, lock-held refresh (`ReadRefresh`), and lock release (`ReadWorkerReleaseLock`).
-- The duplicate branch models one representative engine file. Eligibility abstracts the whole inventory, ownership and destination checks. The saved copy can change after the atomic claim. `KeepDuplicate` covers restoration and interruption with protected leftovers. The model ends at unlink or retention, before empty directory cleanup.
+- The duplicate branch models one representative engine file. Eligibility abstracts the whole inventory, ownership and destination checks, including separate exports for requested subtitle and danmaku files. The matching saved copy can change after the atomic claim. `KeepDuplicate` covers restoration and interruption with protected leftovers. The model ends at unlink or retention, before empty directory cleanup.
 - **Assumptions:** `fcntl.flock` on `.originals.lock`, `.lock`, and `.worker.lock` provides mutual exclusion on local POSIX filesystems; atomic rename/link (`os.replace` / `os.link`) is indivisible; `FileProof.verify()` detects in-place tampering; the SHA-256 comparison in `protect_unsaved()` is abstracted to `stageGen = "genA"` vs `"genB"`.
 - **Out of scope (not modelled in TLA+):** More than one stage per item (`previous_stages`), cross-task folder checks in `staging.cleanup` and `retention._protected`, content rejected by the format check, `staging.discard_empty()`, receipts without `generation`, missing `ready` files, a partly finished verification followed by a changed Photos copy, files added to or edited in the imported stage, partial `media_progress`, Live Photo tool output, network/extractor retries, cookie/session recovery, Photos database locking, and subprocess internals. `tests/test_recovery_file_loss.py` covers earlier stages, cross-task folders, rejected content, `discard_empty()`, older receipts, missing `ready` files, resumed verification and changed imported stages with synthetic data. Partial `media_progress` during `--verify` has no dedicated test.
 
-## Verified Status at `86dea7e758558fe6aee0def889b8ba4c16a72c03`
+## Verified Status at `f4baf9fb75e98787083f117ea0ddc690a9e8853f`
 
+- The duplicate branch still models one file and its matching output. The source-to-export mapping, failed writes and linear hash budget are checked in `tests/test_recovery_file_loss.py`.
 - TLC generated 264 states, 143 distinct, depth 11, with none left on the queue. All nine invariants and `NoDeadlock` hold.
 - In a scratch copy, removing the `duplicate.intact` guard in `RemoveDuplicate` violated `VerifiedDuplicateOnly` in four transitions (exit 12). The replay in `tests/test_lifecycle_invariants.py` replaces or removes evidence during the atomic claim and checks protected leftovers on interruption.
 
