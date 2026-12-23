@@ -328,8 +328,7 @@ class CommandTests(unittest.TestCase):
             with patch.object(cli, "find_tool", return_value=str(downloader)), patch.object(cli.tempfile, "tempdir", str(root)), patch.object(cli.tempfile, "mkdtemp", side_effect=make_stage), patch.object(cli, "import_photos") as photos, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 args = ["https://x.com/user/status/123", "--folder", str(root / "output"), "--browser", "none"]
                 self.assertEqual(cli.main(args), 0)
-                self.assertTrue(stage.exists())  # External bytes grant no delete authority.
-                self.assertEqual((stage / 'media/sample.jpg').read_bytes(), b'sample')
+                self.assertFalse(stage.exists())
                 self.assertEqual((root / "output/sample.jpg").read_bytes(), b"sample")
                 photos.assert_not_called()
                 with patch.dict(os.environ, {"LINKGET_TEST_EXIT": "1"}):

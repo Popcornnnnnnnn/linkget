@@ -197,12 +197,12 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                         kept = sum(path.exists() for path in set(staged))
                         retention = f" · {kept} kept" if kept else ""
                         status("Verified", f"Item {index} · Photos originals match · {removed} staged copies removed{retention}")
-                        if row.get("stage"):
-                            status("Files kept", row["stage"])
                         cleanup_folder = args.folder
                         entry.update(verified=True, removed_staged=removed,
                                      destination=str(cleanup_folder) if cleanup_folder else "Photos")
                         if unfinished:
+                            if row.get("stage"):
+                                status("Files kept", row["stage"])
                             # The receipt does not cover the whole download: keep the item open.
                             if current_receipt and not any(Path(item["path"]).exists() for item in current_receipt["staged"]):
                                 jobs.record(receipt=None)

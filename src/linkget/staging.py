@@ -19,7 +19,8 @@ def contains(root, path):
     return path is not None and Path(path).resolve().is_relative_to(Path(root).resolve())
 
 
-# Not content by themselves: logs, metadata, subtitles, danmaku and partial transfers.
+# Engine text tracks additionally require proof of export or successful embedding.
+SUBTITLE_EXTS = {".srt", ".vtt", ".ttml", ".srv3", ".ass", ".lrc"}
 SIDECARS = {".log", ".json", ".xml", ".ass", ".srt", ".vtt", ".part"}
 
 
@@ -91,7 +92,7 @@ def _inventory(root):
     return files, sorted(directories), identities
 
 
-def remember(path, expected_identity=None):
+def remember(path, expected_identity=None, *, engine_outputs=(), media_dir=None):
     current = jobs.current()
     if current is None:
         return
@@ -118,7 +119,8 @@ def remember(path, expected_identity=None):
         import transfers
     transfers.verify([Path(item['path']) for item in (row.get('media_progress') or {}).get('items', [])
                       if item.get('path') and contains(root, item['path'])])
-    files, directories, identities = _inventory(root)
+    if not engine_outputs:
+        _inventory(root)
     if identity(root) != before:
         raise ValueError("The temporary folder changed during its content check")
     # Inventory is an observation, never proof that this task created a file.
@@ -133,11 +135,28 @@ def remember(path, expected_identity=None):
                 continue
             proof.verify()
             known[str(proof.path.relative_to(root))] = proof
-    known_directories = {str(parent) for name in known for parent in Path(name).parents if str(parent) != '.'}
+    # Keep observations separate from the creation snapshot used by retention.
+    # Only the engine handoff and ready set can name candidates, never a scan.
+    observed = {}
+    if (engine_outputs and row.get("stage") == key and row.get("stage_identity") == before
+            and identity(media_dir[0]) == media_dir[1]):
+        for entry in row["ready"]["files"]:
+            proof = ownership.FileProof.from_record(entry)
+            observed[str(proof.path.relative_to(root))] = proof.record()
+        for proof in engine_outputs:
+            if proof.path.parent in (media_dir[0], root / "subs", root / "danmaku"):
+                # A successful in-place embed replaces the input before ready.
+                observed.setdefault(str(proof.path.relative_to(root)), proof.record())
+    known_directories = {str(parent) for name in known.keys() | observed.keys()
+                         for parent in Path(name).parents if str(parent) != '.'}
+    directory_ids = {name: identity(root/name) for name in known_directories}
+    if observed:
+        directory_ids[str(media_dir[0].relative_to(root))] = media_dir[1]
     snapshots[key] = {"identity": before,
+                      "engine_outputs": observed,
                       "files": {name: proof.sha256 for name, proof in known.items()},
                       "directories": sorted(known_directories),
-                      "directory_identities": {name: identity(root/name) for name in known_directories},
+                      "directory_identities": directory_ids,
                       "file_identities": {name: list(proof.identity) for name, proof in known.items()},
                       "created": True}
     jobs.record(stage_snapshots=snapshots)
@@ -217,7 +236,9 @@ def protect_unsaved(saved, *, observed=False, intermediate=None):
             if path == row.get("stage"):
                 continue
             # Without a creation record, cleanup keeps the stage anyway.
-            files = (row.get("stage_snapshots", {}).get(str(root.resolve())) or {}).get("files", {})
+            snapshot = row.get("stage_snapshots", {}).get(str(root.resolve())) or {}
+            files = dict(snapshot.get("files", {}))
+            files.update({name: entry.get("sha256") for name, entry in snapshot.get("engine_outputs", {}).items()})
         if any(checksum not in saved and _is_content(name) for name, checksum in files.items()):
             unsaved.append(root)
     if unsaved:
@@ -322,7 +343,7 @@ def discard_empty(path, expected_identity, log_proof=None, created_dirs=()):
         return False
 
 
-def cleanup(status, folder=None, *, photos_verified=False):
+def cleanup(status, folder=None, *, photos_verified=False, sidecar_outputs=None):
     """Called only after complete media have passed destination verification."""
     current = jobs.current()
     if current is None:
@@ -342,7 +363,9 @@ def cleanup(status, folder=None, *, photos_verified=False):
         return
     receipt = row.get("receipt")
     # Folder recovery must not discard evidence for an unverified Photos import.
-    if receipt and any(Path(item["path"]).exists() for item in receipt.get("staged", [])):
+    if row.get("pending_receipt") or (receipt and (
+            (folder is not None and not photos_verified)
+            or any(Path(item["path"]).exists() for item in receipt.get("staged", [])))):
         detail = ("Verified Photos originals retained without cleanup ownership evidence" if photos_verified
                   else "Photos originals still need verification")
         status("Files kept", detail, "33")
@@ -359,6 +382,14 @@ def cleanup(status, folder=None, *, photos_verified=False):
         status("Files kept", "The temporary cleanup record is invalid", "33")
         return
     snapshots = dict(row.get("stage_snapshots", {}))
+    had_ready = bool(row.get("ready"))
+    outputs = [ownership.FileProof.from_record(entry) for entry in row.get("destination_files", [])]
+    if any(str(proof.path) != entry["path"] for proof, entry in zip(outputs, row.get("destination_files", []))):
+        status("Files kept", "A saved folder was redirected", "33")
+        return
+    copies = {}
+    for proof in outputs:
+        copies.setdefault(proof.sha256, []).append(proof)
     for path in stage_paths:
         if not Path(path).exists() and not Path(path).is_symlink():
             snapshots.pop(str(Path(path).resolve()), None)
@@ -385,37 +416,101 @@ def cleanup(status, folder=None, *, photos_verified=False):
             directory_ids = record.get('directory_identities')
             if not isinstance(directory_ids, dict):
                 raise ValueError('The temporary folder has no directory identity evidence; files are kept')
+            expected = dict(record["files"])
+            recorded_ids = dict(recorded_ids)
+            observed = record.get("engine_outputs", {})
+            if not isinstance(observed, dict) or any(not isinstance(entry, dict) for entry in observed.values()):
+                raise ValueError("Invalid temporary engine file record")
+            observed = {name: ownership.FileProof.from_record(entry) for name, entry in observed.items()}
+            for name, proof in observed.items():
+                if proof.path != root / name:
+                    raise ValueError("The temporary file path changed")
+                expected[name] = proof.sha256
+                recorded_ids[name] = list(proof.identity)
             if (any(recorded_ids.get(name) != value for name, value in identities.items())
-                    or any(record["files"].get(name) != checksum for name, checksum in files.items())
+                    or any(expected.get(name) != checksum for name, checksum in files.items())
                     or any(name not in allowed_directories or directory_ids.get(name) != identity(root/name)
                            for name in directories)):
-                if any(name in record["files"] and record["files"][name] != checksum and checksum not in saved
-                       and _is_content(name) for name, checksum in files.items()):
+                if observed or any(name in expected and expected[name] != checksum and checksum not in saved
+                                   and _is_content(name) for name, checksum in files.items()):
                     protect([root])
                 raise ValueError("The temporary folder contains changed or newly added files")
-            if identity(root) != record["identity"]:
-                raise ValueError("The temporary folder was replaced")
-            # Claim each checked inode before deleting it. Never recursively
-            # delete the original tree: a concurrent replacement must survive.
-            for name, checksum in files.items():
-                if __package__:
-                    from .transfers import verify_outputs
+            # Ready inputs, paired sources and Photos intermediates are not
+            # saved-copy evidence. Only actual, independent destinations count.
+            required = {name: checksum for name, checksum in files.items() if _is_content(name)}
+            missing = []
+            for name, proof in observed.items():
+                if proof.path.suffix.lower() in SUBTITLE_EXTS | {".xml"}:
+                    # Normalized SRT and rendered ASS differ from their sources.
+                    # Only this run can bind a source to its actual saved output.
+                    required[name] = (sidecar_outputs or {}).get(proof.path)
+                    if required[name] not in copies:
+                        missing.append(str(proof.path))
+            if missing:
+                protect([root])
+                raise ValueError("Subtitle or danmaku not saved separately. Source kept at " + ", ".join(missing))
+            inodes = {tuple(value[:2]) for value in identities.values()}
+            if (any(checksum not in copies for checksum in required.values())
+                    or any(proof.identity[:2] in inodes for proof in outputs)
+                    or (observed and (not copies or not observed.keys() <= files.keys()))):
+                raise ValueError("Some temporary files have no verified saved copy")
+
+            def check_tree():
+                if (identity(root) != record["identity"]
+                        or any(identity(root / name) != directory_ids[name] for name in directories)):
+                    raise ValueError("A temporary folder was replaced")
+
+            def recheck():
+                # The claimed file was just hashed. Re-read only its saved
+                # counterpart. Per-image metadata needs only a cheap stat.
+                checksum = required.get(name)
+                if checksum is not None:
+                    for target in copies[checksum]:
+                        try:
+                            if ownership.canonical(target.path) == target.path:
+                                target.verify(fresh=True)
+                                break
+                        except (OSError, ValueError, RuntimeError):
+                            continue
+                    else:
+                        protect(stage_paths)
+                        raise ValueError(f"The saved copy changed. Source kept at {root / name}")
                 else:
-                    from transfers import verify_outputs
-                verify_outputs()
-                remove_owned(root / name, checksum, recorded_ids[name])
+                    sibling = files.get(name[:-5]) if name.endswith(".json") else None
+                    targets = copies[sibling][:1] if sibling in copies else outputs
+                    for target in targets:
+                        if (ownership.canonical(target.path) != target.path
+                                or ownership.file_identity(target.path) != target.identity):
+                            raise ValueError("A saved file was replaced or changed")
+                check_tree()
+
+            check_tree()
+            if observed:
+                # A killed process must not leave retry pointing to a subset
+                # of ready files, or let clean purge a stranded quarantine.
+                changes = {"status": "completed"} if path == row.get("stage") else {}
+                jobs.record(protected_stages=[*protected_stages, str(root)], **changes)
+            for name, checksum in files.items():
+                check_tree()
+                proof = observed.get(name) or ownership.FileProof(
+                    root / name, tuple(recorded_ids[name]), checksum, True)
+                proof._claim_and_remove(recheck)
             for name in sorted(directories, key=lambda value: len(Path(value).parts), reverse=True):
-                if directory_ids.get(name) != identity(root/name):
+                if identity(root) != record["identity"] or directory_ids.get(name) != identity(root/name):
                     raise ValueError('A temporary directory was replaced; it is kept')
                 (root / name).rmdir()
+            if identity(root) != record["identity"]:
+                raise ValueError("The temporary folder was replaced")
             root.rmdir()
+            if observed:
+                jobs.record(protected_stages=protected_stages)
             snapshots.pop(str(root), None)
             removed += 1
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
             status("Files kept", f"{Path(path).name}: {error}", "33")
     remaining = [path for path in row.get("previous_stages", []) if Path(path).exists() or Path(path).is_symlink()]
     jobs.record(previous_stages=remaining, stage_snapshots=snapshots)
-    if removed and (len(stage_paths) > 1 or row.get("ready")):
+    if removed and (len(stage_paths) > 1 or had_ready):
         status("Cleanup", f"{removed} temporary folder{'s' if removed != 1 else ''} removed")
 
 
