@@ -113,10 +113,7 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
 
     private func updateStatusItemButton() {
         guard let button = statusItem?.button else { return }
-        let symbolName = model.menuBarSymbolName
-        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "LinkGet")
-        image?.isTemplate = true
-        button.image = image
+        button.image = MenuBarIcon.image(showsDot: model.state.hasUnreadDetection)
         button.imagePosition = model.badgeCount > 0 ? .imageLeading : .imageOnly
         button.title = model.badgeCount > 0 ? " \(model.badgeCount)" : ""
         button.toolTip = "LinkGet"

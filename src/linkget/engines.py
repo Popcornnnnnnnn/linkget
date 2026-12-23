@@ -66,8 +66,12 @@ class LoginRequired(RuntimeError):
     pass
 
 
-def restricted_bilibili_quality(info, messages):
-    """Only warn when the extractor advertises a missing standard HD format."""
+def restricted_bilibili_quality(info, messages, requested=None):
+    """Only warn when a missing standard HD format would improve on the requested quality."""
+    pref = quality.QualityPreference(quality=requested or "best")
+    if pref.is_audio or pref.is_exact_format_id:
+        return None
+    limit = pref.target_height
     resolutions = {16: 360, 32: 480, 64: 720, 74: 720, 80: 1080, 112: 1080, 116: 1080, 120: 2160, 127: 4320}
     available = max((resolutions.get(f.get("quality"), min(f.get("width") or f.get("height") or 0,
                                                          f.get("height") or 0))
@@ -76,7 +80,7 @@ def restricted_bilibili_quality(info, messages):
     for names in re.findall(r"Format\(s\) (.*?) are missing", messages):
         for name in names.split(","):
             match = re.fullmatch(r"\s*(720|1080)P(?:\s*(?:高清|准高清))?\s*", name, re.I)
-            if match and int(match[1]) > available:
+            if match and int(match[1]) > available and (limit is None or int(match[1]) <= limit):
                 required.append(int(match[1]))
     if required:
         return f"This video offers {max(required)}p, but only {available}p is available to this request. Sign in to request higher quality; account permissions may also apply."
@@ -128,7 +132,7 @@ def deprioritize_bilibili_pcdn(info):
     return info
 
 
-def prepare_bilibili(command, info_path, log, audio_only=False, no_pcdn=False):
+def prepare_bilibili(command, info_path, log, audio_only=False, no_pcdn=False, requested_quality=None):
     """Check quality before downloading; reuse the same metadata for the download."""
     probe = command[:-1] + ["--skip-download", "--dump-single-json", "--no-quiet", command[-1]]
     result = run_process(probe, capture_output=True, text=True, timeout=60)
@@ -147,7 +151,7 @@ def prepare_bilibili(command, info_path, log, audio_only=False, no_pcdn=False):
     except (IndexError, ValueError):
         raise RuntimeError("Bilibili returned unreadable video information; nothing has been downloaded.") from None
     audio_read = audio_only or ("-f" in command and command[command.index("-f") + 1].startswith("ba")) or "/audio/au" in command[-1]
-    reason = None if audio_read else restricted_bilibili_quality(info, messages)
+    reason = None if audio_read else restricted_bilibili_quality(info, messages, requested_quality)
     if reason:
         raise LoginRequired(reason)
     if no_pcdn:
@@ -185,9 +189,10 @@ def selected_quality(info_path, audio_only=False):
 
 
 
-def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=False):
+def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=False, requested_quality=None):
     if domain == "bilibili.com":
-        return prepare_bilibili(command, info_path, log, audio_only=audio_only, no_pcdn=no_pcdn)
+        return prepare_bilibili(command, info_path, log, audio_only=audio_only, no_pcdn=no_pcdn,
+                                requested_quality=requested_quality)
     if domain == "youtube.com":
         site = "YouTube Music" if urlsplit(command[-1]).hostname == "music.youtube.com" else "YouTube"
     else:

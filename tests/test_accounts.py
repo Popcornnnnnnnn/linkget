@@ -172,6 +172,25 @@ class AccountTests(unittest.TestCase):
         self.assertIsNone(cli.restricted_bilibili_quality(info, ""))  # source may only be 480p
         self.assertIsNone(cli.restricted_bilibili_quality(info, "Format(s) 1080P 高码率, 4K 超清 are missing"))
         self.assertIsNone(cli.restricted_bilibili_quality({"formats": [{"height": 1080}]}, message))
+        for requested in ("360p", "480p", "audio", "30032"):
+            self.assertIsNone(cli.restricted_bilibili_quality(info, message, requested), requested)
+        self.assertIn("720p", cli.restricted_bilibili_quality(info, message, "720p"))
+        for requested in (None, "best", "1080p", "4k"):
+            self.assertIn("1080p", cli.restricted_bilibili_quality(info, message, requested), requested)
+
+    def test_bilibili_downloads_a_requested_quality_that_needs_no_login(self):
+        message = "[BiliBili] Format(s) 1080P 高清, 720P 准高清 are missing; you have to login"
+        commands = []
+        def run(command, **kwargs):
+            commands.append(command)
+            if "--dump-single-json" in command:
+                return CompletedProcess(command, 0, message + '\n{"formats":[{"height":480,"quality":32}]}\n', "")
+            template = Path(command[command.index("-o") + 1])
+            (template.parent / "sample.mp4").write_bytes(b"video")
+            return CompletedProcess(command, 0)
+        with patch.object(cli, "find_tool", return_value="yt-dlp"), patch.object(cli.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["https://www.bilibili.com/video/BV123", "--quality", "480p", "--folder", str(self.root / "out")]), 0)
+        self.assertEqual(len(commands), 2)
 
     def test_bilibili_reuses_checked_metadata_and_always_deletes_it(self):
         calls = []

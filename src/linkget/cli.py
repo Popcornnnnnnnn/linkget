@@ -2930,10 +2930,12 @@ def download(args, setup_results, records=None, media_consumer=None):
                         if info_path.exists() and metadata_proof is not None:
                             metadata_proof.remove()
                         with activity("Preparing"):
+                            prepare_options = {}
                             if getattr(args, "no_pcdn", False):
-                                command = prepare_video(command, info_path, log, domain, no_pcdn=True)
-                            else:
-                                command = prepare_video(command, info_path, log, domain)
+                                prepare_options["no_pcdn"] = True
+                            if getattr(args, "quality", None) is not None:
+                                prepare_options["requested_quality"] = args.quality
+                            command = prepare_video(command, info_path, log, domain, **prepare_options)
                         metadata_proof = getattr(command, 'metadata_proof', None)
                         if getattr(_batch, "state", {}).get("panel"):
                             batch_media([], json.loads(info_path.read_text()))

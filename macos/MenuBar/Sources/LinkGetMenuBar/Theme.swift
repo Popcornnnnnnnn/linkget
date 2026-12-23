@@ -332,6 +332,44 @@ struct LinkGetLogoGlyph: View {
     }
 }
 
+/// Solid menu bar version of the brand mark: arrow and tray are cut out of a filled tile.
+enum MenuBarIcon {
+    /// `showsDot` marks a copied link that has not been looked at yet.
+    static func image(showsDot: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            defer { context.endTransparencyLayer() }
+            NSColor.black.set()
+            NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+
+            context.setBlendMode(.destinationOut)
+            let mark = NSBezierPath()
+            mark.lineWidth = 2
+            mark.lineCapStyle = .round
+            mark.lineJoinStyle = .round
+            mark.move(to: NSPoint(x: 9, y: 14.4))
+            mark.line(to: NSPoint(x: 9, y: 7.4))
+            mark.move(to: NSPoint(x: 5.4, y: 10.4))
+            mark.line(to: NSPoint(x: 9, y: 6.9))
+            mark.line(to: NSPoint(x: 12.6, y: 10.4))
+            mark.move(to: NSPoint(x: 5.2, y: 3.7))
+            mark.line(to: NSPoint(x: 12.8, y: 3.7))
+            mark.stroke()
+
+            if showsDot {
+                NSBezierPath(ovalIn: NSRect(x: 11, y: 11, width: 8.4, height: 8.4)).fill()
+                context.setBlendMode(.normal)
+                NSBezierPath(ovalIn: NSRect(x: 12.4, y: 12.4, width: 5.6, height: 5.6)).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "LinkGet"
+        return image
+    }
+}
+
 // MARK: - Vector-Sharp CoreImage QR Code Renderer
 
 enum QRCodeRenderer {

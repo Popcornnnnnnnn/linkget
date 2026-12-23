@@ -351,16 +351,6 @@ final class AppModel: ObservableObject {
         state.menuBarBadgeCount
     }
 
-    var menuBarSymbolName: String {
-        if state.activeTaskCount > 0 {
-            return "arrow.down.circle.fill"
-        }
-        if state.hasUnreadDetection {
-            return "link.badge.plus"
-        }
-        return "arrow.down.circle"
-    }
-
     var selectedHistoryEntry: HistoryEntry? {
         let filtered = filteredLibraryEntries
         if let id = selectedHistoryID, let found = filtered.first(where: { $0.id == id }) {

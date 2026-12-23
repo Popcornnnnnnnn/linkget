@@ -4,6 +4,9 @@
 
 - Say so when a link has no photos, video or audio, such as a text-only X post, instead of reporting an unknown error or deleted content. The app offers to open the post.
 - Give the menu bar panel a Liquid Glass look on macOS 26 and later: no arrow, rounded glass controls and a compact bottom bar. Earlier versions keep the previous panel.
+- Use a larger, solid LinkGet mark as the menu bar icon. A dot shows that a copied link is waiting.
+- Save a Bilibili video without signing in when `--quality` asks for a quality that is already available, such as 480p.
+- When YouTube asks to sign in, say so instead of reporting yt-dlp as missing.
 - The app no longer mistakes digits in a link for HTTP errors such as 401, 404 or 429.
 
 ## 0.5.1 (2026-12-22)
