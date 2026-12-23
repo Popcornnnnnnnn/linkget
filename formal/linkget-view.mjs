@@ -4,6 +4,7 @@ export const colors = {
   idle: "blue",
   photos: "teal",
   batch: "purple",
+  duplicate: "blue",
   read: "orange",
   done: "tan",
   broken: "pink",
@@ -56,6 +57,13 @@ export const state = (v) => {
   if (b.lockedInterrupt) return "Live worker interrupted while holding lock";
 
   if (v.mode === "idle") return "Idle";
+  if (v.mode === "duplicate") {
+    if (v.duplicate.phase === "kept") return "Temporary files kept";
+    if (v.duplicate.phase === "removed") return "Verified duplicate removed";
+    if (v.duplicate.phase === "claimed") return v.duplicate.intact
+      ? "Temporary file claimed and protected" : "Saved copy changed during cleanup";
+    return v.duplicate.eligible ? "Every file accounted for" : "Missing proof or unsaved content";
+  }
 
   if (v.mode === "photos") {
     if (v.stagePhase === "captured") return v.recB === "unverified"
@@ -129,6 +137,7 @@ export const group = (v) => {
     return "broken";
   }
   if (v.mode === "idle") return "idle";
+  if (v.mode === "duplicate") return "duplicate";
   if (v.mode === "photos") {
     return (
       v.recA === "cleared" &&
@@ -148,6 +157,12 @@ export const group = (v) => {
 export const step = (action, from, to) => {
   if (action === "Done") return null;
   switch (action) {
+    case "StartDuplicate": return "check stage and saved copies";
+    case "ClaimDuplicate": return "commit save and claim temporary file";
+    case "ReplaceDuplicateCopy": return "saved file replaced";
+    case "RemoveDuplicate": return "recheck copy and unlink";
+    case "KeepDuplicate": return "keep on doubt or interruption";
+    case "DuplicateDone": return null;
     case "CaptureCover":
       return "attempt cover using staged file";
     case "CleanupStage":
