@@ -24,28 +24,40 @@ read as new permission to trust or delete its current pathname.
    proofs and verified managed-target proofs are checked before removal. A verification callback without file evidence authorizes
    no removal. These are code boundaries; this round invokes only mock importers
    and synthetic library directories.
-5. Cleanup requires durable creation evidence. It atomically claims the checked
+5. Owner cleanup requires durable creation evidence. It atomically claims the checked
    inode, retains/restores a replacement, and removes only known empty
    directories. Inventory does not turn unknown files or empty directories into owned resources. Legacy
    hash-only receipts may authorize a checked copy, but cannot acquire deletion
    authority during recovery. Explicit `--redownload` protects old stages before
    discarding their plan, including when no ordinary retry was attempted first.
-6. A temporary stage is removed only when its content is saved elsewhere.
-   Before deleting anything, `staging.protect_unsaved` compares SHA-256 values and
-   persists every stage that fails in `protected_stages`, which later cleanup,
-   retries and `linkget clean` respect. An interruption can therefore only leave
-   extra files. Once a save is verified, LinkGet does not track later changes to it.
-   Logs, metadata, subtitles, partial transfers, `.DS_Store` and Live Photo
-   helper files do not count as content. A Photos receipt also lists the files that were in the stage but not
-   being saved, such as the full video of a clip; they do not count while unchanged.
-   A normal save checks earlier stages of the item, and protects a stage whose
-   recorded files were edited. `recover --verify` reads every stage, including the
-   imported one, and counts only Photos copies that exist now. It checks them again
-   before each deletion. A newer download stays protected even after a folder save,
-   and so does a stage that cannot be read. Receipts from v0.4.1 and earlier list
-   less, so verifying one can keep extra files that are then safe to delete by hand.
-   Files that external tools add during a normal save are kept, and only an
-   explicit `linkget clean` removes them.
+6. Automatic stage cleanup requires a task-created stage, unchanged directory
+   and file identities, and a fresh SHA-256 match for **every content file**
+   against this item's current `destination_files`. A folder duplicate counts.
+   For Photos, only a verified managed copy counts. A ready file, retained
+   original or import identifier alone cannot justify removal. The saved file
+   must be outside the stage and on a separate inode. Protected stages, other
+   tasks' sources, nested destinations, links and unknown entries block cleanup.
+
+   Before saving, LinkGet records the engine's files separately from writer
+   proofs. This narrow permission covers only unchanged yt-dlp and gallery-dl
+   outputs and their ready files in that stage. Associated gallery metadata
+   (`filename.ext.json` and X's `info.json`), requested subtitle and danmaku
+   sidecars in `SIDECARS`, and writer-owned logs and metadata need no saved
+   copy. Unknown sidecars and new files still block cleanup. Thumbnails and
+   covers are content, even when embedded. Saving the cover separately can
+   supply the matching copy. An unsaved original left by clipping, pairing or
+   audio conversion keeps the stage.
+
+   Photos receipts distinguish unchanged intermediates from work still to
+   recover. That distinction can complete verification of a clip without
+   authorizing automatic deletion of its full video. `protect_unsaved`
+   preserves uncovered downloads across recovery and explicit cleanup.
+   Before claiming engine files, LinkGet persists stage protection and commits
+   the current verified save so retry cannot mistake leftovers for a ready set.
+   Each file moves atomically into a private quarantine. LinkGet rechecks the
+   claimed bytes and saved copies before unlinking, restores or keeps the claim
+   on doubt, and removes only empty directories. An interruption can leave
+   protected extra files. There is no monitoring after cleanup.
 7. Recovery never deletes stage files directly; `staging.cleanup` does, after
    checking other tasks' folders and every recorded saved file. A Photos receipt
    names the stage it came from. If some of the item's download is not
@@ -65,16 +77,15 @@ against another program running as the same user.
 | Folder/Photos retention/Live Photo copy | Pinned source proof and exclusive output writer | Only created, unchanged outputs |
 | Existing duplicate or shared retained file | Fixed identity and expected content | No new deletion right |
 | CLI log and generated video-info JSON | Exclusive writer; process log descriptor stays pinned | Only the recorded output |
-| gallery-dl/yt-dlp or other uninstrumented adapter output | Fixed observation at the consumer boundary | Kept; observation does not prove creation |
+| gallery-dl/yt-dlp media and ready outputs | Fixed pre-save observation in a task-created stage | Only verified duplicates when all content is saved |
+| Recognized engine metadata, subtitle and danmaku sidecars | Pre-save observation with unchanged identity and bytes | Only with the verified stage |
+| Other uninstrumented adapter output | Fixed observation at the consumer boundary | Kept |
 | Swift/ExifTool transformed Live Photo output | Source evidence checked throughout; fixed transformed-output observation | Kept; tool transformation does not grant creation evidence |
 | Unknown sidecar, helper, user-added file or old receipt | No writer evidence | Kept |
 
-Consequently, successful saves can now leave temporary stages for external engine
-outputs, transformed Live Photo components, shared originals or unknown files.
-Content-reading stages also remain instead of being recursively deleted. This
-uses more disk space; the existing task/status paths identify retained stages.
-There is no new automatic purge. Metadata produced by linkget's own writer still
-has safe cleanup evidence; arbitrary external metadata is retained.
+Content-reading stages and older receipts without engine evidence remain
+outside this automatic cleanup path. `linkget clean` remains a separate,
+explicit operation on eligible completed stages.
 
 Digest caching remains per item, keyed consistently across macOS `/var` and
 `/private/var` aliases. Reuse requires the entire identity signature to match;

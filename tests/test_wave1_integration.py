@@ -642,7 +642,9 @@ class Wave1IntegrationTests(unittest.TestCase):
 
         def fake_save_cover(cover_path, video_path, overwrite=False):
             saved_covers_seen.append((Path(cover_path).name, Path(video_path).name))
-            return Path(video_path).with_suffix(".avif")
+            target = Path(video_path).with_suffix(".avif")
+            target.write_bytes(Path(cover_path).read_bytes())
+            return target
 
         with patch.object(cli, "find_tool", side_effect=lambda name: f"/bin/{name}"), \
                 patch.object(cli, "prepare_video", side_effect=fake_prepare), \

@@ -3227,6 +3227,16 @@ def download(args, setup_results, records=None, media_consumer=None):
                     continue
                 raise LoginRequired(reason) from None
         transfers.verify(files)
+        engine_outputs = []
+        if current and media_consumer is None and engine in {"yt-dlp", "gallery-dl"}:
+            engine_outputs = list(files.proofs.values())
+            companions = [*cover_sidecars, *sub_files, *danmaku_xml_files]
+            if engine == "gallery-dl":
+                companions.extend(path.with_name(path.name + ".json") for path in files)
+                if domain == "x.com":
+                    companions.append(media_dir / "info.json")
+            engine_outputs.extend(ownership.FileProof.observe(path) for path in companions
+                                  if path.is_file() and not path.is_symlink())
         if media_consumer is None and getattr(args, "items", None) and engine != "weixin_channels":
             selected_pairs = naming.select_gallery_items(list(files), args.items)
             selected_paths = [path for _, path in selected_pairs]
@@ -3477,6 +3487,10 @@ def download(args, setup_results, records=None, media_consumer=None):
             else:
                 status("Live Photos", f"{len(download_info.live_pairs)} pairs saved separately · use --live-photos to pair")
         transfers.verify(files)
+        if engine_outputs:
+            # Freeze engine evidence before any save or import callback runs.
+            staging.remember(stage, stage_id, engine_outputs=engine_outputs,
+                             media_dir=created_media_dirs[-1])
         phase = 'save' if folder else 'import'
         with saving_activity("Saving" if folder else "Importing"):
             transfers.start_outputs()
@@ -3494,7 +3508,8 @@ def download(args, setup_results, records=None, media_consumer=None):
                     dest_video = next((p for p in dest_candidates if p.suffix.lower() in VIDEO and p.is_file()), None)
                     if dest_video is not None:
                         if save_cover_on and cover_source is not None:
-                            media_extras.save_cover_image(cover_source, dest_video)
+                            cover = media_extras.save_cover_image(cover_source, dest_video)
+                            transfers.record_outputs([ownership.FileProof.observe(cover)])
                         if save_subs_on and selected_sub_tracks:
                             media_extras.save_subtitle_files(dest_video, selected_sub_tracks)
                         if danmaku_mode == "ass" and danmaku_items:
@@ -3540,10 +3555,12 @@ def download(args, setup_results, records=None, media_consumer=None):
             else:
                 summary = "No new files"
             library_cover = None if audio_mode else commands_wave2.capture_library_cover(files, media_records, find_tool)
-            staging.remember(stage, journal.data["items"][index - 1].get("stage_identity") if current else None)
+            lib_meta = _extract_naming_metadata(info_data, download_info, media_dir, site, media_records)
+            check_batch_cancelled()
+            if not engine_outputs:
+                staging.remember(stage, stage_id)
             staging.cleanup(status, folder)
             stage = None
-        lib_meta = _extract_naming_metadata(info_data, download_info, media_dir, site, media_records)
         title = cell_text(lib_meta.get("title") or "")
         if title and title != site:
             status("Title", title)

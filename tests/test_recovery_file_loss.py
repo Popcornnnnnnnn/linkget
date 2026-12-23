@@ -19,6 +19,7 @@ from linkget import (
     cleanup,
     destinations,
     douyin,
+    engines,
     jobs,
     media,
     ownership,
@@ -31,6 +32,7 @@ from linkget import (
     x_article,
     xiaohongshu,
 )
+from media_stub import uninspected
 from test_transfer_recovery import NOTE, Response, URL, png
 
 CONTENT_A = png((255, 0, 0))
@@ -136,6 +138,126 @@ class RecoveryFileLossTests(unittest.TestCase):
         self.assertTrue(kept_match, report)
         if expected_reason is not None:
             self.assertEqual(kept_match[0]["reason"], expected_reason, kept_match)
+
+    def _engine_save(self, files, *options, gallery=False):
+        stages = []
+
+        def download(command, **kwargs):
+            if "--dump-single-json" in command:
+                return CompletedProcess(command, 0, '{"id":"fixture"}', "")
+            media_dir = (Path(command[command.index("--directory") + 1]) if gallery else
+                         Path(command[command.index("-o") + 1]).parent)
+            stages.append(media_dir.parent)
+            for name, data in files.items():
+                (media_dir / name).write_bytes(data)
+            return CompletedProcess(command, 0)
+
+        url = "https://x.com/test/status/123" if gallery else "https://vimeo.com/123"
+        with patch.object(cli, "find_tool", side_effect=lambda name: name), \
+                patch.object(engines, "run_process", side_effect=download), \
+                patch.object(cli, "run_process", side_effect=download), \
+                patch.object(cli, "inspect_files", side_effect=uninspected):
+            result, out, err = self._run_cli(url, "--browser", "none", "--non-interactive", *options)
+        self.assertEqual(len(stages), 1, out + err)
+        return stages[0], result, out + err
+
+    def test_ytdlp_folder_save_and_duplicate_remove_stage(self):
+        folder = self.root / "saved"
+        for created in (True, False):
+            stage, code, output = self._engine_save({"video.mp4": b"movie"}, "--folder", str(folder))
+            self.assertEqual(code, 0, output)
+            self.assertNotIn("Files kept", output)
+            self.assertFalse(stage.exists())
+            self.assertEqual((folder / "video.mp4").read_bytes(), b"movie")
+            row = jobs.all_journals()[0].data["items"][0]
+            self.assertEqual(row["destination_files"][0]["created"], created)
+            self.assertFalse(row["stage_snapshots"])
+
+    def test_thumbnail_needs_its_own_saved_copy(self):
+        folder = self.root / "covers"
+        files = {"video.mp4": b"movie", "video.png": CONTENT_A}
+        with patch.object(cli.media_extras, "embed_cover_into_video"):
+            stage, code, output = self._engine_save(files, "--folder", str(folder), "--embed-cover")
+        self.assertEqual(code, 0, output)
+        self.assertEqual((stage / "media/video.png").read_bytes(), CONTENT_A)
+        self.assertTrue((stage / "media/video.mp4").exists())
+        stage, code, output = self._engine_save(files, "--folder", str(folder), "--save-cover")
+        self.assertEqual(code, 0, output)
+        self.assertEqual((folder / "video.png").read_bytes(), CONTENT_A)
+        self.assertFalse(stage.exists(), output)
+
+    def test_gallery_cleanup_requires_the_whole_post(self):
+        files = {"a.png": CONTENT_A, "b.png": CONTENT_B, "a.png.json": b"{}",
+                 "b.png.json": b"{}", "info.json": b"{}"}
+        folder = self.root / "saved"
+        stage, code, output = self._engine_save(files, "--folder", str(folder), gallery=True)
+        self.assertEqual(code, 0, output)
+        self.assertFalse(stage.exists(), output)
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()},
+                         {"a.png": CONTENT_A, "b.png": CONTENT_B})
+        stage, code, output = self._engine_save(files, "--folder", str(folder), "--items", "1", gallery=True)
+        self.assertEqual(code, 0, output)
+        for name, data in files.items():
+            self.assertEqual((stage / "media" / name).read_bytes(), data)
+
+    def test_engine_photos_cleanup_waits_for_managed_bytes(self):
+        stage, code, output = self._engine_save({"a.png": CONTENT_A, "a.png.json": b"{}"},
+                                               "--photos", gallery=True)
+        self.assertEqual(code, 1, output)
+        self.assertEqual((stage / "media/a.png").read_bytes(), CONTENT_A)
+        task = jobs.all_journals()[0]
+        self.managed.write_bytes(CONTENT_A)
+        code, out, err = self._run_cli("recover", task.identifier, "--verify")
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("Files kept", out + err)
+        self.assertFalse(stage.exists())
+        self.assertEqual(self.managed.read_bytes(), CONTENT_A)
+
+    def test_engine_audio_requires_an_identical_source(self):
+        for payload in (b"source", b"transcoded"):
+            def prepare(files, pairs, metadata, default, url, site, directory, tools, target_format=None):
+                directory.mkdir()
+                target = directory / "prepared.mp3"
+                target.write_bytes(payload)
+                return ownership.FileList([target], [ownership.FileProof.observe(target)]), []
+
+            with self.subTest(payload=payload), patch.object(cli, "prepare_audio", side_effect=prepare):
+                stage, code, output = self._engine_save({"source.mp3": b"source"}, "--audio",
+                                                       "--folder", str(self.root / "music"))
+                self.assertEqual(code, 0, output)
+                self.assertEqual(stage.exists(), payload != b"source", output)
+                if stage.exists():
+                    self.assertEqual((stage / "media/source.mp3").read_bytes(), b"source")
+
+    def test_late_changes_cannot_be_adopted_even_when_bytes_match(self):
+        save = cli.save_folder
+        for kind in ("sidecar", "same bytes", "directory", "changed", "symlink", "protected"):
+            def change(files, folder):
+                result = save(files, folder)
+                source = files[0]
+                if kind == "sidecar":
+                    (source.parent / "late.json").write_bytes(b"{}")
+                elif kind == "same bytes":
+                    temp = source.with_suffix(".new")
+                    temp.write_bytes(CONTENT_A)
+                    temp.replace(source)
+                elif kind == "directory":
+                    moved = source.parent.rename(source.parent.with_name("moved"))
+                    source.parent.mkdir()
+                    (moved / source.name).rename(source)
+                    moved.rmdir()
+                elif kind == "changed":
+                    source.write_bytes(CONTENT_B)
+                elif kind == "symlink":
+                    (source.parent / "link").symlink_to(source)
+                else:
+                    transfers.protect([source.parent.parent])
+                return result
+
+            with self.subTest(kind=kind), patch.object(cli, "save_folder", side_effect=change):
+                stage, _, output = self._engine_save({"a.png": CONTENT_A}, "--folder", str(self.root / "saved"))
+                self.assertEqual((stage / "media/a.png").read_bytes(),
+                                 CONTENT_B if kind == "changed" else CONTENT_A, output)
 
     # --- Bug 1 (P0): recover --verify with newer redownloaded ready set B ---
 
@@ -1198,6 +1320,7 @@ class RecoveryFileLossTests(unittest.TestCase):
                 code, out, err = self._run_cli("recover", task_id, "--verify")
                 self.assertEqual(code, 0, out + err)
                 self.assertEqual(self._read_item(task_id)["status"], "completed")
+                self.assertEqual((stage / "media/full.mp4").read_bytes(), b"full length")
                 self._run_cli("clean", "--apply", "--older-than", "0s", "--json")
                 self.assertFalse(stage.exists())
 
