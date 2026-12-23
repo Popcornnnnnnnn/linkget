@@ -94,11 +94,13 @@ class FileProof:
         """Claim the checked inode, preserving a replacement at either boundary."""
         if not self.created:
             raise ValueError('An observed file has no creation-time cleanup authority; files were kept.')
+        self.verify(fresh=True)
         self._claim_and_remove(lambda: None)
 
     def _claim_and_remove(self, recheck):
         """Internal primitive shared by owners and verified stage cleanup."""
-        self.verify(fresh=True)
+        if file_identity(self.path) != self.identity:
+            raise RuntimeError('A verified file was replaced or changed; originals were kept.')
         quarantine = self.path.parent / ('.linkget-cleanup-' + secrets.token_hex(16))
         quarantine.mkdir(mode=0o700)
         claimed = quarantine / 'claimed'

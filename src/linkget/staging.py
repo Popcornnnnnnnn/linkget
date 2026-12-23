@@ -19,7 +19,8 @@ def contains(root, path):
     return path is not None and Path(path).resolve().is_relative_to(Path(root).resolve())
 
 
-# Not content by themselves: logs, metadata, subtitles, danmaku and partial transfers.
+# Engine text tracks additionally require proof of export or successful embedding.
+SUBTITLE_EXTS = {".srt", ".vtt", ".ttml", ".srv3", ".ass", ".lrc"}
 SIDECARS = {".log", ".json", ".xml", ".ass", ".srt", ".vtt", ".part"}
 
 
@@ -143,8 +144,9 @@ def remember(path, expected_identity=None, *, engine_outputs=(), media_dir=None)
             proof = ownership.FileProof.from_record(entry)
             observed[str(proof.path.relative_to(root))] = proof.record()
         for proof in engine_outputs:
-            if proof.path.parent == media_dir[0]:
-                observed[str(proof.path.relative_to(root))] = proof.record()
+            if proof.path.parent in (media_dir[0], root / "subs", root / "danmaku"):
+                # A successful in-place embed replaces the input before ready.
+                observed.setdefault(str(proof.path.relative_to(root)), proof.record())
     known_directories = {str(parent) for name in known.keys() | observed.keys()
                          for parent in Path(name).parents if str(parent) != '.'}
     directory_ids = {name: identity(root/name) for name in known_directories}
@@ -341,7 +343,7 @@ def discard_empty(path, expected_identity, log_proof=None, created_dirs=()):
         return False
 
 
-def cleanup(status, folder=None, *, photos_verified=False):
+def cleanup(status, folder=None, *, photos_verified=False, sidecar_outputs=None):
     """Called only after complete media have passed destination verification."""
     current = jobs.current()
     if current is None:
@@ -385,7 +387,9 @@ def cleanup(status, folder=None, *, photos_verified=False):
     if any(str(proof.path) != entry["path"] for proof, entry in zip(outputs, row.get("destination_files", []))):
         status("Files kept", "A saved folder was redirected", "33")
         return
-    copies = {proof.sha256 for proof in outputs}
+    copies = {}
+    for proof in outputs:
+        copies.setdefault(proof.sha256, []).append(proof)
     for path in stage_paths:
         if not Path(path).exists() and not Path(path).is_symlink():
             snapshots.pop(str(Path(path).resolve()), None)
@@ -433,8 +437,20 @@ def cleanup(status, folder=None, *, photos_verified=False):
                 raise ValueError("The temporary folder contains changed or newly added files")
             # Ready inputs, paired sources and Photos intermediates are not
             # saved-copy evidence. Only actual, independent destinations count.
+            required = {name: checksum for name, checksum in files.items() if _is_content(name)}
+            missing = []
+            for name, proof in observed.items():
+                if proof.path.suffix.lower() in SUBTITLE_EXTS | {".xml"}:
+                    # Normalized SRT and rendered ASS differ from their sources.
+                    # Only this run can bind a source to its actual saved output.
+                    required[name] = (sidecar_outputs or {}).get(proof.path)
+                    if required[name] not in copies:
+                        missing.append(str(proof.path))
+            if missing:
+                protect([root])
+                raise ValueError("Subtitle or danmaku not saved separately. Source kept at " + ", ".join(missing))
             inodes = {tuple(value[:2]) for value in identities.values()}
-            if (any(checksum not in copies for name, checksum in files.items() if _is_content(name))
+            if (any(checksum not in copies for checksum in required.values())
                     or any(proof.identity[:2] in inodes for proof in outputs)
                     or (observed and (not copies or not observed.keys() <= files.keys()))):
                 raise ValueError("Some temporary files have no verified saved copy")
@@ -445,17 +461,30 @@ def cleanup(status, folder=None, *, photos_verified=False):
                     raise ValueError("A temporary folder was replaced")
 
             def recheck():
-                try:
-                    for target in outputs:
-                        if ownership.canonical(target.path) != target.path:
-                            raise ValueError("The saved folder was replaced")
-                        target.verify(fresh=True)
-                except (OSError, ValueError, RuntimeError):
-                    protect(stage_paths)
-                    raise
+                # The claimed file was just hashed. Re-read only its saved
+                # counterpart. Per-image metadata needs only a cheap stat.
+                checksum = required.get(name)
+                if checksum is not None:
+                    for target in copies[checksum]:
+                        try:
+                            if ownership.canonical(target.path) == target.path:
+                                target.verify(fresh=True)
+                                break
+                        except (OSError, ValueError, RuntimeError):
+                            continue
+                    else:
+                        protect(stage_paths)
+                        raise ValueError(f"The saved copy changed. Source kept at {root / name}")
+                else:
+                    sibling = files.get(name[:-5]) if name.endswith(".json") else None
+                    targets = copies[sibling][:1] if sibling in copies else outputs
+                    for target in targets:
+                        if (ownership.canonical(target.path) != target.path
+                                or ownership.file_identity(target.path) != target.identity):
+                            raise ValueError("A saved file was replaced or changed")
                 check_tree()
 
-            recheck()
+            check_tree()
             if observed:
                 # A killed process must not leave retry pointing to a subset
                 # of ready files, or let clean purge a stranded quarantine.

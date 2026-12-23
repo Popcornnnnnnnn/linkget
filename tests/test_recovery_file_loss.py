@@ -153,6 +153,8 @@ class RecoveryFileLossTests(unittest.TestCase):
             return CompletedProcess(command, 0)
 
         url = "https://x.com/test/status/123" if gallery else "https://vimeo.com/123"
+        if "--danmaku" in options:
+            url = "https://www.bilibili.com/video/BV1xx"
         with patch.object(cli, "find_tool", side_effect=lambda name: name), \
                 patch.object(engines, "run_process", side_effect=download), \
                 patch.object(cli, "run_process", side_effect=download), \
@@ -172,6 +174,128 @@ class RecoveryFileLossTests(unittest.TestCase):
             row = jobs.all_journals()[0].data["items"][0]
             self.assertEqual(row["destination_files"][0]["created"], created)
             self.assertFalse(row["stage_snapshots"])
+
+    def test_requested_text_tracks_require_saved_outputs(self):
+        files = {"video.mp4": b"movie", "video.en.vtt": b"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello\n",
+                 "video.danmaku.xml": b'<i><d p="1,1,25,16777215,1700000000,0,abc,1">Hi</d></i>'}
+        options = ("--save-subs", "--danmaku", "ass")
+        self.managed.with_suffix(".mp4").write_bytes(b"movie")
+        stage, code, output = self._engine_save(files, "--photos", *options)
+        self.assertEqual(code, 0, output)
+        for name, data in files.items():
+            path = stage / "media" / name
+            self.assertEqual(path.read_bytes(), data)
+            if name != "video.mp4":
+                self.assertIn(str(path), output)
+        self._clean_refuses_stage(stage, expected_reason="protected_stage")
+
+        folder = self.root / "text"
+        stage, code, output = self._engine_save(files, "--folder", str(folder), *options)
+        self.assertEqual(code, 0, output)
+        self.assertFalse(stage.exists(), output)
+        row = jobs.all_journals()[0].data["items"][0]
+        receipts = {Path(entry["path"]): entry["sha256"] for entry in row["destination_files"]}
+        for name, text in (("video.ass", "Hi"), ("video.en.srt", "Hello")):
+            target = folder / name
+            self.assertIn(text, target.read_text())
+            self.assertEqual(receipts[target], sha256(target.read_bytes()))
+
+    def test_missing_sidecar_writer_output_keeps_source(self):
+        for name, data, module, helper, options in (
+                ("video.en.srt", b"1\n00:00:00,000 --> 00:00:01,000\nHi\n",
+                 cli.media_extras, "save_subtitle_files", ["--save-subs"]),
+                ("video.danmaku.xml", b'<i><d p="1,1,25,16777215,1700000000,0,abc,1">Hi</d></i>',
+                 cli.danmaku_mod, "save_danmaku_ass", ["--danmaku", "ass"])):
+            folder = self.root / helper
+            missing = [folder / "video.en.srt"] if name.endswith(".srt") else folder / "video.ass"
+            for stale in (False, True):
+                if stale:
+                    (missing[0] if isinstance(missing, list) else missing).write_bytes(b"existing file")
+                with self.subTest(helper=helper, stale=stale), patch.object(module, helper, return_value=missing) as writer:
+                    stage, _, output = self._engine_save({"video.mp4": b"movie", name: data},
+                                                         "--folder", str(folder), *options)
+                    writer.assert_called_once()
+                    source = stage / "media" / name
+                    self.assertEqual(source.read_bytes(), data)
+                    self.assertIn(str(source), output)
+
+    def test_sidecar_export_removed_during_claim_preserves_source(self):
+        folder = self.root / "subs"
+        files = {"video.mp4": b"movie", "video.en.srt": b"1\n00:00:00,000 --> 00:00:01,000\nHi\n"}
+        rename = os.rename
+
+        def race(source, claimed):
+            rename(source, claimed)
+            if Path(source).suffix == ".srt":
+                (folder / "video.en.srt").unlink()
+
+        with patch.object(os, "rename", side_effect=race):
+            stage, code, output = self._engine_save(files, "--folder", str(folder), "--save-subs")
+        self.assertEqual(code, 0, output)
+        self.assertFalse((folder / "video.en.srt").exists())
+        self.assertEqual((stage / "media/video.en.srt").read_bytes(), files["video.en.srt"])
+
+    def test_burned_danmaku_only_cleans_when_original_was_saved(self):
+        files = {"video.mp4": b"movie",
+                 "video.danmaku.xml": b'<i><d p="1,1,25,16777215,1700000000,0,abc,1">Hi</d></i>'}
+
+        def burn(source, ass, output, **kwargs):
+            output.write_bytes(b"burned")
+
+        for extra in ([], ["--keep-original"]):
+            with self.subTest(extra=extra), patch.object(cli.danmaku_mod, "burn_danmaku_video", burn):
+                stage, code, output = self._engine_save(files, "--folder", str(self.root / "burn"),
+                                                        "--danmaku", "burn", *extra)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(stage.exists(), not extra, output)
+
+    def test_embed_only_requires_successful_embedding(self):
+        files = {"video.mp4": b"movie", "video.en.srt": b"1\n00:00:00,000 --> 00:00:01,000\nHi\n"}
+        for success in (True, False):
+            def embed(path, *args, **kwargs):
+                if success:
+                    path.write_bytes(b"movie with subtitle")
+                return path
+
+            with self.subTest(success=success), patch.object(cli.media_extras, "embed_subtitles_into_video", embed):
+                stage, code, output = self._engine_save(files, "--folder", str(self.root / "embed"), "--embed-subs")
+                self.assertEqual(code, 0, output)
+                self.assertEqual(stage.exists(), not success, output)
+
+    def test_engine_cleanup_requires_created_stage(self):
+        save = cli.save_folder
+
+        def revoke(files, folder):
+            task, index = jobs.current()
+            row = task.data["items"][index - 1]
+            row["stage_snapshots"][row["stage"]]["created"] = False
+            return save(files, folder)
+
+        with patch.object(cli, "save_folder", side_effect=revoke):
+            stage, code, output = self._engine_save({"video.mp4": b"movie"}, "--folder", str(self.root / "out"))
+        self.assertEqual(code, 0, output)
+        self.assertEqual((stage / "media/video.mp4").read_bytes(), b"movie")
+
+    def test_gallery_fresh_hash_bytes_are_linear(self):
+        digest = jobs.digest
+        totals = []
+
+        def count(path, *, fresh=False):
+            if fresh:
+                sizes.append(Path(path).stat().st_size)
+            return digest(path, fresh=fresh)
+
+        for n in (3, 12):
+            sizes = []
+            files = {f"{i}.jpg": bytes([i]) * 65536 for i in range(n)}
+            files.update({f"{i}.jpg.json": b"{}" for i in range(n)})
+            with patch.object(jobs, "digest", side_effect=count):
+                stage, code, output = self._engine_save(files, "--folder", str(self.root / str(n)), gallery=True)
+            self.assertEqual(code, 0, output)
+            self.assertFalse(stage.exists(), output)
+            totals.append(sum(sizes))
+        self.assertLessEqual(totals[1], 4 * totals[0] + 4096)
+        self.assertLessEqual(totals[1], 5 * 12 * 65536 + 4096)
 
     def test_thumbnail_needs_its_own_saved_copy(self):
         folder = self.root / "covers"

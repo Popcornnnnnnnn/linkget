@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- After a successful save to a folder or Photos, LinkGet removes temporary downloads when every media file has a verified identical copy.
+- LinkGet removes verified temporary copies after saving to a folder or Photos and shows where it kept any subtitles or danmaku it could not save separately.
 - Say so when a link has no photos, video or audio, such as a text-only X post, instead of reporting an unknown error or deleted content. The app offers to open the post.
 - The app no longer mistakes digits in a link for HTTP errors such as 401, 404 or 429.
 

@@ -31,7 +31,7 @@ read as new permission to trust or delete its current pathname.
    authority during recovery. Explicit `--redownload` protects old stages before
    discarding their plan, including when no ordinary retry was attempted first.
 6. Automatic stage cleanup requires a task-created stage, unchanged directory
-   and file identities, and a fresh SHA-256 match for **every content file**
+   and file identities, and a fresh SHA-256 match for **every media file**
    against this item's current `destination_files`. A folder duplicate counts.
    For Photos, only a verified managed copy counts. A ready file, retained
    original or import identifier alone cannot justify removal. The saved file
@@ -41,12 +41,19 @@ read as new permission to trust or delete its current pathname.
    Before saving, LinkGet records the engine's files separately from writer
    proofs. This narrow permission covers only unchanged yt-dlp and gallery-dl
    outputs and their ready files in that stage. Associated gallery metadata
-   (`filename.ext.json` and X's `info.json`), requested subtitle and danmaku
-   sidecars in `SIDECARS`, and writer-owned logs and metadata need no saved
-   copy. Unknown sidecars and new files still block cleanup. Thumbnails and
-   covers are content, even when embedded. Saving the cover separately can
-   supply the matching copy. An unsaved original left by clipping, pairing or
-   audio conversion keeps the stage.
+   (`filename.ext.json` and X's `info.json`) and writer-owned logs and metadata
+   need no saved copy. Unknown sidecars and new files still block cleanup.
+   Thumbnails and covers are content, even when embedded. Saving the cover
+   separately can supply the matching copy. An unsaved original left by
+   clipping, pairing or audio conversion keeps the stage.
+
+   `--save-subs` and `--danmaku ass` require separate, verified exports.
+   A folder save binds each downloaded track to its new output in this run.
+   Subtitle conversion and XML-to-ASS rendering can change the bytes, so
+   cleanup verifies the recorded export against its own SHA-256. Photos
+   does not save separate text tracks. When an export is missing, LinkGet
+   protects the stage and reports the source paths. Tracks requested only
+   for embedding or burning can be removed with the verified processed video.
 
    Photos receipts distinguish unchanged intermediates from work still to
    recover. That distinction can complete verification of a clip without
@@ -54,10 +61,12 @@ read as new permission to trust or delete its current pathname.
    preserves uncovered downloads across recovery and explicit cleanup.
    Before claiming engine files, LinkGet persists stage protection and commits
    the current verified save so retry cannot mistake leftovers for a ready set.
-   Each file moves atomically into a private quarantine. LinkGet rechecks the
-   claimed bytes and saved copies before unlinking, restores or keeps the claim
-   on doubt, and removes only empty directories. An interruption can leave
-   protected extra files. There is no monitoring after cleanup.
+   Each file moves atomically into a private quarantine. LinkGet hashes the
+   claimed file and rechecks its matching saved copy before unlinking. Logs
+   and metadata need only an identity check of the saved outputs. LinkGet
+   restores or keeps uncertain claims and removes only empty directories.
+   An interruption can leave protected extra files. There is no monitoring
+   after cleanup.
 7. Recovery never deletes stage files directly; `staging.cleanup` does, after
    checking other tasks' folders and every recorded saved file. A Photos receipt
    names the stage it came from. If some of the item's download is not
@@ -78,7 +87,9 @@ against another program running as the same user.
 | Existing duplicate or shared retained file | Fixed identity and expected content | No new deletion right |
 | CLI log and generated video-info JSON | Exclusive writer; process log descriptor stays pinned | Only the recorded output |
 | gallery-dl/yt-dlp media and ready outputs | Fixed pre-save observation in a task-created stage | Only verified duplicates when all content is saved |
-| Recognized engine metadata, subtitle and danmaku sidecars | Pre-save observation with unchanged identity and bytes | Only with the verified stage |
+| Recognized engine metadata | Pre-save observation with unchanged identity and bytes | Only with the verified stage |
+| Subtitle and danmaku sources | Unchanged source and a verified export from this run | Keep without the requested export, including in Photos |
+| Embed-only tracks | Successful embedding or burning and verified processed video | Only with the verified stage |
 | Other uninstrumented adapter output | Fixed observation at the consumer boundary | Kept |
 | Swift/ExifTool transformed Live Photo output | Source evidence checked throughout; fixed transformed-output observation | Kept; tool transformation does not grant creation evidence |
 | Unknown sidecar, helper, user-added file or old receipt | No writer evidence | Kept |

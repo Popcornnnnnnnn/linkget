@@ -931,7 +931,7 @@ def download_article_target(args, target, setup_results, evidence, started, *, p
     return 0
 
 
-_SUBTITLE_EXTS = {".srt", ".vtt", ".ttml", ".srv3", ".ass", ".lrc"}
+_SUBTITLE_EXTS = staging.SUBTITLE_EXTS
 _COVER_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
 
 
@@ -1242,6 +1242,26 @@ def _collect_subtitle_tracks(sub_files, info_data, args):
     orig_lang = info_data.get("language") if isinstance(info_data, dict) else None
     selected = media_extras.select_subtitle_tracks(tracks, cfg, original_lang=orig_lang)
     return selected or tracks
+
+
+def _record_text_outputs(sources, targets, folder, existing, sidecar_outputs):
+    """Bind each requested source to the export actually written alongside the video."""
+    if not isinstance(targets, (list, tuple)) or len(targets) != len(sources):
+        return
+    proofs = []
+    for source, target in zip(sources, targets):
+        suffixes = {".ass"} if source.suffix.lower() == ".xml" else {".srt", ".vtt"}
+        if (not isinstance(target, Path) or target.suffix.lower() not in suffixes
+                or target.name.casefold() in existing
+                or target.parent.resolve() != folder.resolve() or not target.is_file()
+                or target.is_symlink() or not target.stat().st_size):
+            return
+        proofs.append(ownership.FileProof.observe(target))
+    if len({proof.path for proof in proofs}) != len(sources):
+        return
+    transfers.record_outputs(proofs)
+    sidecar_outputs.update((ownership.canonical(source), proof.sha256)
+                           for source, proof in zip(sources, proofs))
 
 
 def _extract_naming_metadata(info_data, download_info, media_dir, site, media_records):
@@ -3228,6 +3248,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                 raise LoginRequired(reason) from None
         transfers.verify(files)
         engine_outputs = []
+        sidecar_outputs = {}
         if current and media_consumer is None and engine in {"yt-dlp", "gallery-dl"}:
             engine_outputs = list(files.proofs.values())
             companions = [*cover_sidecars, *sub_files, *danmaku_xml_files]
@@ -3314,13 +3335,24 @@ def download(args, setup_results, records=None, media_consumer=None):
                             selected_sub_tracks,
                             overwrite=True,
                         )
+                        if not srt_paths or len(srt_paths) != len(selected_sub_tracks):
+                            raise RuntimeError("Subtitle preparation failed. The source files were kept.")
+                        prepared_subs = [ownership.FileProof.observe(p) for p in srt_paths]
                         embed_entries = [
                             (srt_path, trk.lang, trk.name)
                             for srt_path, trk in zip(srt_paths, selected_sub_tracks)
                         ]
+                        before = files.proof(path)
                         media_extras.embed_subtitles_into_video(path, embed_entries, ffmpeg_bin=tools.get("ffmpeg"))
+                        embedded = ownership.FileProof.observe(path)
+                        if engine_outputs and embedded.sha256 != before.sha256:
+                            engine_outputs.extend(prepared_subs)
+                            for track, prepared_sub in zip(selected_sub_tracks, prepared_subs):
+                                sidecar_outputs[prepared_sub.path] = embedded.sha256
+                                if not save_subs_on:
+                                    sidecar_outputs[ownership.canonical(track.path)] = embedded.sha256
                         updated_paths.append(path)
-                        updated_proofs.append(ownership.FileProof.observe(path))
+                        updated_proofs.append(embedded)
                     else:
                         updated_paths.append(path)
                         updated_proofs.append(files.proof(path))
@@ -3376,6 +3408,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                         options=danmaku_opts,
                         overwrite=True,
                     )
+                    prepared_ass = ownership.FileProof.observe(ass_path)
                     burned_out = dm_stage / (f"{path.stem}_danmaku{path.suffix}" if keep_orig else path.name)
                     danmaku_mod.burn_danmaku_video(
                         path,
@@ -3388,8 +3421,13 @@ def download(args, setup_results, records=None, media_consumer=None):
                     if keep_orig:
                         burned_paths.append(path)
                         burned_proofs.append(files.proof(path))
+                    burned = ownership.FileProof.observe(burned_out)
+                    if engine_outputs and burned.sha256 != files.proof(path).sha256:
+                        engine_outputs.append(prepared_ass)
+                        sidecar_outputs[prepared_ass.path] = burned.sha256
+                        sidecar_outputs[ownership.canonical(danmaku_xml_files[0])] = burned.sha256
                     burned_paths.append(burned_out)
-                    burned_proofs.append(ownership.FileProof.observe(burned_out))
+                    burned_proofs.append(burned)
                 else:
                     burned_paths.append(path)
                     burned_proofs.append(files.proof(path))
@@ -3510,10 +3548,16 @@ def download(args, setup_results, records=None, media_consumer=None):
                         if save_cover_on and cover_source is not None:
                             cover = media_extras.save_cover_image(cover_source, dest_video)
                             transfers.record_outputs([ownership.FileProof.observe(cover)])
+                        if save_subs_on or danmaku_mode == "ass":
+                            existing = {p.name.casefold() for p in folder.iterdir()
+                                        if p.suffix.lower() in {".srt", ".vtt", ".ass"}}
                         if save_subs_on and selected_sub_tracks:
-                            media_extras.save_subtitle_files(dest_video, selected_sub_tracks)
+                            subtitles = media_extras.save_subtitle_files(dest_video, selected_sub_tracks)
+                            _record_text_outputs([track.path for track in selected_sub_tracks], subtitles,
+                                                 folder, existing, sidecar_outputs)
                         if danmaku_mode == "ass" and danmaku_items:
-                            danmaku_mod.save_danmaku_ass(danmaku_items, dest_video, options=danmaku_opts)
+                            ass = danmaku_mod.save_danmaku_ass(danmaku_items, dest_video, options=danmaku_opts)
+                            _record_text_outputs(danmaku_xml_files[:1], [ass], folder, existing, sidecar_outputs)
                 if prepared:
                     live_saved, live_skipped = save_pairs(prepared, folder / "Live Photos")
                     evidence['paired_exports'] = len(live_saved) // 2
@@ -3524,8 +3568,8 @@ def download(args, setup_results, records=None, media_consumer=None):
                 else:
                     saved, skipped = import_photos(files, args.date_now)
             transfers.verify(files)
-            transfers.verify_outputs()
             if getattr(args, "upload_gdrive", False):
+                transfers.verify_outputs()
                 if folder:
                     upload_targets = []
                     if current:
@@ -3559,7 +3603,7 @@ def download(args, setup_results, records=None, media_consumer=None):
             check_batch_cancelled()
             if not engine_outputs:
                 staging.remember(stage, stage_id)
-            staging.cleanup(status, folder)
+            staging.cleanup(status, folder, sidecar_outputs=sidecar_outputs)
             stage = None
         title = cell_text(lib_meta.get("title") or "")
         if title and title != site:
