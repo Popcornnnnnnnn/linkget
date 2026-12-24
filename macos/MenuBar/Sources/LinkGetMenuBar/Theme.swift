@@ -232,36 +232,28 @@ extension Color {
     }
 }
 
-// MARK: - Brand Glyph (Minimal Linear-Grade Geometric Mark)
+// MARK: - Brand Glyph
 
+/// White download arrow on a black tile, the same drawing as the app icon.
 struct LinkGetLogoGlyph: View {
     var size: CGFloat = 18
-    @Environment(\.lgPalette) private var palette
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                .fill(palette.accent)
-            Canvas { context, canvasSize in
-                let w = canvasSize.width
-                let h = canvasSize.height
-                var stem = Path()
-                stem.move(to: CGPoint(x: w * 0.50, y: h * 0.24))
-                stem.addLine(to: CGPoint(x: w * 0.50, y: h * 0.64))
-                context.stroke(stem, with: .color(.white), style: StrokeStyle(lineWidth: max(1.5, w * 0.11), lineCap: .round))
-
-                var chevron = Path()
-                chevron.move(to: CGPoint(x: w * 0.31, y: h * 0.48))
-                chevron.addLine(to: CGPoint(x: w * 0.50, y: h * 0.67))
-                chevron.addLine(to: CGPoint(x: w * 0.69, y: h * 0.48))
-                context.stroke(chevron, with: .color(.white), style: StrokeStyle(lineWidth: max(1.5, w * 0.11), lineCap: .round, lineJoin: .round))
-
-                var tray = Path()
-                tray.move(to: CGPoint(x: w * 0.28, y: h * 0.78))
-                tray.addLine(to: CGPoint(x: w * 0.72, y: h * 0.78))
-                context.stroke(tray, with: .color(.white.opacity(0.85)), style: StrokeStyle(lineWidth: max(1.4, w * 0.10), lineCap: .round))
-            }
+        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        Canvas { context, canvas in
+            context.scaleBy(x: canvas.width / 64, y: canvas.height / 64)
+            var mark = Path()
+            mark.move(to: CGPoint(x: 32, y: 16.5))
+            mark.addLine(to: CGPoint(x: 32, y: 37))
+            mark.move(to: CGPoint(x: 22.5, y: 28.5))
+            mark.addLine(to: CGPoint(x: 32, y: 38))
+            mark.addLine(to: CGPoint(x: 41.5, y: 28.5))
+            mark.move(to: CGPoint(x: 21, y: 47.5))
+            mark.addLine(to: CGPoint(x: 43, y: 47.5))
+            context.stroke(mark, with: .color(.white), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
         }
+        .background(shape.fill(Color(white: 0.04)))
+        .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
         .frame(width: size, height: size)
     }
 }
