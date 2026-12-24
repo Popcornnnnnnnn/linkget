@@ -331,7 +331,8 @@ class PkceAndOAuthTests(unittest.TestCase):
         # Only Google's own rejection means the user has to sign in again.
         google = OAuthClientConfig(client_id="cid_test", client_secret="cs", token_uri="https://oauth2.googleapis.com/token")
         for body, expected in ((b'{"error": "invalid_grant"}', GDriveSignInRequired),
-                               (b'{"error": "invalid_request"}', GDriveAuthError), (b"", GDriveAuthError)):
+                               (b'{"error": "invalid_request"}', GDriveAuthError), (b"", GDriveAuthError),
+                               (b'{"error": {"code": 403}}', GDriveAuthError)):
             with self.subTest(body=body), self.assertRaises(GDriveAuthError) as ctx:
                 refresh_access_token(google, "1//R", opener=Rejecting(body))
             self.assertIs(type(ctx.exception), expected)

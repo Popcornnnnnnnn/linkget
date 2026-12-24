@@ -930,14 +930,14 @@ def _resolve_gdrive_access_token(
         return access_token
 
     if not refresh_token:
-        raise gdrive_backup.GDriveSignInRequired(
+        raise gdrive_backup.GDriveAuthError(
             "Google Drive access token has expired and no refresh_token is stored. "
             "Run `linkget cloud login` to re-authorize."
         )
 
     client_path_raw = accounts.preferences().get("gdrive_client_secret")
     if not client_path_raw or not Path(str(client_path_raw)).is_file():
-        raise gdrive_backup.GDriveSignInRequired(
+        raise gdrive_backup.GDriveAuthError(
             "Google Drive access token expired and client_secret.json is not configured. "
             "Run `linkget cloud setup /path/to/client_secret.json`."
         )
@@ -1525,7 +1525,7 @@ def _browser_site_login(domain: str, browser_name: str) -> tuple[str, list, str]
             session.close()
         if state == "valid":
             write(found)
-            if accounts.save(cookie_file, domain).state != "unverified":
+            if accounts.replace_session(cookie_file, domain).state != "unverified":
                 state = "unavailable"
         return session.browser, found, state
 
@@ -1714,11 +1714,13 @@ def _verify_pan_provider_live(prov_id: str, creds: dict) -> tuple[bool, str]:
 
 
 def _verify_weixin_live(store: secure_store.SecretStore) -> str:
-    """Ask Yuanbao about the saved WeChat Channels session."""
+    """Ask Yuanbao about the cookies a WeChat Channels download would use."""
+    cookies = onboarding_guide.weixin_env_cookies()
     try:
-        cookies = onboarding_guide.load_weixin_yuanbao_cookies(secret_store=store)
+        cookies = {**(onboarding_guide.load_weixin_yuanbao_cookies(secret_store=store) or {}), **cookies}
     except (secure_store.SecretStoreError, OSError):
-        return "unavailable"
+        if "hy_token" not in cookies:
+            return "unavailable"
     return onboarding_guide.weixin_channels.check_yuanbao_account(cookies) if cookies else "invalid"
 
 
@@ -1731,22 +1733,22 @@ def recheck_weixin_session() -> None:
 
 
 def _verify_gdrive_live(store: secure_store.SecretStore) -> str:
-    """Renew the saved Google Drive access if needed; a rejected renewal means signed out."""
+    """Ask Google whether the saved sign-in still renews. Saves nothing, so it cannot undo a new one."""
     try:
-        _resolve_gdrive_access_token(secret_store=store)
+        data, _ = _load_stored_gdrive_token(secret_store=store)
+        refresh_token = str((data or {}).get("refresh_token") or "").strip()
+        client_path = Path(str(accounts.preferences().get("gdrive_client_secret") or ""))
+        if not refresh_token:
+            expires_at = (data or {}).get("expires_at")
+            return "invalid" if isinstance(expires_at, (int, float)) and expires_at < time.time() else "unverified"
+        if not client_path.is_file():
+            return "unverified"
+        gdrive_backup.refresh_access_token(gdrive_backup.load_oauth_client_config(client_path), refresh_token, timeout=8.0)
         return "valid"
     except gdrive_backup.GDriveSignInRequired:
         return "invalid"
     except (gdrive_backup.GDriveError, secure_store.SecretStoreError, OSError, ValueError):
         return "unverified"
-
-
-def _site_session_file(store: secure_store.SecretStore, stored_secrets: set, site_id: str, domain: str) -> Path | None:
-    for name in (site_id, domain):
-        if name in stored_secrets:
-            return store.root_dir / f"{name}.lgk"
-    path = accounts.path_for(domain)
-    return path if path.is_file() and not path.is_symlink() else None
 
 
 def _verify_sessions(store: secure_store.SecretStore, checks: dict) -> None:
@@ -1806,22 +1808,29 @@ def collect_auth_status(*, verify: bool = False) -> dict:
     gdrive_file = store.root_dir / f"{onboarding_guide.GDRIVE_TOKEN_SECRET_NAME}.lgk"
     if not gdrive_file.is_file():
         gdrive_file = _gdrive_token_path()
+    weixin_env = onboarding_guide.weixin_env_cookies()
+    weixin_env_state = "unverified"
     if verify:
         checks: dict[Path, object] = {}
-        if weixin_file.is_file():
+        if weixin_env:
+            weixin_env_state = _verify_weixin_live(store)
+        if weixin_file.is_file() and not weixin_env:
             checks[weixin_file] = lambda: _verify_weixin_live(store)
         if gdrive_file.is_file() and not os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN"):
             checks[gdrive_file] = lambda: _verify_gdrive_live(store)
-        for site_id, _, domain, _, _ in _SOCIAL_PLATFORM_META:
-            path = _site_session_file(store, stored_secrets, site_id, domain)
+        for _, _, domain, _, _ in _SOCIAL_PLATFORM_META:
+            path = accounts.saved_session_file(domain, stored_secrets)
             if path is not None and domain not in blocked:
                 checks[path] = lambda domain=domain: accounts.status(domain, secret_store=store).state
         _verify_sessions(store, checks)
 
     # 1. WeChat Channels (Yuanbao)
-    wx_env = bool((os.environ.get("LINKGET_YUANBAO_HY_TOKEN") or "").strip())
     wx_secret = onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME in stored_secrets
-    wx_rejected = accounts.rejected_state(weixin_file) if wx_secret and not wx_env else None
+    wx_env = "hy_token" in weixin_env
+    if weixin_env:
+        wx_rejected = {"guest": "missing", "invalid": "expired"}.get(weixin_env_state)
+    else:
+        wx_rejected = accounts.rejected_state(weixin_file) if wx_secret else None
     wx_ready = (wx_secret or wx_env) and wx_rejected is None
     platforms["weixin"] = {
         "id": "weixin",
@@ -1832,13 +1841,14 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         "auth_required": True,
         "anonymous_supported": False,
         "auth_method": "browser_login",
-        "source": "secret_store" if wx_secret else ("env" if wx_env else "none"),
+        "source": "env" if wx_env else ("secret_store" if wx_secret else "none"),
         "setup_command": "linkget setup weixin",
     }
 
     # 2-9. Social platforms backed by accounts / encrypted sessions (zero network!)
     for site_id, display_name, domain, auth_method, setup_cmd in _SOCIAL_PLATFORM_META:
-        has_secret = (site_id in stored_secrets) or (domain in stored_secrets)
+        saved_file = accounts.saved_session_file(domain, stored_secrets)
+        has_secret = saved_file is not None and saved_file.suffix == ".lgk"
         if has_secret:
             state_str, ready, source = "saved", True, "secret_store"
         elif domain in blocked:
@@ -1861,8 +1871,7 @@ def collect_auth_status(*, verify: bool = False) -> dict:
             else:
                 state_str, ready, source = "missing", False, "none"
 
-        session_file = _site_session_file(store, stored_secrets, site_id, domain) if ready else None
-        rejected = accounts.rejected_state(session_file) if session_file is not None else None
+        rejected = accounts.rejected_state(saved_file) if ready and saved_file is not None else None
         if rejected:
             state_str, ready = rejected, False
 

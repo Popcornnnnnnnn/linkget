@@ -735,11 +735,13 @@ def wait_for_account(
     checked: object = None
     polls_since_check = 0
     page_seen = False
+    polls_without_page = 0
     deadline = clock() + max(0.0, float(timeout))
     while session.is_running() and clock() < deadline:
         shown = page_open() if page_open is not None else None
         if shown:
             page_seen = True
+        polls_without_page = polls_without_page + 1 if shown is False else 0
         try:
             current = read_cookies()
         except (CdpError, OSError, ValueError):
@@ -751,7 +753,8 @@ def wait_for_account(
             state = check(current)
             if state == "valid":
                 break
-        if page_seen and shown is False:
+        # Before the first page appears, allow the browser a few polls to open it.
+        if polls_without_page and (page_seen or polls_without_page >= 5):
             break
         sleep(max(0.0, float(poll_interval)))
     return cookies, state

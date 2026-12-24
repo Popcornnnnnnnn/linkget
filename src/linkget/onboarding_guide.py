@@ -1299,6 +1299,18 @@ def load_weixin_yuanbao_cookies(
     return result
 
 
+def weixin_env_cookies(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Yuanbao cookies from the environment. They override the saved ones."""
+    source = os.environ if env is None else env
+    names = {
+        "hy_token": "LINKGET_YUANBAO_HY_TOKEN",
+        "hy_user": "LINKGET_YUANBAO_HY_USER",
+        "hy_source": "LINKGET_YUANBAO_HY_SOURCE",
+    }
+    values = {cookie: (source.get(name) or "").strip() for cookie, name in names.items()}
+    return {cookie: value for cookie, value in values.items() if value}
+
+
 def load_weixin_yuanbao_token(
     *,
     secret_store: secure_store.SecretStore | None = None,

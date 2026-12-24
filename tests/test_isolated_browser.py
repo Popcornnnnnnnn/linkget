@@ -306,6 +306,8 @@ class IsolatedBrowserTests(unittest.TestCase):
         self.assertEqual(wait(["guest"], cookies=()), ("missing", [], 30.0))
         # macOS browsers keep running without a window. A page that has not opened yet is not a closed one.
         self.assertEqual(wait(["guest"], pages=[None, False, True, None, False]), ("guest", [0.0], 4.0))
+        # Closed before any page was seen: a few polls, not the whole timeout.
+        self.assertEqual(wait(["guest"], pages=[None] + [False] * 9)[2], 5.0)
 
     def test_has_open_page(self):
         targets = [b'[{"type": "page"}, {"type": "worker"}]', b'[{"type": "worker"}]', b"{}", b"oops"]

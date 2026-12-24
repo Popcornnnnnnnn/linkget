@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from http.cookiejar import MozillaCookieJar
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 import os
 import plistlib
@@ -90,17 +91,27 @@ def rejected_state(path):
 
 
 def record_check(path, modified, state):
-    """Remember that a site rejected the session file last written at `modified`; None clears it."""
-    checks = _session_checks()
-    entry = None if state is None else {"modified": modified, "state": state}
-    if checks.get(path.name) == entry:
-        return
-    checks.pop(path.name, None)
-    if entry:
-        checks[path.name] = entry
+    """Remember that a site rejected the session file last written at `modified`; None clears it.
+
+    Does nothing if the file changed since: the answer was about an earlier sign-in.
+    """
     target = directory().parent / "session_checks.json"
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    _write_private_file(target, json.dumps(checks).encode("utf-8"))
+    lock = os.open(target.with_name(".session_checks.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.stat().st_mtime_ns != modified:
+            return
+        checks = _session_checks()
+        entry = None if state is None else {"modified": modified, "state": state}
+        if checks.get(path.name) == entry:
+            return
+        checks.pop(path.name, None)
+        if entry:
+            checks[path.name] = entry
+        _write_private_file(target, json.dumps(checks).encode("utf-8"))
+    finally:
+        os.close(lock)
 
 
 def default_browser():
@@ -328,6 +339,36 @@ def _load_valid_secret_cookies(domain, *, secret_store=None):
             secure_store._secure_wipe_and_unlink(temp_file)
             shutil.rmtree(temp_dir, ignore_errors=True)
     return None
+
+
+def saved_session_file(domain, stored_secrets):
+    """The file `status` and downloads read this site's session from, or None."""
+    for name in _secret_candidates(domain):
+        if name in stored_secrets:
+            return secure_store_root() / f"{name}.lgk"
+    path = path_for(domain)
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def replace_session(source, domain):
+    """Store a confirmed new sign-in where an earlier one would otherwise take precedence."""
+    canonical = _normalize_domain(domain)
+    _, state = read_session(source, canonical)
+    if state.state != "unverified":
+        return state
+    store = _secret_store()
+    stored = set(store.list_secrets())
+    encrypted = [name for name in _secret_candidates(canonical) if name in stored]
+    if encrypted:
+        store.save_secret(encrypted[0], source.read_bytes())
+        for name in encrypted[1:]:
+            store.delete_secret(name)
+    else:
+        save(source, canonical)
+    blocked = preferences().get("blocked", [])
+    if canonical in blocked:
+        set_preferences(blocked=[item for item in blocked if item != canonical])
+    return state
 
 
 def path_for(domain):
