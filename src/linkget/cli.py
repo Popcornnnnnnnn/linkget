@@ -16,7 +16,7 @@ import time
 from urllib.parse import urlsplit
 
 if __package__:
-    from . import accounts, agent_output, article_archive, article_image, cleanup, commands_onboarding, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, onboarding_guide, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
+    from . import accounts, agent_output, article_archive, article_image, cleanup, commands_onboarding, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, onboarding_guide, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, video_sites, web_article, weixin_channels, x_article
     from .runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from .output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_text, cell_width, print_field, wrap_cells
     from .batch import run_batch
@@ -37,7 +37,7 @@ if __package__:
     from .audio import AUDIO_FORMATS, prepare_audio
     from .live import prepare_pairs, save_pairs
 else:  # Homebrew launches this file directly.
-    import accounts, agent_output, article_archive, article_image, cleanup, commands_onboarding, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, onboarding_guide, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, web_article, weixin_channels, x_article
+    import accounts, agent_output, article_archive, article_image, cleanup, commands_onboarding, commands_pan, commands_wave2, danmaku as danmaku_mod, fastdl, hls_fix, inspect_url, jobs, destinations, mcp_server, media_extras, media_limits, naming, onboarding_guide, preflight, proxy_net, quality as quality_mod, recovery, sniffer, staging, transfers, ownership, rendered_page, runtime, video_sites, web_article, weixin_channels, x_article
     from runtime import _batch, batch_lock, check_batch_cancelled, batch_interaction, run_process
     from output import status, activity, terminal_styles, emphasis, format_size, downloaded_bytes, saved_description, batch_media, saving_activity, cell_text, cell_width, print_field, wrap_cells
     from batch import run_batch
@@ -1527,6 +1527,8 @@ SUPPORTED_SITES = (
     ("Lofter", "Post photos and videos (trial)"),
     ("Pixiv", "Artwork images (trial); Ugoira not supported"),
     ("Pinterest", "Pins and boards"),
+    ("Facebook", "Public videos and reels; share links"),
+    ("Other video and audio sites", "Single public items from sites yt-dlp knows, such as TED, Twitch and Niconico"),
 )
 
 
@@ -2790,7 +2792,7 @@ def download(args, setup_results, records=None, media_consumer=None):
             url, site, domain = route_video(single_url(url))
             engine = "yt-dlp"
         else:
-            with activity("Resolving") if any(host in url for host in ("v.douyin.com", "vm.tiktok.com", "vt.tiktok.com", "tiktok.com/t/", "xhslink.com", "xhslink.cn", "t.cn/", "on.soundcloud.com")) else nullcontext():
+            with activity("Resolving") if any(host in url for host in ("v.douyin.com", "vm.tiktok.com", "vt.tiktok.com", "tiktok.com/t/", "xhslink.com", "xhslink.cn", "t.cn/", "on.soundcloud.com", "fb.watch/", "facebook.com/share/")) else nullcontext():
                 url = normalize_link(url)
             if media_consumer is None and not photo_mode:
                 article_target = article_archive.classify_article_target(url, force_article=bool(getattr(args, "article", False)))
@@ -2858,16 +2860,21 @@ def download(args, setup_results, records=None, media_consumer=None):
             raise RuntimeError(installation_hint(missing))
         existing_dest = (journal.data["items"][index - 1].get("destination_folder")
                          if current else None)
-        if audio_mode:
+
+        def audio_destination(existing=None):
             if getattr(args, "_explicit_folder", False) and args.folder is not None:
-                folder = args.folder.expanduser().resolve()
-            elif existing_dest:
-                folder = Path(existing_dest).expanduser().resolve()
+                chosen = args.folder.expanduser().resolve()
+            elif existing:
+                chosen = Path(existing).expanduser().resolve()
             elif not args.folder or getattr(args, "folder_from_default", False):
-                folder = resolve_audio_folder(None)
+                chosen = resolve_audio_folder(None)
             else:
-                folder = args.folder.expanduser().resolve()
-            preflight.writable_directory(folder)
+                chosen = args.folder.expanduser().resolve()
+            preflight.writable_directory(chosen)
+            return chosen
+
+        if audio_mode:
+            folder = audio_destination(existing_dest)
         else:
             folder = args.folder.expanduser().resolve() if args.folder else None
         if folder:
@@ -2952,6 +2959,8 @@ def download(args, setup_results, records=None, media_consumer=None):
                                 prepare_options["no_pcdn"] = True
                             if getattr(args, "quality", None) is not None:
                                 prepare_options["requested_quality"] = args.quality
+                            if domain is None and audio_mode:
+                                prepare_options["audio_only"] = True
                             command = prepare_video(command, info_path, log, domain, **prepare_options)
                         metadata_proof = getattr(command, 'metadata_proof', None)
                         if getattr(_batch, "state", {}).get("panel"):
@@ -3186,6 +3195,34 @@ def download(args, setup_results, records=None, media_consumer=None):
                 if download_info.expected_count is not None and len(files) != download_info.expected_count:
                     raise RuntimeError(f"Incomplete media set: {len(files)} / {download_info.expected_count} files. Files have been kept.")
                 break
+            except video_sites.AudioOnlySource:
+                # The site was not known to be sound only until it answered.
+                if video_mode or audio_mode or media_consumer is not None:
+                    raise
+                if getattr(args, "photos", False):
+                    raise ValueError("This link has sound only, which Photos cannot hold. Use --folder to choose a folder.") from None
+                folder = audio_destination()
+                folder.mkdir(parents=True, exist_ok=True)
+                audio_mode = True
+                jobs.record(destination_folder=str(folder))
+                status("Source", "Sound only; saving it as audio")
+                status("Destination", str(folder))
+                attempt += 1
+                continue
+            except video_sites.PageWithoutVideo:
+                if (video_mode or audio_mode or photo_mode or media_consumer is not None
+                        or getattr(args, "photos", False) or is_video_file(url)):
+                    raise
+                article_target = article_archive.classify_article_target(url, force_article=True)
+                if article_target is None:
+                    raise
+                if staging.discard_empty(stage, stage_id, log_writer.proof, created_media_dirs):
+                    jobs.record(stage=None, stage_identity=None)
+                    stage = None
+                else:
+                    transfers.protect([stage])
+                status("Source", "No video on this page; saving it as an article")
+                return download_article_target(args, article_target, setup_results, evidence, started)
             except (DouyinMediaUnavailable, DouyinDownloadInterrupted):
                 # A missing public response can still work with an already
                 # authorized session. Do not infer expiry or prompt for login.

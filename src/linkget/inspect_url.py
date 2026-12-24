@@ -8,32 +8,17 @@ import tempfile
 from urllib.parse import parse_qs, urlsplit
 
 if __package__:
-    from . import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, secure_store, toutiao, web_article, weixin_channels, x_article
+    from . import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, secure_store, toutiao, video_sites, web_article, weixin_channels, x_article
     from .agent_output import classify_error
     from .media import AUDIO, VIDEO, reference
     from .runtime import run_process
 else:
-    import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, secure_store, toutiao, web_article, weixin_channels, x_article
+    import accounts, audio as audio_mod, engines, links, preflight, quality, read_asr, rendered_page, secure_store, toutiao, video_sites, web_article, weixin_channels, x_article
     from agent_output import classify_error
     from media import AUDIO, VIDEO, reference
     from runtime import run_process
 
-SHORT_HOSTS = (
-    {"v.douyin.com", "vm.tiktok.com", "vt.tiktok.com", "t.cn", "b23.tv"}
-    | links.XHS_SHORT_HOSTS
-    | links.SOUNDCLOUD_SHORT_HOSTS
-)
 PUBLIC_ARTICLE_HOSTS = {"www.raspberrypi.com", "zhuanlan.zhihu.com"}
-
-
-def _is_short_url(url):
-    try:
-        parsed = urlsplit(url)
-    except ValueError:
-        return False
-    return parsed.hostname in SHORT_HOSTS or (
-        parsed.hostname in {"www.tiktok.com", "tiktok.com"} and parsed.path.startswith("/t/")
-    )
 
 
 def _weixin_channels_session_state():
@@ -75,6 +60,16 @@ def _required_tools(engine, domain, audio_mode):
     if domain == "youtube.com":
         required.append("deno")
     return list(dict.fromkeys(required))
+
+
+def _other_site(raw_url, host, article, no_network):
+    """Route a link outside the dedicated sites: to yt-dlp when it knows the page, else to an article."""
+    if host in links.FACEBOOK_HOSTS:
+        raw_url = links.canonical_post(raw_url) or (raw_url if no_network else links.normalize_link(raw_url))
+    url = web_article.validate_public_web_url(raw_url, resolve_dns=False)
+    if not article and video_sites.is_video_page(url):
+        return url, urlsplit(url).hostname.removeprefix("www."), "yt-dlp", None
+    return url, host or "Web", "web_article", host or None
 
 
 def _summarize_ytdlp_info(info, audio_only=False):
@@ -259,21 +254,24 @@ def inspect_target(
             site, engine, domain = "X Article", "x_article", "x.com"
         elif no_network:
             url = links.canonical_post(raw_url) or raw_url
-            if _is_short_url(url):
+            if links.is_short_link(url):
                 short_unresolved = True
                 site_guess = "SoundCloud" if parsed_raw.hostname in links.SOUNDCLOUD_SHORT_HOSTS else (
                     "Bilibili" if parsed_raw.hostname == "b23.tv" else
                     "Douyin" if parsed_raw.hostname == "v.douyin.com" else
                     "Weibo" if parsed_raw.hostname == "t.cn" else
+                    "Facebook" if parsed_raw.hostname in links.FACEBOOK_HOSTS else
                     "Xiaohongshu" if parsed_raw.hostname in links.XHS_SHORT_HOSTS else "TikTok"
                 )
                 domain_guess = {
                     "SoundCloud": "soundcloud.com", "Bilibili": "bilibili.com", "Douyin": "douyin.com",
                     "Weibo": "weibo.com", "Xiaohongshu": "xiaohongshu.com", "TikTok": "tiktok.com",
+                    "Facebook": "facebook.com",
                 }[site_guess]
                 engine_guess = {
                     "SoundCloud": "yt-dlp",
                     "Bilibili": "yt-dlp",
+                    "Facebook": "yt-dlp",
                     "TikTok": "gallery-dl",
                     "Douyin": "douyin",
                     "Xiaohongshu": "xiaohongshu",
@@ -283,8 +281,7 @@ def inspect_target(
             elif web_article.is_known_media_host(cand_host):
                 site, engine, domain = engines.route(url)
             else:
-                url = web_article.validate_public_web_url(raw_url, resolve_dns=False)
-                site, engine, domain = cand_host or "Web", "web_article", cand_host or None
+                url, site, engine, domain = _other_site(raw_url, cand_host, article, no_network)
         elif web_article.is_known_media_host(cand_host):
             url = links.normalize_link(raw_url)
             resolved_host = (urlsplit(url).hostname or "").lower().rstrip(".")
@@ -301,8 +298,7 @@ def inspect_target(
             else:
                 site, engine, domain = engines.route(url)
         else:
-            url = web_article.validate_public_web_url(raw_url, resolve_dns=False)
-            site, engine, domain = cand_host or "Web", "web_article", cand_host or None
+            url, site, engine, domain = _other_site(raw_url, cand_host, article, no_network)
         if photo_only and not short_unresolved:
             engines.check_photo_source(engine)
     except (OSError, ValueError, RuntimeError) as error:
@@ -387,10 +383,10 @@ def inspect_target(
         return payload
 
     command = [ytdlp, "--skip-download", "--dump-single-json", "--no-playlist", "--no-warnings"]
-    if video:
+    if video or domain is None:
         command.append("--ignore-config")
-        if domain is None:
-            command.extend(engines.GENERIC_VIDEO_OPTIONS)
+    if domain is None:
+        command.extend(engines.GENERIC_PAGE_OPTIONS if effective_audio else engines.GENERIC_VIDEO_OPTIONS)
     with tempfile.TemporaryDirectory(prefix="linkget-inspect-") as session_dir:
         cookie_file = Path(session_dir) / "cookies.txt"
         if supports_auth and browser != "none":
@@ -411,11 +407,14 @@ def inspect_target(
             stdout_text = ""
         stderr_text = (result.stderr or "").strip()
         messages = "\n".join(part for part in (stdout_text, stderr_text) if part)
-        if engines.needs_login(messages):
+        if engines.needs_login(messages) or domain is None and video_sites.NEEDS_ACCOUNT in messages:
             payload["login_required"] = True
             payload["probe_status"] = "login_required"
             payload["error"] = classify_error(engines.LoginRequired(f"{site}: authentication required"), phase="login")
             payload["ok"] = False
+            return payload
+        if domain is None and not (video or effective_audio) and video_sites.page_without_video(url, messages):
+            payload.update(engine="web_article", tools_required=[], tools_missing=[], supports_article_download=True)
             return payload
         payload["ok"] = False
         payload["probe_status"] = "failed"
@@ -434,6 +433,8 @@ def inspect_target(
         payload["error"] = classify_error(RuntimeError(f"{site} returned unreadable media information."))
         return payload
 
+    if domain is None:
+        info = engines.only_entry(info) or info
     if info.get("_type") in {"playlist", "multi_video"} or "entries" in info:
         payload["ok"] = False
         payload["supported"] = False
@@ -442,6 +443,8 @@ def inspect_target(
         return payload
 
     payload["probe_status"] = "probed_metadata"
+    if domain is None and not effective_audio and engines.sound_only(info):
+        effective_audio = payload["effective_audio_mode"] = payload["audio_only"] = True
     payload["metadata"] = _summarize_ytdlp_info(info, audio_only=effective_audio)
     if payload["metadata"].get("formats"):
         payload["formats"] = payload["metadata"]["formats"]

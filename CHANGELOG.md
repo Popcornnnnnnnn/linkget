@@ -23,6 +23,8 @@
 - Save a Bilibili video without signing in when `--quality` asks for a quality that is already available, such as 480p.
 - Save links that point straight to a video file, such as `https://example.org/clip.mp4`, without `--video`.
 - When YouTube asks to sign in, say so instead of reporting yt-dlp as missing.
+- Save videos from Facebook, TED, Twitch, Niconico and the other sites your yt-dlp knows without `--video`. Pages with sound only are saved as audio, and news stories stay articles. Facebook share links (`fb.watch`, `facebook.com/share/…`) work too.
+- Videos from these sites are saved as H.264 MP4 where possible, and other formats are converted, so Photos and QuickTime can open them.
 - The app no longer mistakes digits in a link for HTTP errors such as 401, 404 or 429.
 
 ## 0.5.1 (2026-12-22)

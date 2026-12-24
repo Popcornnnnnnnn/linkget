@@ -7,10 +7,10 @@ import re
 import sys
 
 if __package__:
-    from . import accounts, agent_output, engines, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime
+    from . import accounts, agent_output, engines, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime, video_sites
     from .version import VERSION
 else:
-    import accounts, agent_output, engines, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime
+    import accounts, agent_output, engines, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime, video_sites
     from version import VERSION
 
 DEFAULT_PROTOCOL = '2024-11-05'
@@ -35,7 +35,7 @@ TOOLS = [
             'type': 'object',
             'properties': {
                 'url_or_path': {'type': 'string', 'description': 'Supported media/article URL or existing local media file path'},
-                'save_as': {'type': 'string', 'enum': list(engines.SAVE_TYPES), 'description': 'Choose the output type. Video mode in MCP uses dedicated LinkGet video routes.'},
+                'save_as': {'type': 'string', 'enum': list(engines.SAVE_TYPES), 'description': 'Choose the output type. Video mode in MCP accepts sites LinkGet or yt-dlp knows.'},
                 'audio': {'type': 'boolean', 'default': False, 'description': 'Check effective audio download mode'},
                 'article': {'type': 'boolean', 'default': False, 'description': 'Inspect URL as an offline article archive'},
                 'no_network': {'type': 'boolean', 'default': False, 'description': 'Skip short-link expansion and remote metadata probe'},
@@ -52,7 +52,7 @@ TOOLS = [
             'type': 'object',
             'properties': {
                 'url': {'type': 'string', 'description': 'Single supported post, article, video, or music URL'},
-                'save_as': {'type': 'string', 'enum': list(engines.SAVE_TYPES), 'description': 'Choose the output type. Video mode in MCP uses dedicated LinkGet video routes.'},
+                'save_as': {'type': 'string', 'enum': list(engines.SAVE_TYPES), 'description': 'Choose the output type. Video mode in MCP accepts sites LinkGet or yt-dlp knows.'},
                 'folder': {'type': 'string', 'description': 'Explicit destination directory path (required in MCP mode)'},
                 'audio': {'type': 'boolean', 'default': False, 'description': 'Extract/download audio only'},
                 'audio_format': {'type': 'string', 'enum': ['mp3', 'm4a', 'flac', 'wav', 'opus'], 'description': 'Optional audio output format (implies audio)'},
@@ -231,7 +231,7 @@ TOOLS = [
                     'description': 'List of supported HTTP/HTTPS post, article, video, or music URLs (1 to 50)',
                 },
                 'folder': {'type': 'string', 'description': 'Explicit destination directory path (required in MCP mode)'},
-                'save_as': {'type': 'string', 'enum': list(engines.SAVE_TYPES), 'description': 'Choose the output type. Video mode in MCP uses dedicated LinkGet video routes.'},
+                'save_as': {'type': 'string', 'enum': list(engines.SAVE_TYPES), 'description': 'Choose the output type. Video mode in MCP accepts sites LinkGet or yt-dlp knows.'},
                 'audio': {'type': 'boolean', 'default': False, 'description': 'Extract/download audio only'},
                 'audio_format': {'type': 'string', 'enum': ['mp3', 'm4a', 'flac', 'wav', 'opus'], 'description': 'Optional audio output format (implies audio)'},
                 'article': {'type': 'boolean', 'default': False, 'description': 'Treat X post URLs as offline article archives'},
@@ -466,8 +466,8 @@ def _save_type_args(arguments, url):
             _, _, domain = engines.route_video(url, no_network=True)
         except ValueError as error:
             raise _RPCError(-32602, str(error)) from error
-        if domain is None:
-            raise _RPCError(-32602, 'Use the LinkGet CLI for video links outside dedicated LinkGet routes.')
+        if domain is None and not video_sites.is_video_page(url):
+            raise _RPCError(-32602, 'This page is not on a video site LinkGet knows. Use the LinkGet CLI to try it anyway.')
     return ['--as', mode] if mode else []
 
 
