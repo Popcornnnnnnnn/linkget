@@ -39,7 +39,7 @@ jobs:
         run: osacompile -o /tmp/linkget-import.scpt src/linkget/import.applescript
 
   raycast:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: raycast

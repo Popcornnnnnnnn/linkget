@@ -189,6 +189,9 @@ func (s *server) handlePanLoginQR(req rpcRequest) rpcResponse {
 			resp.Error = mapProviderErr("baidu", err)
 			return resp
 		}
+		s.baiduQRMu.Lock()
+		s.baiduQRSessions[sess.Sign] = prov
+		s.baiduQRMu.Unlock()
 		resp.Result = map[string]any{
 			"provider":   "baidu",
 			"session_id": sess.Sign,
@@ -289,13 +292,24 @@ func (s *server) handlePanLoginPoll(req rpcRequest) rpcResponse {
 		return resp
 	}
 	provName := normalizeCloudProvider(p.Provider)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	switch provName {
 	case "baidu":
-		prov := baidu.New(baidu.Config{BaseURL: p.BaseURL, PassportURL: p.PassportURL})
+		// Same visitor that asked for the code; a fresh one only if this process did not issue it.
+		s.baiduQRMu.Lock()
+		prov := s.baiduQRSessions[p.SessionID]
+		s.baiduQRMu.Unlock()
+		if prov == nil {
+			prov = baidu.New(baidu.Config{BaseURL: p.BaseURL, PassportURL: p.PassportURL})
+		}
 		res, err := prov.PollQR(ctx, baidu.QRSession{Sign: p.SessionID})
+		if err != nil || (res.Status != baidu.QRStatusWaiting && res.Status != baidu.QRStatusScanned) {
+			s.baiduQRMu.Lock()
+			delete(s.baiduQRSessions, p.SessionID)
+			s.baiduQRMu.Unlock()
+		}
 		if err != nil {
 			resp.Error = mapProviderErr("baidu", err)
 			return resp
