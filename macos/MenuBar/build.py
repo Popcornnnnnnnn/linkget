@@ -16,6 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parent.parent
+MINIMUM_MACOS = "13.0"
 sys.path.insert(0, str(REPO_ROOT / "src"))
 try:
     from linkget.version import VERSION
@@ -241,7 +242,13 @@ def build_bundle(
     if app_bundle.exists():
         raise ValueError(f"Output app bundle already exists (preserving it): {app_bundle}")
 
+    # `swift build` records the minimum macOS as the SDK. macOS then treats the app as an old one and draws
+    # small window buttons and old controls, so record the SDK that really built it.
+    sdk = subprocess.run(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"],
+                         capture_output=True, text=True, check=True).stdout.strip()
     swift_cmd = ["swift", "build", "-c", "release"]
+    for flag in ("-platform_version", "macos", MINIMUM_MACOS, sdk):
+        swift_cmd += ["-Xlinker", flag]
     if arch == "universal":
         swift_cmd.extend(["--arch", "arm64", "--arch", "x86_64"])
     elif arch in ("arm64", "x86_64"):
@@ -258,6 +265,11 @@ def build_bundle(
     binary_src = Path(bin_dir_proc.stdout.strip()) / "LinkGetMenuBar"
     if not binary_src.is_file():
         raise FileNotFoundError(f"Release binary not found after swift build: {binary_src}")
+
+    recorded = subprocess.run(["/usr/bin/xcrun", "vtool", "-show-build", str(binary_src)],
+                              capture_output=True, text=True, check=True).stdout
+    if f"sdk {sdk}" not in recorded:
+        raise RuntimeError(f"The app does not record SDK {sdk}:\n{recorded}")
 
     macos_dir = app_bundle / "Contents" / "MacOS"
     resources_dir = app_bundle / "Contents" / "Resources"
@@ -338,7 +350,7 @@ def build_bundle(
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": VERSION,
         "CFBundleVersion": str(sum(int(part) * scale for part, scale in zip(VERSION.split("."), (10000, 100, 1)))),
-        "LSMinimumSystemVersion": "13.0",
+        "LSMinimumSystemVersion": MINIMUM_MACOS,
         "LSUIElement": True,
         "NSHighResolutionCapable": True,
         **{key: english for key, (english, _) in USAGE_DESCRIPTIONS.items()},

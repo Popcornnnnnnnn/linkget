@@ -47,7 +47,7 @@ struct HomeView: View {
                         }
                         if model.inboxPicker == nil { library(sections, columns: columns) }
                     }
-                    .padding(.top, 10).padding(.bottom, 20)
+                    .padding(.top, 10).padding(.bottom, 20).padding(.horizontal, 14)
                     .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
                     .background {
                         Color.clear.contentShape(Rectangle()).onTapGesture {
@@ -58,6 +58,7 @@ struct HomeView: View {
                 }
                 .scrollIndicators(.never)
                 .mask { ScrollEdgeFade() }
+                .padding(.horizontal, -14) // Room for the shadows of the cards.
                 .mediaKeys(model: model, sections: sections.map { $0.items.map(\.id) },
                            selection: $model.selectedHistoryID,
                            columns: columns, path: model.selectedHistoryEntry?.outputPath, preview: $preview, scroll: scroll)

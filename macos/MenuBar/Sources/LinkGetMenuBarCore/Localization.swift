@@ -482,7 +482,7 @@ public enum L10n {
         .mcpGroupCloud: "网盘与磁力",
         .mcpGroupDiagnostics: "体检与排障",
 
-        .settingsLanguage: "界面语言",
+        .settingsLanguage: "语言 / Language",
         .langSystem: "跟随系统",
         .langZh: "简体中文",
         .langEn: "English",
@@ -699,7 +699,7 @@ public enum L10n {
         .mcpGroupCloud: "Cloud & Magnet",
         .mcpGroupDiagnostics: "Diagnostics & Setup",
 
-        .settingsLanguage: "Language",
+        .settingsLanguage: "Language / 语言",
         .langSystem: "System",
         .langZh: "简体中文",
         .langEn: "English",
