@@ -59,7 +59,7 @@ struct SettingsView: View {
 
     private func row<Control: View>(_ symbol: String, _ title: String, @ViewBuilder control: () -> Control) -> some View {
         HStack(spacing: 11) {
-            Image(systemName: symbol).frame(width: 20)
+            Image(systemName: symbol).symbolRenderingMode(.monochrome).frame(width: 20)
             Text(title).lineLimit(1)
             Spacer(minLength: 12)
             control()
@@ -105,8 +105,11 @@ struct SettingsView: View {
                 Spacer(minLength: 0)
             }.padding(.vertical, 6)
         }
-        // Problems first.
-        ForEach(model.accounts.filter { $0.state == .expired } + model.accounts.filter { $0.state != .expired }) { account in
+        // Problems first, then what works, then what can be added.
+        let rank = { (account: PlatformAccountStatus) in
+            account.state == .expired ? 0 : account.authKind == .noLoginNeeded ? 2 : account.state == .connected ? 1 : 3
+        }
+        ForEach((0...3).flatMap { group in model.accounts.filter { rank($0) == group } }) { account in
             accountRow(account)
                 .help(account.detail(lang: model.lang))
         }
@@ -115,10 +118,15 @@ struct SettingsView: View {
     @ViewBuilder private func accountRow(_ account: PlatformAccountStatus) -> some View {
         let name = account.displayName(lang: model.lang)
         if account.authKind == .noLoginNeeded {
-            row(account.symbolName, name) { Text(model.t(.accountNoSignInNeeded)).foregroundStyle(palette.textSecondary) }
+            row(account.symbolName, name) {
+                Text(model.t(.accountNoSignInNeeded)).foregroundStyle(palette.textSecondary)
+                ReadyMark()
+                // Keeps the check in line with the rows that have a menu.
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).hidden()
+            }
         } else if account.state == .connected {
             MenuRow(symbol: account.symbolName, title: name,
-                    value: [account.accountLabel, model.tr("已登录", "Signed In")].filter { !$0.isEmpty }.joined(separator: " · "), height: 34) {
+                    value: [account.accountLabel, model.tr("已登录", "Signed In")].filter { !$0.isEmpty }.joined(separator: " · "), ready: true, height: 34) {
                 Button(model.t(.reloginAction)) { signIn(account) }
                 Button(model.t(.disconnectAction), role: .destructive) { model.disconnectAccount(key: account.key) }
             }
@@ -128,10 +136,10 @@ struct SettingsView: View {
                     switch account.state {
                     case .expired: Text(model.tr("登录已过期", "Session expired")).foregroundStyle(palette.amberText)
                     case .needsSetup where !account.accountLabel.isEmpty: Text(account.accountLabel).foregroundStyle(palette.textSecondary)
-                    case .needsSetup: Text(model.t(.accountNeedsSetup)).foregroundStyle(palette.textSecondary)
-                    default: Text(model.tr("未登录", "Not signed in")).foregroundStyle(palette.textSecondary)
+                    default: EmptyView() // The button says it.
                     }
-                    Text(account.state == .expired ? model.t(.reloginAction) : signInLabel(account)).modifier(RowCapsule())
+                    Text(account.state == .expired ? model.t(.reloginAction) : signInLabel(account))
+                        .modifier(RowCapsule(minWidth: model.lang.isChinese ? 76 : 114))
                 }
             }.rowButton()
         }

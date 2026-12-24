@@ -11,6 +11,7 @@
 - Rows respond across their full width, and every control reacts to the pointer. Small icons have larger click areas.
 - AI Tools now copies a prompt instead of a config file. Send it to any AI agent and the agent connects LinkGet on its own.
 - Window buttons, switches and other system controls now have the size and look of the macOS version you use.
+- Accounts that work show a green check and come first, and the sign-in buttons line up.
 - The language setting is labeled in both English and Chinese, and the menus at the top of the screen follow it right away.
 - A failed task shows one button that starts the fix. Add Edit and Window menus, so ⌘C, ⌘V and ⌘A work in every text field.
 - Use a larger, solid LinkGet mark as the menu bar icon. A dot shows that a copied link is waiting.

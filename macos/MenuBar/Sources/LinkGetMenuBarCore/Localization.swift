@@ -162,7 +162,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case accountsSubtitle
     case accountConnected
     case accountExpired
-    case accountNeedsSetup
     case accountRefreshAll
     case weixinZeroF12Action
     case qrLoginAction
@@ -457,7 +456,6 @@ public enum L10n {
         .accountsSubtitle: "平台登录与云端备份",
         .accountConnected: "已连接",
         .accountExpired: "登录已过期",
-        .accountNeedsSetup: "待配置",
         .accountRefreshAll: "刷新状态",
         .weixinZeroF12Action: "微信扫码登录",
         .qrLoginAction: "扫码登录",
@@ -674,7 +672,6 @@ public enum L10n {
         .accountsSubtitle: "Platform sign-ins & cloud backup",
         .accountConnected: "Connected",
         .accountExpired: "Expired",
-        .accountNeedsSetup: "Setup Needed",
         .accountRefreshAll: "Refresh",
         .weixinZeroF12Action: "WeChat QR",
         .qrLoginAction: "QR Sign-In",

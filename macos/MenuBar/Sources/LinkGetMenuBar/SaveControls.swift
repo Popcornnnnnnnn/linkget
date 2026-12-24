@@ -48,16 +48,18 @@ struct MenuRow<Options: View>: View {
     let symbol: String
     let title: String
     let value: String
+    var ready = false
     var height: CGFloat = 32
     @ViewBuilder let options: Options
 
     var body: some View {
         Menu { options } label: {
             HStack(spacing: 11) {
-                Image(systemName: symbol).font(.system(size: 13)).frame(width: 20)
+                Image(systemName: symbol).font(.system(size: 13)).symbolRenderingMode(.monochrome).frame(width: 20)
                 Text(title).fixedSize()
                 Spacer(minLength: 12)
                 Text(value).foregroundStyle(palette.textSecondary).lineLimit(1).truncationMode(.middle)
+                if ready { ReadyMark() }
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(palette.textTertiary)
             }
@@ -65,6 +67,15 @@ struct MenuRow<Options: View>: View {
             .frame(maxWidth: .infinity, minHeight: height).menuArea(outset: 8)
         }
         .menuButton(title, value: value, shape: RoundedRectangle(cornerRadius: 10, style: .continuous), outset: 8)
+    }
+}
+
+/// Green check for an account that works.
+struct ReadyMark: View {
+    @Environment(\.lgPalette) private var palette
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(palette.green).accessibilityHidden(true)
     }
 }
 
@@ -81,12 +92,13 @@ struct RowButtonStyle: ButtonStyle {
 /// Looks like a button. In a row that is one button, it names what a click does.
 struct RowCapsule: ViewModifier {
     @Environment(\.lgPalette) private var palette
+    var minWidth: CGFloat?
 
     func body(content: Content) -> some View {
         content
             .font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
             .foregroundStyle(palette.textPrimary)
-            .padding(.horizontal, 12).frame(height: 26)
+            .padding(.horizontal, 12).frame(minWidth: minWidth, minHeight: 26, maxHeight: 26)
             .background(palette.elevated, in: Capsule())
     }
 }
