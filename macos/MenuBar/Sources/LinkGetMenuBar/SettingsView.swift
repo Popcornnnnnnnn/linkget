@@ -12,6 +12,7 @@ struct SettingsView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    DiagnosisSlot(model: model)
                     group(.accounts, "person.crop.circle", model.t(.navAccounts), status: { accountStatus }) { accounts }
                     group(.saving, "square.and.arrow.down", model.tr("保存", "Saving"), status: { EmptyView() }) { saving }
                     group(.general, "gearshape", model.t(.general), status: { EmptyView() }) { general }
@@ -45,12 +46,14 @@ struct SettingsView: View {
         @ViewBuilder status: () -> Status, @ViewBuilder content: () -> Content
     ) -> some View {
         let isOpen = open.contains(id)
-        return VStack(spacing: 4) {
+        return VStack(spacing: 0) {
             GroupBar(symbol: symbol, title: title, expanded: isOpen, action: {
                 withAnimation(.easeOut(duration: 0.16)) { if isOpen { open.remove(id) } else { open.insert(id) } }
             }, trailing: status)
             if isOpen { VStack(spacing: 0) { content() }.padding(.horizontal, 14).padding(.bottom, 8) }
-        }.id(id)
+        }
+        .raised(18)
+        .id(id)
     }
 
     private func row<Control: View>(_ symbol: String, _ title: String, @ViewBuilder control: () -> Control) -> some View {
@@ -90,7 +93,6 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var accounts: some View {
-        DiagnosisSlot(model: model).padding(.vertical, 6)
         if let banner = model.authActivityBanner {
             HStack(spacing: 11) {
                 ProgressView().controlSize(.small).frame(width: 20)

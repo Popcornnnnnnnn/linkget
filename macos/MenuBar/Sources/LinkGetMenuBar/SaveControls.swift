@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 // Controls shared by the menu bar panel and the main window.
 
-/// Raised group header. With an action it opens and closes its group.
+/// Header row of a group card. With an action it opens and closes its group.
 struct GroupBar<Trailing: View>: View {
     @Environment(\.lgPalette) private var palette
     let symbol: String
@@ -37,7 +37,6 @@ struct GroupBar<Trailing: View>: View {
         .foregroundStyle(palette.textPrimary)
         .padding(.leading, 14).padding(.trailing, 14)
         .frame(height: 42)
-        .raised(17)
     }
 }
 
@@ -365,7 +364,7 @@ struct JobList: View {
         let active = model.state.activeTaskCount
         let failed = jobs.filter { $0.status == .failed }.count
         if !jobs.isEmpty {
-            VStack(spacing: 6) {
+            VStack(spacing: 0) {
                 GroupBar(symbol: active > 0 ? "arrow.down.circle" : failed > 0 ? "exclamationmark.circle" : "checkmark.circle",
                          title: active > 0 ? model.tr("正在保存", "Saving")
                              : failed > 0 ? model.tr("没有保存成功", "Not Saved") : model.tr("已保存", "Saved")) {
@@ -382,8 +381,9 @@ struct JobList: View {
                         Button(model.tr("还有 \(jobs.count - limit) 个", "\(jobs.count - limit) more")) { model.openWorkspace(section: .inbox) }
                             .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.textSecondary).padding(.vertical, 6)
                     }
-                }.padding(.horizontal, 14)
+                }.padding(.horizontal, 14).padding(.bottom, 6)
             }
+            .raised(18)
         }
     }
 }
