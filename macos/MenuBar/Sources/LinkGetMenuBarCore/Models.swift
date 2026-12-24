@@ -885,7 +885,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
 
     /// The account that opens this link, if LinkGet can sign in to its site.
     public static func key(forURL raw: String) -> String? {
-        guard let host = URLComponents(string: raw)?.host?.lowercased() else { return nil }
+        guard let host = URLComponents(string: raw.contains("://") ? raw : "https://" + raw)?.host?.lowercased() else { return nil }
         let hosts = [
             "instagram": ["instagram.com"], "x": ["x.com", "twitter.com"], "youtube": ["youtube.com", "youtu.be"],
             "xiaohongshu": ["xiaohongshu.com", "xhslink.com", "xhslink.cn"], "douyin": ["douyin.com", "iesdouyin.com"],

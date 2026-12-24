@@ -271,7 +271,7 @@ def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=Fal
     if info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming", "post_live"}:
         raise ValueError(f"Live or upcoming {site} streams are not supported. Try the processed replay after it ends.")
     if domain is None and not audio_only and sound_only(info):
-        if any(item.get("vcodec") not in {None, "none"} for item in info.get("formats") or []):
+        if any(item.get("vcodec") != "none" and (item.get("vcodec") or item.get("height") or item.get("width")) for item in info.get("formats") or []):
             raise RuntimeError("No video on this page fits the chosen quality. Choose another quality.")
         raise video_sites.AudioOnlySource("This link has sound only. Use --audio to save it.")
     codecs = [str(item.get("vcodec") or "") for item in info.get("requested_formats") or [info]]

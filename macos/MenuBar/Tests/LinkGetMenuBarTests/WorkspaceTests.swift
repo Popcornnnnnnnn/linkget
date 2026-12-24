@@ -193,6 +193,14 @@ final class WorkspaceTests: XCTestCase {
         func fix(_ url: String) -> DiagnosisFixAction { ErrorDiagnoser.diagnose(rawError: "Login required. Use --cookies-from-browser", url: url, lang: .en).fixAction }
         XCTAssertEqual(fix("https://tube.example/a"), .openOriginal)
         XCTAssertEqual(fix("https://t.cn/a"), .openAccounts)
+        XCTAssertEqual(fix("t.me/example"), .openAccounts)
+        // Commands run with --json report the reason on stdout.
+        let output = Data(#"{"ok": false, "error": {"category": "login_required", "message": "Quark authentication required"}}"#.utf8)
+        let message = JSONParsers.failureMessage(stdout: output, stderr: "", fallback: "Exited with code 1")
+        XCTAssertEqual(message, "Quark authentication required")
+        XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: message, url: "https://pan.quark.cn/s/a", lang: .en).fixAction, .openAccounts)
+        XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: "pikpak: OAuth authorization required for this file", url: "https://mypikpak.com/s/a", lang: .en).fixAction, .openAccounts)
+        XCTAssertEqual(JSONParsers.failureMessage(stdout: Data("  Source  X".utf8), stderr: "boom", fallback: ""), "boom")
     }
 
     func testAudioAndArticlesNeverGoToPhotos() throws {

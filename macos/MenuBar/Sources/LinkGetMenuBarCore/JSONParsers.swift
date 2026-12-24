@@ -651,6 +651,13 @@ public enum JSONParsers {
     }
 
     /// Only a sign-in the site itself confirmed counts as connected.
+    /// The reason a `--json` command printed to stdout, or what it wrote to stderr.
+    public static func failureMessage(stdout: Data, stderr: String, fallback: String) -> String {
+        let payload = (try? jsonObject(with: stdout)) as? [String: Any]
+        let error = (payload?["error"] as? [String: Any])?["message"] ?? payload?["error"]
+        return [stringValue(error), stderr].first { !$0.isEmpty } ?? fallback
+    }
+
     public static func browserSignInOutcome(_ data: Data, exitCode: Int32) -> BrowserSignInOutcome {
         let payload = (try? jsonObject(with: data)) as? [String: Any] ?? [:]
         let state = stringValue(payload["account_state"])

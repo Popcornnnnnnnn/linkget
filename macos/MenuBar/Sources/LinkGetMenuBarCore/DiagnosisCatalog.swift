@@ -224,7 +224,7 @@ public enum ErrorDiagnoser {
         if lower.contains("browser") && (lower.contains("not found") || lower.contains("cdp") || lower.contains("permission")) {
             return card(for: "browser_not_found_or_permission", lang: lang)
         }
-        if hasStatus(401) || hasStatus(403) || lower.contains("login required") || lower.contains("sign in") || lower.contains("cookie") {
+        if hasStatus(401) || hasStatus(403) || lower.contains("login required") || lower.contains("authentication required") || lower.contains("authorization required") || lower.contains("sign in") || lower.contains("cookie") {
             return card(for: signIn, lang: lang)
         }
         if hasStatus(404) || lower.contains("deleted") || lower.contains("private video") || lower.contains("unavailable") {

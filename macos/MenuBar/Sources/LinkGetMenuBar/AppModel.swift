@@ -817,7 +817,7 @@ final class AppModel: ObservableObject {
                     )
                     await self.refreshHistory()
                 } else {
-                    let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                    let message = result.failureMessage("Exited with code \(result.exitCode)")
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: targetRaw, lang: self.lang)
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
                 }
@@ -928,7 +928,7 @@ final class AppModel: ObservableObject {
                                                   interruptOnCancel: true)
                 guard !Task.isCancelled else { return }
                 guard result.exitCode == 0 else {
-                    let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                    let message = result.failureMessage("Exited with code \(result.exitCode)")
                     cloudDiagnosis = ErrorDiagnoser.diagnose(rawError: message, url: target, lang: lang)
                     if picker == .pan { handlePotentialSessionExpiry(rawError: message, url: target) }
                     return
@@ -1141,7 +1141,7 @@ final class AppModel: ObservableObject {
                     )
                     await self.refreshHistory()
                 } else {
-                    let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                    let message = result.failureMessage("Exited with code \(result.exitCode)")
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: url, lang: self.lang)
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
                     self.handlePotentialSessionExpiry(rawError: message, url: url)
@@ -1424,7 +1424,7 @@ final class AppModel: ObservableObject {
                 statusBanner = t(.accountConnected)
                 retryPendingTask(for: "pikpak")
             } else {
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: "https://mypikpak.com", lang: lang)
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.failureMessage(""), url: "https://mypikpak.com", lang: lang)
             }
         } catch {
             statusBanner = LinkDetector.redactSensitive(error.localizedDescription)
@@ -1770,7 +1770,7 @@ final class AppModel: ObservableObject {
                     }
                     await self.refreshAccountsStatus()
                 } else {
-                    self.statusBanner = LinkDetector.redactSensitive(result.stderr.isEmpty ? "Sign out failed" : result.stderr)
+                    self.statusBanner = LinkDetector.redactSensitive(result.failureMessage("Sign out failed"))
                 }
             } catch {
                 self.statusBanner = LinkDetector.redactSensitive(error.localizedDescription)
@@ -1796,7 +1796,7 @@ final class AppModel: ObservableObject {
                     // Seamlessly transition from Step 1 (API credentials) into Step 2 (Telegram QR login)
                     startQRLogin(for: "telegram")
                 } else {
-                    tgWizardError = LinkDetector.redactSensitive(result.stderr.isEmpty ? "Failed to save Telegram API credentials." : result.stderr)
+                    tgWizardError = LinkDetector.redactSensitive(result.failureMessage("Failed to save Telegram API credentials."))
                 }
             } else {
                 tgWizardError = lang.isChinese ? "未检测到 LinkGet 下载引擎，请先前往「设置」检查环境。" : "LinkGet CLI engine not found. Check Settings first."
@@ -1908,6 +1908,7 @@ final class AppModel: ObservableObject {
                     self.gdriveAuthError = nil
                     self.updateAccount(key: "gdrive", state: .connected, label: "Google Drive")
                     await self.refreshAccountsStatus()
+                    self.retryPendingTask(for: "gdrive")
                 } else {
                     let combined = "\(String(data: loginRes.stdout, encoding: .utf8) ?? "") \(loginRes.stderr)"
                     if combined.localizedCaseInsensitiveContains("access_denied") {

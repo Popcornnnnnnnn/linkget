@@ -6,6 +6,10 @@ struct CLIExecutionResult: Sendable {
     let exitCode: Int32
     let stdout: Data
     let stderr: String
+
+    func failureMessage(_ fallback: String) -> String {
+        JSONParsers.failureMessage(stdout: stdout, stderr: stderr, fallback: fallback)
+    }
 }
 
 enum CLIRunnerError: Error, LocalizedError {

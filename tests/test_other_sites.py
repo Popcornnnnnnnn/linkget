@@ -260,10 +260,11 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(self.download[self.download.index("--merge-output-format") + 1], container)
 
     def test_sound_only_is_not_guessed_when_a_video_exists(self):
-        code, text = self.save([{"id": "42", "vcodec": "none", "ext": "m4a", "formats": [{"vcodec": "none"}, {"vcodec": "avc1"}]}],
-                               "--quality", "480p")
-        self.assertEqual(code, 1)
-        self.assertIn("another quality", text)
+        for video in ({"vcodec": "avc1"}, {"width": 1920, "height": 1080, "ext": "mp4"}):
+            code, text = self.save([{"id": "42", "vcodec": "none", "ext": "m4a", "formats": [{"vcodec": "none"}, video]}],
+                                   "--quality", "480p")
+            self.assertEqual(code, 1)
+            self.assertIn("another quality", text)
         self.assertTrue(self.probes[0][self.probes[0].index("-f") + 1].endswith("/b[height<=?480]/ba"))
 
     def test_a_private_address_is_refused_before_ytdlp_runs(self):
