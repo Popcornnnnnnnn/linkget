@@ -109,21 +109,21 @@ struct SettingsView: View {
         Text(model.tr("大多数公开链接不用登录，直接粘贴就能存。", "Most public links need no sign-in. Just paste them."))
             .foregroundStyle(palette.textSecondary).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2).padding(.bottom, 6)
-        // Problems first, then what works, then what can be added.
-        let rank = { (account: PlatformAccountStatus) in
-            account.state == .expired ? 0 : account.authKind == .noLoginNeeded ? 2 : account.state == .connected ? 1
-                : account.authKind == .browserSignIn ? 4 : 3
-        }
-        ForEach((0...3).flatMap { group in model.accounts.filter { rank($0) == group } }) { account in
+        let page = PlatformAccountStatus.accountsPage(model.accounts)
+        ForEach(page.rows) { account in
             accountRow(account)
                 .help(account.detail(lang: model.lang))
         }
-        let others = model.accounts.filter { rank($0) == 4 }
-        if !others.isEmpty {
+        if !page.others.isEmpty {
+            let names = page.others.prefix(2).map { $0.displayName(lang: model.lang) }
             MenuRow(symbol: "plus.circle", title: model.tr("登录其他网站", "Sign In to Another Site"),
-                    value: model.tr("Instagram、小红书等", "Instagram, X and more"), height: 34) {
-                ForEach(others) { account in
-                    Button(account.displayName(lang: model.lang)) { model.signIn(account) }
+                    value: model.tr(names.joined(separator: "、") + "等", names.joined(separator: ", ") + " and more"), height: 34) {
+                ForEach(page.others) { account in
+                    if account.authKind == .noLoginNeeded {
+                        Text(account.displayName(lang: model.lang) + " · " + model.t(.accountNoSignInNeeded))
+                    } else {
+                        Button(account.displayName(lang: model.lang)) { model.signIn(account) }
+                    }
                 }
             }
         }
@@ -131,14 +131,7 @@ struct SettingsView: View {
 
     @ViewBuilder private func accountRow(_ account: PlatformAccountStatus) -> some View {
         let name = account.displayName(lang: model.lang)
-        if account.authKind == .noLoginNeeded {
-            row(account.symbolName, name) {
-                ReadyMark()
-                // Keeps the check in line with the rows that have a menu.
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).hidden()
-            }
-            .accessibilityElement(children: .combine).accessibilityValue(model.t(.accountNoSignInNeeded))
-        } else if account.state == .connected {
+        if account.state == .connected {
             MenuRow(symbol: account.symbolName, title: name,
                     value: [account.accountLabel, model.tr("已登录", "Signed In")].filter { !$0.isEmpty }.joined(separator: " · "), ready: true, height: 34) {
                 // Details stay in here; the row itself only shows the check.
