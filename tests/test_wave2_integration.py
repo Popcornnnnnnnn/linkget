@@ -1403,6 +1403,42 @@ class Wave2IntegrationTests(unittest.TestCase):
         accounts.record_check(path, earlier, None)
         self.assertEqual(accounts.rejected_state(path), "expired")
 
+    def test_signing_in_or_out_during_a_check_wins(self):
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        name = commands_wave2.onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME
+        channels = commands_wave2.onboarding_guide.weixin_channels
+        with patch.object(secure_store, "SecretStore", return_value=store):
+            commands_pan._save_provider_creds("pan123", {"access_token": "new"})
+            self.assertFalse(commands_pan._mark_provider_session_expired("pan123", "late", checked={"access_token": "old"}))
+            self.assertEqual(self._state("pan123"), (True, "saved"))
+            self.assertTrue(commands_pan._mark_provider_session_expired("pan123", "now", checked={"access_token": "new"}))
+            self.assertEqual(self._state("pan123"), (False, "expired"))
+
+            store.save_secret(name, b'{"hy_token": "member"}')
+            def sign_out(_cookies):
+                store.delete_secret(name)
+                return "valid"
+            with patch.object(channels, "check_yuanbao_account", side_effect=sign_out):
+                self.assertEqual(self._state("weixin", verify=True), (False, "missing"))
+
+            store.save_secret("weibo_cookies", b"x")
+            commands_wave2.logout_auth_platform("weibo")
+            self.assertEqual(self._state("weibo"), (False, "missing"))
+
+    def test_setup_reports_the_copy_that_downloads_use(self):
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        plain = accounts.path_for("bilibili.com")
+        plain.parent.mkdir(parents=True)
+        plain.write_text("x")
+        def ready():
+            return commands_wave2.onboarding_guide.detect_environment(
+                secret_store=store, env={}, pan_binary_path=self.root / "none")["accounts"]["bilibili"]["ready"]
+        self.assertTrue(ready())
+        secret = store.save_secret("bilibili.com", b"x")
+        self.assertTrue(ready())
+        accounts.record_check(secret, secret.stat().st_mtime_ns, "expired")
+        self.assertFalse(ready())
+
     def test_a_denied_keychain_is_asked_once(self):
         store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
         for name in ("pan_baidu", "pan_quark", "weixin_yuanbao_hy_token", "bilibili.com"):

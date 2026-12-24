@@ -1792,12 +1792,11 @@ def detect_environment(
         probe_fn=pan_builtin_probe_fn,
         env=env_map,
     )
-    bili_cookie_exists = False
-    try:
-        bili_cookie = accounts.path_for("bilibili.com")
-        bili_cookie_exists = bili_cookie.is_file() and accounts.rejected_state(bili_cookie) is None
-    except Exception:
-        bili_cookie_exists = False
+    # The first saved copy is the one downloads use, so only that one counts.
+    bili_session = next(
+        (store.root_dir / f"{name}.lgk" for name in accounts._secret_candidates("bilibili.com") if name in stored_secrets),
+        accounts.path_for("bilibili.com"),
+    )
 
     menubar_target = Path(menubar_app_path) if menubar_app_path is not None else _installed_app()
     gdrive_token_file = accounts.directory().parent / "gdrive" / "token.json"
@@ -1811,7 +1810,7 @@ def detect_environment(
             "quick_command": SETUP_GUIDES["weixin"].quick_command,
         },
         "bilibili": {
-            "ready": usable_secret("bilibili") or usable_secret("bilibili.com") or bili_cookie_exists,
+            "ready": bili_session.is_file() and accounts.rejected_state(bili_session) is None,
             "quick_command": SETUP_GUIDES["bilibili"].quick_command,
         },
         "telegram": {
@@ -1822,8 +1821,8 @@ def detect_environment(
         },
         "gdrive": {
             "ready": (
-                usable_secret(GDRIVE_TOKEN_SECRET_NAME)
-                or (gdrive_token_file.is_file() and accounts.rejected_state(gdrive_token_file) is None)
+                (usable_secret(GDRIVE_TOKEN_SECRET_NAME) if GDRIVE_TOKEN_SECRET_NAME in stored_secrets
+                 else gdrive_token_file.is_file() and accounts.rejected_state(gdrive_token_file) is None)
                 or bool(str(env_map.get("LINKGET_GDRIVE_ACCESS_TOKEN") or "").strip())
             ),
             "client_configured": bool(prefs.get("gdrive_client_secret")),

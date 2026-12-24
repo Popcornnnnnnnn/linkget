@@ -1701,12 +1701,12 @@ def _verify_pan_provider_live(prov_id: str, creds: dict) -> tuple[bool, str]:
         acct = dict(res.get("account") or {})
         label = str(acct.get("username") or acct.get("nickname") or acct.get("account_id") or "").strip()
         if res.get("authenticated") is False:
-            commands_pan._mark_provider_session_expired(prov_id, "session rejected by provider")
+            commands_pan._mark_provider_session_expired(prov_id, "session rejected by provider", checked=creds)
             return True, ""
         return False, label
     except pan_client.PanEngineError as exc:
         if commands_pan._is_auth_expired_error(exc):
-            commands_pan._mark_provider_session_expired(prov_id, str(exc))
+            commands_pan._mark_provider_session_expired(prov_id, str(exc), checked=creds)
             return True, ""
         return False, ""
     except (OSError, RuntimeError, ValueError):
@@ -1823,6 +1823,11 @@ def collect_auth_status(*, verify: bool = False) -> dict:
             if path is not None and domain not in blocked:
                 checks[path] = lambda domain=domain: accounts.status(domain, secret_store=store).state
         _verify_sessions(store, checks)
+        try:
+            # Someone may have signed out while the sites were asked.
+            stored_secrets = set(store.list_secrets())
+        except Exception:
+            pass
 
     # 1. WeChat Channels (Yuanbao)
     wx_secret = onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME in stored_secrets
@@ -2082,7 +2087,7 @@ def logout_auth_platform(platform: str) -> dict:
     secret_keys: list[str] = list(_AUTH_LOGOUT_SECRET_KEYS.get(norm, ()))
     if norm in accounts.SITES:
         domain = accounts.SITES[norm]
-        for candidate in (norm, domain):
+        for candidate in accounts._secret_candidates(domain):
             if candidate not in secret_keys:
                 secret_keys.append(candidate)
 

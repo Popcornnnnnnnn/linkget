@@ -170,10 +170,17 @@ def _save_provider_creds(provider: str, updates: dict[str, Any]) -> str:
     return name
 
 
-def _mark_provider_session_expired(provider: str, reason: str = "") -> bool:
-    """Mark an existing saved provider credential blob as expired without deleting it."""
+def _mark_provider_session_expired(provider: str, reason: str = "", *, checked: dict[str, Any] | None = None) -> bool:
+    """Mark saved provider credentials as expired without deleting them.
+
+    With `checked`, does nothing if a new sign-in replaced those credentials meanwhile.
+    """
     existing = _load_provider_creds(provider)
     if not existing:
+        return False
+    if checked is not None and any(
+        existing.get(field) != checked.get(field) for field in ("cookie", "bduss", "access_token")
+    ):
         return False
     updated = dict(existing)
     updated["session_expired"] = True
@@ -840,7 +847,7 @@ def _handle_pan_ls_or_search(args, *, is_search: bool) -> int:
                 cmd_name = "pan ls"
     except pan_client.PanEngineError as exc:
         if provider and creds and _is_auth_expired_error(exc):
-            _mark_provider_session_expired(provider, str(exc))
+            _mark_provider_session_expired(provider, str(exc), checked=creds)
         raise
 
     if is_search:
@@ -895,7 +902,7 @@ def _handle_pan_get(args) -> int:
             )
     except pan_client.PanEngineError as exc:
         if provider and creds and _is_auth_expired_error(exc):
-            _mark_provider_session_expired(provider, str(exc))
+            _mark_provider_session_expired(provider, str(exc), checked=creds)
         raise
     downloaded = list(res.get("downloaded") or [])
     payload = {

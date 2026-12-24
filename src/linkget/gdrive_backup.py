@@ -439,8 +439,8 @@ def _token_request(
             error.close()
         except Exception:
             pass
-        rejected = isinstance(reason, str) and reason in {"invalid_grant", "invalid_client", "unauthorized_client", "deleted_client"}
-        raise (GDriveSignInRequired if rejected else GDriveAuthError)(
+        # Other codes are about the OAuth client file, which a new sign-in does not fix.
+        raise (GDriveSignInRequired if reason == "invalid_grant" else GDriveAuthError)(
             f"Google OAuth token request failed with HTTP {code} at {safe_url}."
         ) from None
     except (URLError, HTTPException, TimeoutError, OSError) as error:
