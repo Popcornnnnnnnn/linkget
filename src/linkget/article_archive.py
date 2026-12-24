@@ -17,10 +17,10 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 
 if __package__:
-    from . import links, read_store, rendered_page, toutiao, web_article, weixin_channels, x_article
+    from . import links, read_store, rendered_page, toutiao, video_sites, web_article, weixin_channels, x_article
     from .media import reference
 else:
-    import links, read_store, rendered_page, toutiao, web_article, weixin_channels, x_article
+    import links, read_store, rendered_page, toutiao, video_sites, web_article, weixin_channels, x_article
     from media import reference
 
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
@@ -139,6 +139,8 @@ def classify_article_target(raw_input, *, force_article=False):
         return None
 
     canon = web_article.validate_public_web_url(candidate, resolve_dns=False)
+    if not force_article and (links.is_short_link(canon) or video_sites.is_video_page(canon)):
+        return None
     return {
         'kind': 'web_article',
         'url': canon,

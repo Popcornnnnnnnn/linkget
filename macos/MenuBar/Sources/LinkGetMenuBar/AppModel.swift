@@ -205,7 +205,8 @@ final class AppModel: ObservableObject {
     @Published private var pickerTask: Task<Void, Never>?
     var isInboxBusy: Bool { isBusy || pickerTask != nil }
     private var lastCLIPathOverride: String = ""
-    private var pendingAuthRetryTaskID: String?
+    /// A failed task to run again once its own site is signed in.
+    private var pendingAuthRetry: (taskID: String, account: String)?
     private var isSeedingSample: Bool = false
     let isHeadlessCapture: Bool
 
@@ -502,6 +503,7 @@ final class AppModel: ObservableObject {
 
     func setLaunchAtLogin(_ enabled: Bool) {
         state.settings.launchAtLogin = enabled
+        guard !isHeadlessCapture else { return }
         _ = LaunchAtLoginService.setEnabled(enabled)
         saveSettings()
     }
@@ -709,7 +711,7 @@ final class AppModel: ObservableObject {
         }
 
         let bound = isInspectBoundToCurrentURL
-        let destLabel = effectiveOptions.destination == .photos
+        let destLabel = effectiveOptions.savesToPhotos
             ? t(.destPhotos)
             : (effectiveOptions.folderPath.isEmpty ? "~/Downloads" : (effectiveOptions.folderPath as NSString).lastPathComponent)
 
@@ -778,6 +780,7 @@ final class AppModel: ObservableObject {
             destinationLabel: destLabel,
             scopeSummary: scopeSummary,
             proxyOverride: effectiveOptions.proxy,
+            otherFolder: effectiveOptions.otherFolder,
             thumbnailURL: bound ? inspectSummary?.thumbnailURL : nil
         )
         // The queued task keeps the link and its options for retry.
@@ -793,7 +796,8 @@ final class AppModel: ObservableObject {
                     executable: executable,
                     arguments: arguments,
                     taskID: taskItem.id,
-                    proxyOverride: effectiveOptions.proxy
+                    proxyOverride: effectiveOptions.proxy,
+                    otherFolder: taskItem.otherFolder
                 ) { [weak self] line in
                     if let update = JSONParsers.parseProgressLine(line) {
                         Task { @MainActor [weak self] in
@@ -804,7 +808,7 @@ final class AppModel: ObservableObject {
                 guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 if result.exitCode == 0 {
                     let title = taskItem.title == taskItem.url ? JSONParsers.completedTitle(result.stdout) : nil
-                    self.state.completeTask(taskID: taskItem.id, title: title)
+                    self.state.completeTask(taskID: taskItem.id, title: title, folder: JSONParsers.completedFolder(result.stdout))
                     Notifier.notify(
                         title: "LinkGet",
                         body: title ?? taskItem.title,
@@ -814,7 +818,7 @@ final class AppModel: ObservableObject {
                     )
                     await self.refreshHistory()
                 } else {
-                    let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                    let message = result.failureMessage("Exited with code \(result.exitCode)")
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: targetRaw, lang: self.lang)
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
                 }
@@ -837,24 +841,29 @@ final class AppModel: ObservableObject {
         case .openProxySettings:
             openSettings(.general)
         case .loginWeixin:
-            pendingAuthRetryTaskID = linkedTaskID
+            retryAfterSignIn(linkedTaskID, "weixin")
             openWorkspace()
-            Task { await triggerWeixinZeroF12Login() }
+            Task { await signInWithBrowser("weixin") }
         case .loginBilibiliQR:
-            pendingAuthRetryTaskID = linkedTaskID
+            retryAfterSignIn(linkedTaskID, "bilibili")
             openWorkspace()
             startQRLogin(for: "bilibili")
         case .openTelegramWizard:
-            pendingAuthRetryTaskID = linkedTaskID
+            retryAfterSignIn(linkedTaskID, "telegram")
             openWorkspace()
             activeSheet = .telegramWizard
         case .openGDriveWizard:
-            pendingAuthRetryTaskID = linkedTaskID
+            retryAfterSignIn(linkedTaskID, "gdrive")
             openWorkspace()
             activeSheet = .gdriveWizard
         case .openAccounts:
-            pendingAuthRetryTaskID = linkedTaskID
             openSettings(.accounts)
+            let link = state.tasks.first { $0.id == linkedTaskID }?.url ?? ""
+            if let key = PlatformAccountStatus.key(forURL: LinkDetector.detect(in: link)?.url ?? link),
+               let account = accounts.first(where: { $0.key == key }) {
+                retryAfterSignIn(linkedTaskID, key)
+                signIn(account)
+            }
         case .runDoctor:
             openSettings(.doctor)
             Task { await runDoctor() }
@@ -920,7 +929,7 @@ final class AppModel: ObservableObject {
                                                   interruptOnCancel: true)
                 guard !Task.isCancelled else { return }
                 guard result.exitCode == 0 else {
-                    let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                    let message = result.failureMessage("Exited with code \(result.exitCode)")
                     cloudDiagnosis = ErrorDiagnoser.diagnose(rawError: message, url: target, lang: lang)
                     if picker == .pan { handlePotentialSessionExpiry(rawError: message, url: target) }
                     return
@@ -1076,6 +1085,7 @@ final class AppModel: ObservableObject {
         destinationLabel: String = "",
         scopeSummary: String = "",
         proxyOverride: String? = nil,
+        otherFolder: String = "",
         thumbnailURL: String? = nil
     ) -> Bool {
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
@@ -1094,6 +1104,7 @@ final class AppModel: ObservableObject {
             destinationLabel: destinationLabel,
             scopeSummary: scopeSummary,
             proxyOverride: effectiveProxy,
+            otherFolder: otherFolder.isEmpty ? options.otherFolder : otherFolder,
             thumbnailURL: thumbnailURL
         )
         activeDiagnosis = nil
@@ -1108,7 +1119,8 @@ final class AppModel: ObservableObject {
                     executable: executable,
                     arguments: arguments,
                     taskID: taskItem.id,
-                    proxyOverride: effectiveProxy
+                    proxyOverride: effectiveProxy,
+                    otherFolder: taskItem.otherFolder
                 ) { [weak self] line in
                     if let update = JSONParsers.parseProgressLine(line) {
                         Task { @MainActor [weak self] in
@@ -1119,7 +1131,8 @@ final class AppModel: ObservableObject {
                 guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
                 if result.exitCode == 0 {
                     let title = taskItem.title == taskItem.url ? JSONParsers.completedTitle(result.stdout) : nil
-                    self.state.completeTask(taskID: taskItem.id, outputPath: JSONParsers.completedFilePath(result.stdout), title: title)
+                    self.state.completeTask(taskID: taskItem.id, outputPath: JSONParsers.completedFilePath(result.stdout), title: title,
+                                            folder: JSONParsers.completedFolder(result.stdout))
                     Notifier.notify(
                         title: "LinkGet",
                         body: title ?? taskItem.title,
@@ -1129,7 +1142,7 @@ final class AppModel: ObservableObject {
                     )
                     await self.refreshHistory()
                 } else {
-                    let message = result.stderr.isEmpty ? "Exited with code \(result.exitCode)" : result.stderr
+                    let message = result.failureMessage("Exited with code \(result.exitCode)")
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: url, lang: self.lang)
                     self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
                     self.handlePotentialSessionExpiry(rawError: message, url: url)
@@ -1332,33 +1345,56 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func triggerWeixinZeroF12Login() async {
+    func signIn(_ account: PlatformAccountStatus) {
+        switch account.authKind {
+        case .weixinZeroF12, .browserSignIn: Task { await signInWithBrowser(account.key) }
+        case .qrLogin: startQRLogin(for: account.key)
+        case .accountSignIn: Task { await startPikPakAccountSignIn() }
+        case .telegramDual:
+            if telegramAPIConfigured { startQRLogin(for: "telegram") } else { activeSheet = .telegramWizard }
+        case .gdriveWizard: activeSheet = .gdriveWizard
+        case .noLoginNeeded: break
+        }
+    }
+
+    func signInWithBrowser(_ key: String) async {
+        guard authActivityBanner == nil else { return }
+        let weixin = key == "weixin"
+        let name = accounts.first { $0.key == key }?.displayName(lang: lang) ?? key
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             return
         }
         isBusy = true
-        authActivityBanner = lang.isChinese
-            ? "请在打开的窗口里用微信扫码。没看到二维码就点右上角「登录」，登录成功后窗口会自动关闭…"
-            : "Scan the QR code with WeChat in the window that opens. No QR code? Click Log In at the top right. The window closes on its own after you sign in…"
+        authActivityBanner = weixin
+            ? tr("请在打开的窗口里用微信扫码。没看到二维码就点右上角「登录」，登录成功后窗口会自动关闭…",
+                 "Scan the QR code with WeChat in the window that opens. No QR code? Click Log In at the top right. The window closes on its own after you sign in…")
+            : tr("请在打开的窗口里登录 \(name)，成功后窗口会自动关闭…",
+                 "Sign in to \(name) in the window that opens. It closes on its own after you sign in…")
         defer {
             isBusy = false
             authActivityBanner = nil
         }
         do {
-            let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildWeixinBrowserLoginArguments())
+            let result = try await runner.run(
+                executable: executable,
+                arguments: CommandBuilder.buildBrowserLoginArguments(platform: key),
+                proxyOverride: weixin ? "" : state.settings.proxyOverride
+            )
             await refreshAccountsStatus()
             switch JSONParsers.browserSignInOutcome(result.stdout, exitCode: result.exitCode) {
             case .connected:
-                updateAccount(key: "weixin", state: .connected)
+                updateAccount(key: key, state: .connected)
                 statusBanner = t(.accountConnected)
-                retryPendingAuthTaskIfAny()
+                retryPendingTask(for: key)
             case .notCompleted:
-                statusBanner = lang.isChinese ? "没有完成微信扫码，视频号未登录" : "Not signed in: the WeChat scan was not completed"
+                statusBanner = weixin
+                    ? tr("没有完成微信扫码，视频号未登录", "Not signed in: the WeChat scan was not completed")
+                    : tr("没有完成登录，\(name) 未登录", "Not signed in to \(name): the sign-in was not completed")
             case .unconfirmed:
                 statusBanner = lang.isChinese ? "暂时无法确认登录状态，请检查网络后重试" : "Could not confirm the sign-in. Check your network and try again"
             case .failed(let message):
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: message.isEmpty ? result.stderr : message, url: "https://yuanbao.tencent.com", lang: lang)
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: message.isEmpty ? result.stderr : message, url: weixin ? "https://yuanbao.tencent.com" : "", lang: lang)
             }
         } catch {
             statusBanner = LinkDetector.redactSensitive(error.localizedDescription)
@@ -1387,19 +1423,23 @@ final class AppModel: ObservableObject {
             if result.exitCode == 0 {
                 await refreshAccountsStatus()
                 statusBanner = t(.accountConnected)
-                retryPendingAuthTaskIfAny()
+                retryPendingTask(for: "pikpak")
             } else {
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: "https://mypikpak.com", lang: lang)
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.failureMessage(""), url: "https://mypikpak.com", lang: lang)
             }
         } catch {
             statusBanner = LinkDetector.redactSensitive(error.localizedDescription)
         }
     }
 
-    private func retryPendingAuthTaskIfAny() {
-        guard let pendingID = pendingAuthRetryTaskID else { return }
-        pendingAuthRetryTaskID = nil
-        if let failedTask = state.tasks.first(where: { $0.id == pendingID && $0.status == .failed }) {
+    private func retryAfterSignIn(_ taskID: String?, _ account: String) {
+        pendingAuthRetry = taskID.map { ($0, account) }
+    }
+
+    private func retryPendingTask(for account: String) {
+        guard let pending = pendingAuthRetry, pending.account == account else { return }
+        pendingAuthRetry = nil
+        if let failedTask = state.tasks.first(where: { $0.id == pending.taskID && $0.status == .failed }) {
             retryTask(failedTask)
         }
     }
@@ -1644,7 +1684,7 @@ final class AppModel: ObservableObject {
                 qrCountdownTimer = nil
                 updateAccount(key: platformKey, state: .connected, label: accountLabel)
                 await refreshAccountsStatus()
-                retryPendingAuthTaskIfAny()
+                retryPendingTask(for: platformKey)
             case .expired, .failed:
                 qrCountdownTimer?.invalidate()
                 qrCountdownTimer = nil
@@ -1731,7 +1771,7 @@ final class AppModel: ObservableObject {
                     }
                     await self.refreshAccountsStatus()
                 } else {
-                    self.statusBanner = LinkDetector.redactSensitive(result.stderr.isEmpty ? "Sign out failed" : result.stderr)
+                    self.statusBanner = LinkDetector.redactSensitive(result.failureMessage("Sign out failed"))
                 }
             } catch {
                 self.statusBanner = LinkDetector.redactSensitive(error.localizedDescription)
@@ -1757,7 +1797,7 @@ final class AppModel: ObservableObject {
                     // Seamlessly transition from Step 1 (API credentials) into Step 2 (Telegram QR login)
                     startQRLogin(for: "telegram")
                 } else {
-                    tgWizardError = LinkDetector.redactSensitive(result.stderr.isEmpty ? "Failed to save Telegram API credentials." : result.stderr)
+                    tgWizardError = LinkDetector.redactSensitive(result.failureMessage("Failed to save Telegram API credentials."))
                 }
             } else {
                 tgWizardError = lang.isChinese ? "未检测到 LinkGet 下载引擎，请先前往「设置」检查环境。" : "LinkGet CLI engine not found. Check Settings first."
@@ -1869,6 +1909,7 @@ final class AppModel: ObservableObject {
                     self.gdriveAuthError = nil
                     self.updateAccount(key: "gdrive", state: .connected, label: "Google Drive")
                     await self.refreshAccountsStatus()
+                    self.retryPendingTask(for: "gdrive")
                 } else {
                     let combined = "\(String(data: loginRes.stdout, encoding: .utf8) ?? "") \(loginRes.stderr)"
                     if combined.localizedCaseInsensitiveContains("access_denied") {
@@ -1944,6 +1985,7 @@ final class AppModel: ObservableObject {
                 destinationLabel: task.destinationLabel,
                 scopeSummary: task.scopeSummary,
                 proxyOverride: task.proxyOverride,
+                otherFolder: task.otherFolder,
                 thumbnailURL: task.thumbnailURL
             )
             if queued { state.removeTask(taskID: task.id) }

@@ -651,6 +651,13 @@ public enum JSONParsers {
     }
 
     /// Only a sign-in the site itself confirmed counts as connected.
+    /// The reason a `--json` command printed to stdout, or what it wrote to stderr.
+    public static func failureMessage(stdout: Data, stderr: String, fallback: String) -> String {
+        let payload = (try? jsonObject(with: stdout)) as? [String: Any]
+        let error = (payload?["error"] as? [String: Any])?["message"] ?? payload?["error"]
+        return [stringValue(error), stderr].first { !$0.isEmpty } ?? fallback
+    }
+
     public static func browserSignInOutcome(_ data: Data, exitCode: Int32) -> BrowserSignInOutcome {
         let payload = (try? jsonObject(with: data)) as? [String: Any] ?? [:]
         let state = stringValue(payload["account_state"])
@@ -916,6 +923,14 @@ public enum JSONParsers {
         if let paths = report?["written_files"] as? [String], paths.count == 1 { return paths.first }
         guard let files = result["downloaded"] as? [[String: Any]], files.count == 1 else { return nil }
         return (files[0]["dest_path"] ?? files[0]["output_path"]) as? String
+    }
+
+    /// The folder a save ended up in, or nil for Photos. The last "Destination" line counts.
+    public static func completedFolder(_ data: Data) -> String? {
+        let label = "  Destination  "
+        let line = String(decoding: data, as: UTF8.self).split(separator: "\n").last { $0.hasPrefix(label) }
+        let place = line?.dropFirst(label.count).trimmingCharacters(in: .whitespaces) ?? ""
+        return place.hasPrefix("/") ? place : nil
     }
 
     /// The title a save printed as its aligned "Title" (media) or "Article" status line.

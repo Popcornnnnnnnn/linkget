@@ -129,10 +129,9 @@ struct HomeView: View {
     private var filterMenu: some View {
         let filter = model.libraryFolderFilter.isEmpty ? model.librarySiteFilter : model.libraryFolderFilter
         return Menu {
-            Picker(model.t(.libraryAllSites), selection: $model.librarySiteFilter) {
-                Text(model.tr("全部来源", "All Sources")).tag("")
-                ForEach(model.availableLibrarySites, id: \.self) { Text(site($0)).tag($0) }
-            }.pickerStyle(.inline).labelsHidden()
+            MenuChoices(selection: $model.librarySiteFilter,
+                        options: [("", model.tr("全部来源", "All Sources"))] + model.availableLibrarySites.map { ($0, site($0)) })
+            Divider()
             if !model.availableLibraryFolders.isEmpty {
                 Picker(model.tr("收藏夹", "Folder"), selection: $model.libraryFolderFilter) {
                     Text(model.t(.libraryAllFolders)).tag("")

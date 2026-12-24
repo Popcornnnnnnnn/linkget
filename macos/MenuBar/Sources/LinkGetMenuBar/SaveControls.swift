@@ -72,6 +72,18 @@ struct MenuRow<Options: View>: View {
     }
 }
 
+/// Menu items of which one is checked. An inline picker with a hidden label would hide every item.
+struct MenuChoices<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [(Value, String)]
+
+    var body: some View {
+        ForEach(options, id: \.0) { value, name in
+            Toggle(name, isOn: Binding(get: { selection == value }, set: { _ in selection = value }))
+        }
+    }
+}
+
 /// Green check for an account that works.
 struct ReadyMark: View {
     @Environment(\.lgPalette) private var palette
@@ -260,7 +272,7 @@ struct SaveOptionRows: View {
     }
 
     private var destinationName: String {
-        if model.options.destination == .photos { return model.t(.destPhotos) }
+        if model.options.savesToPhotos { return model.t(.destPhotos) }
         let name = (model.options.folderPath as NSString).lastPathComponent
         return name.isEmpty ? model.tr("下载文件夹", "Downloads") : name
     }

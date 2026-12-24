@@ -44,6 +44,7 @@ class SessionTests(unittest.TestCase):
     def test_valid_requires_an_authenticated_response(self):
         for domain, data in [
             ("instagram.com", {"status": "ok", "form_data": {"username": "example"}}),
+            ("instagram.com", {"status": "ok", "form_data": {"first_name": "Example", "profile_edit_params": {"username": {}}}}),
             ("x.com", {"data": {"viewer": {"user_results": {"result": {"__typename": "User", "rest_id": "123"}}}}}),
             ("bilibili.com", {"code": 0, "data": {"isLogin": True, "mid": 1}}),
             ("tiktok.com", {"message": "success", "data": {"user_id": 1}}),
@@ -80,6 +81,7 @@ class SessionTests(unittest.TestCase):
         for domain, data in [
             ("instagram.com", {"status": "ok", "user": {"pk": 1}}),
             ("instagram.com", {"status": "ok", "form_data": {}}),
+            ("instagram.com", {"status": "ok", "form_data": {"profile_edit_params": {}}}),
             ("x.com", {"screen_name": "example"}),
             ("x.com", {"data": {"user": {"result": {"__typename": "User", "rest_id": "1"}}}}),
             ("x.com", {"data": {"viewer": []}}),

@@ -784,10 +784,10 @@ class Wave2IntegrationTests(unittest.TestCase):
 
         expected_platforms = [
             "weixin", "bilibili", "douyin", "xiaohongshu", "x", "youtube",
-            "weibo", "instagram", "tiktok", "baidu", "quark", "pan123",
+            "weibo", "instagram", "tiktok", "pixiv", "baidu", "quark", "pan123",
             "pikpak", "mega", "telegram", "gdrive",
         ]
-        self.assertEqual(data["platform_count"], 16)
+        self.assertEqual(data["platform_count"], 17)
         self.assertEqual([item["id"] for item in data["items"]], expected_platforms)
         self.assertEqual(set(data["platforms"].keys()), set(expected_platforms))
 

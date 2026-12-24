@@ -6,6 +6,10 @@ struct CLIExecutionResult: Sendable {
     let exitCode: Int32
     let stdout: Data
     let stderr: String
+
+    func failureMessage(_ fallback: String) -> String {
+        JSONParsers.failureMessage(stdout: stdout, stderr: stderr, fallback: fallback)
+    }
 }
 
 enum CLIRunnerError: Error, LocalizedError {
@@ -316,6 +320,7 @@ final class CLIRunner: @unchecked Sendable {
         arguments: [String],
         taskID: String? = nil,
         proxyOverride: String = "",
+        otherFolder: String = "",
         interruptOnCancel: Bool = false,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> CLIExecutionResult {
@@ -324,6 +329,7 @@ final class CLIRunner: @unchecked Sendable {
             arguments: arguments,
             taskID: taskID,
             proxyOverride: proxyOverride,
+            otherFolder: otherFolder,
             interruptOnCancel: interruptOnCancel,
             onLine: onLine,
             onStdoutLine: nil
@@ -435,6 +441,7 @@ final class CLIRunner: @unchecked Sendable {
         arguments: [String],
         taskID: String?,
         proxyOverride: String,
+        otherFolder: String = "",
         interruptOnCancel: Bool = false,
         onLine: (@Sendable (String) -> Void)?,
         onStdoutLine: (@Sendable (String) -> Void)?
@@ -468,6 +475,7 @@ final class CLIRunner: @unchecked Sendable {
                 }
                 env["LINKGET_NON_INTERACTIVE"] = "1"
                 env["PYTHONUNBUFFERED"] = "1"
+                if !otherFolder.isEmpty { env["LINKGET_OTHER_FOLDER"] = otherFolder }
                 // Prefer the bundled Go pan-engine inside LinkGet.app/Contents/Resources/bin/linkget-pan when present.
                 if (env["LINKGET_PAN_BIN"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    let bundledPan = Bundle.main.resourceURL?.appendingPathComponent("bin/linkget-pan").path,

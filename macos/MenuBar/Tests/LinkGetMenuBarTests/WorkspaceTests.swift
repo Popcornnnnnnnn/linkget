@@ -173,6 +173,54 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    func testEverySiteWithASignInCanBeReachedFromAFailedLink() throws {
+        let links = ["https://www.instagram.com/p/a/": "instagram", "https://youtu.be/a": "youtube", "https://mobile.twitter.com/a": "x",
+                     "https://xhslink.com/a": "xiaohongshu", "https://v.douyin.com/a": "douyin", "https://t.cn/a": "weibo",
+                     "https://www.tiktokv.com/a": "tiktok", "https://www.pixiv.net/artworks/1": "pixiv", "https://b23.tv/a": "bilibili"]
+        for (link, key) in links { XCTAssertEqual(PlatformAccountStatus.key(forURL: link), key, link) }
+        for link in ["https://notx.com/a", "https://www.facebook.com/reel/1", "nonsense"] { XCTAssertNil(PlatformAccountStatus.key(forURL: link), link) }
+        for site in PlatformAccountStatus.defaultCatalog() where site.authKind == .browserSignIn {
+            XCTAssertTrue(links.values.contains(site.key), site.key)
+            XCTAssertEqual(try CommandBuilder.buildBrowserLoginArguments(platform: site.key), ["auth", site.key, "--browser-login", "--json"])
+        }
+        let closed = ErrorDiagnoser.diagnose(rawError: "Login required: vidio.com shows this only to its own members. LinkGet cannot sign in to vidio.com.", lang: .en)
+        XCTAssertEqual(closed.code, "site_members_only")
+        XCTAssertEqual(closed.fixAction, .openOriginal)
+        XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: "Login required", url: "https://www.instagram.com/p/a/", lang: .en).fixAction, .openAccounts)
+    }
+
+    func testFailuresOfferASignInOnlyWhereThereIsOne() {
+        func fix(_ url: String) -> DiagnosisFixAction { ErrorDiagnoser.diagnose(rawError: "Login required. Use --cookies-from-browser", url: url, lang: .en).fixAction }
+        XCTAssertEqual(fix("https://tube.example/a"), .openOriginal)
+        XCTAssertEqual(fix("https://t.cn/a"), .openAccounts)
+        XCTAssertEqual(fix("t.me/example"), .openAccounts)
+        // Commands run with --json report the reason on stdout.
+        let output = Data(#"{"ok": false, "error": {"category": "login_required", "message": "Quark authentication required"}}"#.utf8)
+        let message = JSONParsers.failureMessage(stdout: output, stderr: "", fallback: "Exited with code 1")
+        XCTAssertEqual(message, "Quark authentication required")
+        XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: message, url: "https://pan.quark.cn/s/a", lang: .en).fixAction, .openAccounts)
+        XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: "pikpak: OAuth authorization required for this file", url: "https://mypikpak.com/s/a", lang: .en).fixAction, .openAccounts)
+        XCTAssertEqual(JSONParsers.failureMessage(stdout: Data("  Source  X".utf8), stderr: "boom", fallback: ""), "boom")
+    }
+
+    func testAudioAndArticlesNeverGoToPhotos() throws {
+        for mode in [QuickSaveMode.audio, .article] {
+            for (folder, expected) in [("/Music", "/Music"), ("", NSHomeDirectory() + "/Downloads")] {
+                let options = QuickSaveOptions(mode: mode, destination: .photos, folderPath: folder)
+                let args = try CommandBuilder.buildQuickSaveArguments(url: "https://a.example/b", options: options)
+                XCTAssertEqual(args.firstIndex(of: "--folder").map { args[$0 + 1] }, expected)
+                XCTAssertFalse(args.contains("--photos"))
+            }
+        }
+        var state = MenuBarState()
+        let task = state.enqueueTask(url: "https://a.example/b", replayArguments: ["--photos"], destinationLabel: "Photos", otherFolder: "/Music")
+        let output = Data("  Destination             Photos\n  Source                  Sound only\n  Destination             /Music\n".utf8)
+        state.completeTask(taskID: task.id, folder: JSONParsers.completedFolder(output))
+        XCTAssertEqual(state.tasks[0].destinationLabel, "Music")
+        XCTAssertEqual(state.tasks[0].otherFolder, "/Music")
+        XCTAssertNil(JSONParsers.completedFolder(Data("  Destination             Photos\n".utf8)))
+    }
+
     func testSiteNamesMatchAccountCatalog() {
         for platform in PlatformAccountStatus.defaultCatalog() {
             for lang in [ResolvedLanguage.zh, .en] {

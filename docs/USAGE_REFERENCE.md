@@ -9,6 +9,7 @@ Detailed command behavior, recovery rules, media heuristics, and historical note
 - `--as auto` detects the output from the link and preserves mixed photo and video posts. This is the default.
 - `--as photo` saves still images from a supported post. Use Auto with `--live-photos` to preserve motion in paired Live Photos.
 - `--as video` (or `--video`) uses yt-dlp for a single video that has a usable MP4 format. Use a processed replay for live streams. Links outside dedicated video routes use public access.
+- Links from other sites are checked against the extractors of the installed yt-dlp, without a network request. A known page is saved as video, or as audio when it has sound only. News stories, and pages where no video is found, are saved as articles. Choose `--as article` or `--as video` to decide yourself.
 - `--as article` (or `--article`) saves an offline archive to a folder (set `linkget config --article-folder ~/path/to/Vault/Clippings` to save Markdown bundles directly into an Obsidian vault or notes folder). Use `--no-assets` to skip embedded media.
 - **X Articles → Apple Photos:** On macOS, `linkget 'X_ARTICLE_URL' --photos` (or `--as article --photos`, or permanently via `linkget config --x-article-photos`) renders the offline X Article locally as a high-resolution PNG and imports it into Apple Photos (requiring Node.js, Chrome/BrowserOS Neo, and FFmpeg for very tall articles; explicit `--folder` saves an offline bundle instead, and `--photos` cannot be combined with `--no-assets` or non-X articles).
 - Downloads, `batch`, and `inspect` accept `--as`. Retry uses the original task type.
@@ -79,6 +80,7 @@ linkget 'https://www.douyin.com/note/POST_ID' --page-data post.json --browser no
 ```
 
 - When `ffprobe` is available, `linkget` inspects dimensions, codecs, frame rate, bitrate, and audio, and validates gallery completeness against exposed source counts.
+- `LINKGET_OTHER_FOLDER=PATH`, set by the Mac app, receives audio and articles during a run with `--photos`, which cannot hold them.
 - `--report` files exclude share query tokens, cookies, and raw request logs, and never overwrite existing files.
 - `--live-photos` supports explicit picture/motion pairs exposed by Xiaohongshu, Weibo, Bilibili, and Douyin without re-encoding image pixels or video streams. Folder mode keeps originals and places paired copies in `Live Photos/`.
 

@@ -147,6 +147,10 @@ public struct QuickSaveOptions: Equatable, Codable, Sendable {
     public var selectedItems: String
     public var selectedFormatID: String
 
+    /// Photos cannot hold audio or articles. They go to a folder instead.
+    public var savesToPhotos: Bool { destination == .photos && mode != .audio && mode != .article }
+    public var otherFolder: String { folderPath.isEmpty ? NSHomeDirectory() + "/Downloads" : folderPath }
+
     public init(
         mode: QuickSaveMode = .auto,
         destination: SaveDestination = .photos,
@@ -221,6 +225,8 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
     public var destinationLabel: String
     public var scopeSummary: String
     public var proxyOverride: String
+    /// Where audio and articles from this task go when it saves to Photos, which cannot hold them.
+    public var otherFolder: String
     public var thumbnailURL: String?
     public let createdAt: Date
     public var updatedAt: Date
@@ -243,6 +249,7 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         destinationLabel: String = "",
         scopeSummary: String = "",
         proxyOverride: String = "",
+        otherFolder: String = "",
         thumbnailURL: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -264,6 +271,7 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         self.destinationLabel = destinationLabel
         self.scopeSummary = scopeSummary
         self.proxyOverride = proxyOverride
+        self.otherFolder = otherFolder
         self.thumbnailURL = thumbnailURL
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -272,7 +280,7 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, url, title, site, mode, status, progress, speedText, etaText, sizeText
         case outputPath, errorMessage, diagnosisCode
-        case replayArguments, destinationLabel, scopeSummary, proxyOverride, thumbnailURL
+        case replayArguments, destinationLabel, scopeSummary, proxyOverride, otherFolder, thumbnailURL
         case createdAt, updatedAt
     }
 
@@ -295,6 +303,7 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         self.destinationLabel = try c.decodeIfPresent(String.self, forKey: .destinationLabel) ?? ""
         self.scopeSummary = try c.decodeIfPresent(String.self, forKey: .scopeSummary) ?? ""
         self.proxyOverride = try c.decodeIfPresent(String.self, forKey: .proxyOverride) ?? ""
+        self.otherFolder = try c.decodeIfPresent(String.self, forKey: .otherFolder) ?? ""
         self.thumbnailURL = try c.decodeIfPresent(String.self, forKey: .thumbnailURL)
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
@@ -793,6 +802,8 @@ public struct TelegramScanResult: Equatable, Codable, Sendable {
 }
 
 public enum PlatformAuthKind: String, Codable, Sendable, Equatable {
+    /// Signs in on the site itself, in a separate browser window.
+    case browserSignIn
     case weixinZeroF12
     case qrLogin
     case accountSignIn
@@ -872,8 +883,31 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
         lang.isChinese ? detailZH : detailEN
     }
 
+    /// The account that opens this link, if LinkGet can sign in to its site.
+    public static func key(forURL raw: String) -> String? {
+        guard let host = URLComponents(string: raw.contains("://") ? raw : "https://" + raw)?.host?.lowercased() else { return nil }
+        let hosts = [
+            "instagram": ["instagram.com"], "x": ["x.com", "twitter.com"], "youtube": ["youtube.com", "youtu.be"],
+            "xiaohongshu": ["xiaohongshu.com", "xhslink.com", "xhslink.cn"], "douyin": ["douyin.com", "iesdouyin.com"],
+            "weibo": ["weibo.com", "weibo.cn", "t.cn"], "tiktok": ["tiktok.com", "tiktokv.com"], "pixiv": ["pixiv.net"],
+            "bilibili": ["bilibili.com", "b23.tv"], "weixin": ["weixin.qq.com"],
+            "baidu": ["pan.baidu.com"], "quark": ["pan.quark.cn"], "gdrive": ["drive.google.com"],
+            "pan123": ["123pan.com", "123684.com", "123865.com"],
+            "pikpak": ["mypikpak.com"], "telegram": ["t.me", "telegram.me"],
+        ]
+        return hosts.first { $0.value.contains { host == $0 || host.hasSuffix("." + $0) } }?.key
+    }
+
+    /// Most links on these sites work without an account, so they stay out of the list until used.
+    private static let browserSites: [PlatformAccountStatus] = [
+        ("instagram", "Instagram", "Instagram", "camera"), ("x", "X", "X", "at"),
+        ("youtube", "YouTube", "YouTube", "play.rectangle"), ("xiaohongshu", "小红书", "Xiaohongshu", "book.closed"),
+        ("douyin", "抖音", "Douyin", "music.note"), ("weibo", "微博", "Weibo", "bubble.left"),
+        ("tiktok", "TikTok", "TikTok", "music.note.tv"), ("pixiv", "Pixiv", "Pixiv", "paintbrush"),
+    ].map { PlatformAccountStatus(key: $0.0, nameZH: $0.1, nameEN: $0.2, symbolName: $0.3, authKind: .browserSignIn) }
+
     public static func defaultCatalog() -> [PlatformAccountStatus] {
-        [
+        browserSites + [
             PlatformAccountStatus(
                 key: "weixin",
                 nameZH: "视频号",

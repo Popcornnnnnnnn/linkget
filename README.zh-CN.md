@@ -211,6 +211,7 @@ linkget cloud status
 | **小红书 / 微博 / 快手** | 图集、图片、视频 | 小红书需保留 `xsec_token`；微博无水印优选（[审计报告](docs/WEIBO_IMAGE_AUDIT.md)）；快手优先 HEVC |
 | **Vimeo / Dailymotion / SoundCloud / Bandcamp** | 视频与音乐单曲 | 音乐单曲支持自动写入元数据标签与封面 |
 | **Reddit / LOFTER / Pixiv / Pinterest** | 图片、图集、Pin、视频 | 通过 `gallery-dl` 支持，可用 `--items` 按序号截取 |
+| **Facebook 与其他视频网站** | 单个公开视频、音频 | 已安装的 yt-dlp 认识的网站都会自动尝试，例如 TED、Twitch 剪辑、Niconico；能否成功取决于 yt-dlp 与网站本身，暂不支持登录 |
 | **网页媒体嗅探（`sniff`）** | 直链 MP4/WebM/音频、HLS（`.m3u8`）、DASH（`.mpd`） | 静态解析 + 动态浏览器嗅探公开网页媒体流 |
 | **主流网盘（`pan`）** | 百度网盘、夸克网盘、123云盘、Mega、PikPak | 由原生 Go `pan-engine` 驱动 |
 | **BT 与 Telegram（`bt`、`tg`）** | `.torrent`、`magnet:`、`thunder://`；Telegram 频道/群组/收藏夹 | 严格零上传 BT 与只读 Telegram |

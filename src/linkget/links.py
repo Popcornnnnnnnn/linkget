@@ -24,6 +24,9 @@ BILIBILI_HOSTS = {"bilibili.com", "www.bilibili.com", "m.bilibili.com", "b23.tv"
 X_HOSTS = {"x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"}
 SOUNDCLOUD_SHORT_HOSTS = {"on.soundcloud.com"}
 SOUNDCLOUD_HOSTS = {"soundcloud.com", "www.soundcloud.com", "m.soundcloud.com"} | SOUNDCLOUD_SHORT_HOSTS
+FACEBOOK_HOSTS = {"facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "fb.watch", "www.fb.watch"}
+SHORT_HOSTS = ({"v.douyin.com", "vm.tiktok.com", "vt.tiktok.com", "t.cn", "b23.tv", "fb.watch", "www.fb.watch"}
+               | XHS_SHORT_HOSTS | SOUNDCLOUD_SHORT_HOSTS)
 SOUNDCLOUD_RESERVED_USERS = {
     "discover", "stream", "feed", "search", "stations", "likes", "reposts",
     "following", "followers", "tracks", "albums", "popular-tracks", "playlists",
@@ -134,6 +137,26 @@ class ResolutionCache:
                     return future.result()
 
 
+def is_short_link(url):
+    """A share link that names its post only after a redirect."""
+    parsed = urlsplit(url)
+    return (parsed.hostname in SHORT_HOSTS
+            or parsed.hostname in {"www.tiktok.com", "tiktok.com"} and parsed.path.startswith("/t/")
+            or parsed.hostname in FACEBOOK_HOSTS and parsed.path.startswith("/share/"))
+
+
+def _facebook_post(parsed):
+    query = parse_qs(parsed.query)
+    ids = query.get("v", [])
+    if parsed.path.rstrip("/") == "/watch" and len(ids) == 1 and ids[0].isdigit():
+        return "https://www.facebook.com/watch/?v=" + ids[0]
+    if parsed.path in {"/permalink.php", "/story.php"} and len(query.get("story_fbid", [])) == len(query.get("id", [])) == 1:
+        return f"https://www.facebook.com{parsed.path}?" + urlencode({"story_fbid": query["story_fbid"][0], "id": query["id"][0]})
+    if re.fullmatch(r"/reel/\d+/?|/[\w.-]+/(?:videos|posts)/(?:[^/]+/)?\w+/?|/groups/[\w.-]+/(?:posts|permalink)/\d+/?", parsed.path):
+        return "https://www.facebook.com" + parsed.path
+    return None
+
+
 def canonical_post(url):
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password or parsed.port not in {None, 80, 443}:
@@ -201,6 +224,8 @@ def canonical_post(url):
         match = re.fullmatch(r"/i/article/(\d+)/?", parsed.path)
         if match:
             return f"https://x.com/i/article/{match[1]}"
+    elif parsed.hostname in FACEBOOK_HOSTS:
+        return _facebook_post(parsed)
     elif weixin_channels.is_weixin_channels_url(url):
         return weixin_channels.parse_channels_url(url).canonical_url
     video = single_video_target(parsed)
@@ -220,9 +245,7 @@ def normalize_link(text):
     if canonical:
         return canonical
     parsed = urlsplit(url)
-    short = parsed.hostname in {"v.douyin.com", "vm.tiktok.com", "vt.tiktok.com", "t.cn", "b23.tv"} | XHS_SHORT_HOSTS | SOUNDCLOUD_SHORT_HOSTS or (
-        parsed.hostname in {"www.tiktok.com", "tiktok.com"} and parsed.path.startswith("/t/"))
-    if not short:
+    if not is_short_link(url):
         return url
     if parsed.hostname == "v.douyin.com":
         allowed = DOUYIN_HOSTS
@@ -234,6 +257,8 @@ def normalize_link(text):
         allowed = BILIBILI_HOSTS
     elif parsed.hostname in SOUNDCLOUD_SHORT_HOSTS:
         allowed = SOUNDCLOUD_HOSTS
+    elif parsed.hostname in FACEBOOK_HOSTS:
+        allowed = FACEBOOK_HOSTS
     else:
         allowed = TIKTOK_HOSTS
     state = getattr(_batch, "state", None)

@@ -78,6 +78,11 @@ class NewSiteTests(unittest.TestCase):
                          {"missing": None, "text": "undefined"})
         self.assertEqual(xhs.initial_state('window.__INITIAL_STATE__=evil()'), {})
 
+    def test_xhs_empty_set_store_does_not_hide_authenticated_viewer(self):
+        html = '<script>window.__INITIAL_STATE__={"a":new Set([]),"b":new Map([]),"c":"new Set([])","user":{"loggedIn":true,"userInfo":{"userId":"1"}}}</script>'
+        self.assertEqual(xhs.initial_state(html)["c"], "new Set([])")
+        self.assertEqual(session.webpage_login("xiaohongshu.com", html), {"authenticated": True})
+
     def test_xhs_empty_map_store_does_not_hide_authenticated_viewer(self):
         for user, expected in [({"loggedIn": True, "userInfo": {"userId": "123"}}, "valid"),
                                ({"loggedIn": False}, "invalid"), ({}, "unverified")]:

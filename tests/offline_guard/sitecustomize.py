@@ -12,6 +12,10 @@ def block_security(event, args):
     if event == "subprocess.Popen" and os.path.basename(os.fsdecode(args[0])) == "security":
         raise AssertionError("Real Keychain access in offline test. Inject MemoryKeyProvider or a fake runner.")
 
+    # A yt-dlp on this machine must not decide how test links are routed.
+    if event == "subprocess.Popen" and "--list-extractors" in map(os.fsdecode, args[1]):
+        raise FileNotFoundError("yt-dlp is not consulted in offline tests. Patch video_sites.extractor.")
+
 
 def _cleanup_test_tmpdir(path, identity, owner_pid):
     if os.getpid() != owner_pid:

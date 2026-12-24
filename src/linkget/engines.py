@@ -6,26 +6,31 @@ from urllib.parse import urlsplit
 if __package__:
     from .runtime import run_process
     from .failures import classify
-    from .links import BANDCAMP_RESERVED_HOSTS, canonical_post, single_video_target, soundcloud_track_parts
-    from .web_article import validate_public_web_url
-    from . import bili_cdn, hls_fix, media_limits, quality, weixin_channels
+    from .media import AUDIO
+    from .links import BANDCAMP_RESERVED_HOSTS, FACEBOOK_HOSTS, canonical_post, normalize_link, single_video_target, soundcloud_track_parts
+    from .web_article import is_known_media_host, validate_public_web_url
+    from . import bili_cdn, hls_fix, media_limits, quality, video_sites, weixin_channels
 else:
     from runtime import run_process
     from failures import classify
-    from links import BANDCAMP_RESERVED_HOSTS, canonical_post, single_video_target, soundcloud_track_parts
-    from web_article import validate_public_web_url
-    import bili_cdn, hls_fix, media_limits, quality, weixin_channels
+    from media import AUDIO
+    from links import BANDCAMP_RESERVED_HOSTS, FACEBOOK_HOSTS, canonical_post, normalize_link, single_video_target, soundcloud_track_parts
+    from web_article import is_known_media_host, validate_public_web_url
+    import bili_cdn, hls_fix, media_limits, quality, video_sites, weixin_channels
 SITES = (
     "Instagram, X/Twitter, Bilibili, TikTok, Douyin, Kuaishou, Xiaohongshu, Weibo, WeChat Channels, "
     "Reddit, Lofter, Pixiv and Pinterest posts; YouTube videos and Shorts; "
     "Vimeo, Dailymotion and Pornhub videos; "
-    "YouTube Music, Bilibili Audio, SoundCloud and Bandcamp tracks"
+    "YouTube Music, Bilibili Audio, SoundCloud and Bandcamp tracks; "
+    "and single videos from other sites yt-dlp knows"
 )
 AUDIO_ONLY_SITES = {"YouTube Music", "Bilibili Audio", "SoundCloud", "Bandcamp"}
 SAVE_TYPES = ("auto", "photo", "video", "article")
 MP4_FORMAT = "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]"
-GENERIC_VIDEO_OPTIONS = ("--no-plugin-dirs", "--flat-playlist", "--playlist-items", "1",
-                         "-f", MP4_FORMAT + "/bv[ext=mp4]")
+GENERIC_PAGE_OPTIONS = ("--no-plugin-dirs", "--flat-playlist", "--playlist-items", "1:2")
+# Apple apps cannot open VP9 and older Macs cannot open AV1, so ask for those last.
+_PLAYABLE = "[vcodec!^=?vp][vcodec!^=?av0]"
+GENERIC_VIDEO_FORMAT = f"bv*[ext=mp4]{_PLAYABLE}+ba[ext=m4a]/bv*{_PLAYABLE}+ba/b{_PLAYABLE}/bv*+ba/b/bv*"
 
 
 def is_audio_only_site(site):
@@ -189,7 +194,34 @@ def selected_quality(info_path, audio_only=False):
 
 
 
-def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=False, requested_quality=None):
+def sound_only(info):
+    selected = info.get("requested_formats") or [info]
+    return all(item.get("vcodec") == "none" or (not item.get("vcodec") and "." + str(item.get("ext")) in AUDIO - {".webm"})
+               for item in selected)
+
+
+def only_entry(info):
+    """Some extractors wrap a page's one video in a list. Return it, or None for a real list.
+
+    GENERIC_PAGE_OPTIONS asks for two entries, so one entry means there is only one."""
+    entries = info.get("entries")
+    if (isinstance(entries, list) and len(entries) == 1 and isinstance(entries[0], dict)
+            and info.get("playlist_count") in {None, 1}):
+        return entries[0]
+    return None
+
+
+def entry_link(entry, page):
+    """The checked address of a wrapped video that must be opened on its own, or None."""
+    if entry is None or not str(entry.get("_type")).startswith("url"):
+        return None
+    target = validate_public_web_url(entry.get("url") or "")
+    if target == page:
+        raise RuntimeError("This page lists itself as its only video.")
+    return target
+
+
+def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=False, requested_quality=None, nested=False):
     if domain == "bilibili.com":
         return prepare_bilibili(command, info_path, log, audio_only=audio_only, no_pcdn=no_pcdn,
                                 requested_quality=requested_quality)
@@ -200,7 +232,7 @@ def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=Fal
             "weibo.com": "Weibo", "reddit.com": "Reddit", "soundcloud.com": "SoundCloud",
             "bandcamp.com": "Bandcamp", "vimeo.com": "Vimeo", "dailymotion.com": "Dailymotion",
             "pornhub.com": "Pornhub",
-        }.get(domain, urlsplit(command[-1]).hostname if domain is None else "Site")
+        }.get(domain, urlsplit(command[-1]).hostname.removeprefix("www.") if domain is None else "Site")
     probe = command[:-1] + ["--skip-download", "--dump-single-json", "--no-quiet", command[-1]]
     result = run_process(probe, capture_output=True, text=True, timeout=90)
     lines = result.stdout.rstrip().splitlines()
@@ -208,21 +240,45 @@ def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=Fal
     log.write(messages)
     log.flush()
     if result.returncode or ("--cookies" in command and needs_login(messages)):
+        if domain is None and (video_sites.NEEDS_ACCOUNT in messages or needs_login(messages)):
+            raise LoginRequired(video_sites.members_only(site))
         if needs_login(messages):
             raise LoginRequired(f"{site} authentication response:\n" + messages)
         if domain == "youtube.com" and ("PO Token" in messages or "JavaScript" in messages or "challenge" in messages.lower()):
             raise RuntimeError("YouTube's verification could not be completed. Run brew upgrade yt-dlp deno, then retry.\n" + "\n".join(messages.splitlines()[-6:]))
-        raise RuntimeError(f"Could not read this {site} media.\n" + "\n".join(messages.splitlines()[-8:]))
+        detail = f"Could not read this {site} media.\n" + "\n".join(messages.splitlines()[-8:])
+        if domain is None and video_sites.HIDDEN_FROM_GUESTS in messages:
+            raise RuntimeError(f"{site} shows no video here to signed-out visitors. The post may be private or removed.")
+        if domain is None and video_sites.page_without_video(messages):
+            raise video_sites.PageWithoutVideo(detail)
+        if domain is None and ("Unable to extract" in messages or "No video formats found" in messages):
+            detail += "\nIf this page is a story without a video, save its text with --as article."
+        raise RuntimeError(detail)
     try:
         info = json.loads(lines[-1])
         if not isinstance(info, dict):
             raise ValueError()
     except (IndexError, ValueError):
         raise RuntimeError(f"{site} returned unreadable media information; nothing has been downloaded.") from None
+    entry = only_entry(info) if domain is None else None
+    target = entry_link(entry, command[-1])
+    if target is not None and not nested:
+        return prepare_video(command[:-1] + [target], info_path, log, domain, audio_only=audio_only, nested=True)
+    if entry is not None and target is None:
+        info = entry
     if info.get("_type") in {"playlist", "multi_video"} or "entries" in info:
         raise ValueError(f"Use a single {site} link, not a playlist, album, or channel.")
     if info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming", "post_live"}:
         raise ValueError(f"Live or upcoming {site} streams are not supported. Try the processed replay after it ends.")
+    if domain is None and not audio_only and sound_only(info):
+        if any(item.get("vcodec") != "none" and (item.get("vcodec") or item.get("height") or item.get("width")) for item in info.get("formats") or []):
+            raise RuntimeError("No video on this page fits the chosen quality. Choose another quality.")
+        raise video_sites.AudioOnlySource("This link has sound only. Use --audio to save it.")
+    codecs = [str(item.get("vcodec") or "") for item in info.get("requested_formats") or [info]]
+    if domain is None and "--recode-video" in command and any(codec.startswith(("vp", "av0")) for codec in codecs):
+        # yt-dlp converts only when the container changes, so do not merge these straight to MP4.
+        command = list(command)
+        command[command.index("--merge-output-format") + 1] = "mkv"
     proof = write_metadata(info_path, info)
     return PreparedCommand(command[:-1] + ["--load-info-json", str(info_path)], proof)
 
@@ -295,6 +351,8 @@ def route(url):
         return "Pinterest", "gallery-dl", "pinterest.com"
     if weixin_channels.is_weixin_channels_url(url):
         return "WeChat Channels", "weixin_channels", "channels.weixin.qq.com"
+    if not is_known_media_host(host) and video_sites.is_video_page(url):
+        return host.removeprefix("www."), "yt-dlp", None
     raise ValueError("Unsupported URL. Supported: " + SITES)
 
 
@@ -302,6 +360,8 @@ def route_video(url, *, no_network=False):
     """Keep dedicated yt-dlp routes and let yt-dlp select the extractor for other links."""
     # Check the entry URL. yt-dlp handles redirects and subsequent requests.
     url = canonical_post(url) or url
+    if not no_network and urlsplit(url).hostname in FACEBOOK_HOSTS:
+        url = normalize_link(url)
     url = validate_public_web_url(url, resolve_dns=not no_network)
     try:
         site, engine, domain = route(url)
@@ -370,6 +430,8 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
     else:
         command = [tools[engine], "--ignore-config", "--no-playlist", "--no-progress",
                    "--ffmpeg-location", str(Path(tools["ffmpeg"]).parent)]
+        if domain is None:
+            command.extend(GENERIC_PAGE_OPTIONS)
         req_quality = getattr(args, "quality", None)
         req_codec = getattr(args, "codec", None)
         no_hdr = bool(getattr(args, "no_hdr", False))
@@ -386,8 +448,14 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
             if audio_only or pref.is_audio:
                 command.extend(["-f", selector])
             elif domain is None:
-                command.extend(["--no-plugin-dirs", "--flat-playlist", "--playlist-items", "1",
-                                "-f", selector, "--merge-output-format", "mp4"])
+                if not pref.is_exact_format_id:
+                    # Many sites do not state the height. A page with sound only is saved as audio.
+                    limit = f"[height<=?{pref.target_height}]" if pref.target_height is not None else ""
+                    limit += quality._YTDLP_NO_HDR_FILTER if no_hdr else ""
+                    selector += f"/bv*{limit}+ba/b{limit}/ba"
+                # Keep a codec the user asked for. Otherwise convert what Apple apps cannot open.
+                convert = "--recode-video" if pref.codec in {"compat", "h264", "h265"} and not pref.is_exact_format_id else "--remux-video"
+                command.extend(["-f", selector, "--merge-output-format", "mp4", convert, "mp4"])
             else:
                 command.extend(["-f", selector, "--merge-output-format", "mp4"])
         elif audio_only:
@@ -395,7 +463,7 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
         elif domain == "reddit.com":
             command.extend(["-f", "bestvideo+bestaudio/best", "--merge-output-format", "mp4"])
         elif domain is None:
-            command.extend([*GENERIC_VIDEO_OPTIONS, "-S", "res,fps,hdr,vbr", "--merge-output-format", "mp4"])
+            command.extend(["-f", GENERIC_VIDEO_FORMAT, "-S", "res,fps,hdr,vbr", "--merge-output-format", "mp4", "--recode-video", "mp4"])
         else:
             command.extend(["-f", MP4_FORMAT, "-S", "res,fps,hdr,vbr", "--merge-output-format", "mp4"])
         prefix = domain.split(".")[0] if domain else "%(extractor_key)s"

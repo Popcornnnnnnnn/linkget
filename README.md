@@ -211,6 +211,7 @@ linkget cloud status
 | **Xiaohongshu / Weibo / Kuaishou** | Image sets, photos, videos | Keep `xsec_token` for XHS; Weibo watermark-free heuristic ([audit](docs/WEIBO_IMAGE_AUDIT.md)); Kuaishou HEVC preference |
 | **Vimeo / Dailymotion / SoundCloud / Bandcamp** | Videos & single music tracks | Audio tag & cover embedding on music tracks |
 | **Reddit / LOFTER / Pixiv / Pinterest** | Photos, galleries, pins, videos | Via `gallery-dl` (`--items` gallery slicing supported) |
+| **Facebook & other video sites** | Single public videos and audio | Any site your installed yt-dlp knows, such as TED, Twitch clips and Niconico. Each depends on yt-dlp and the site; no sign-in support |
 | **Web Media Sniffer (`sniff`)** | Direct MP4/WebM/audio, HLS (`.m3u8`), DASH (`.mpd`) | Static + dynamic browser sniffing across arbitrary public web pages |
 | **Cloud Drives (`pan`)** | Baidu Pan, Quark Pan, 123Pan, Mega, PikPak | Powered by native Go `pan-engine` |
 | **BitTorrent & Telegram (`bt`, `tg`)** | `.torrent`, `magnet:`, `thunder://`; Telegram channels/groups/Saved | Strict no-upload BT and read-only Telegram |
