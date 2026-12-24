@@ -115,7 +115,7 @@ class Phase3AutomationMCPTests(unittest.TestCase):
             self.assertIn("--as", run.call_args.args[0])
             self.assertEqual(run.call_args.args[0][-1], "photo")
             run.reset_mock()
-            with self.assertRaisesRegex(mcp_server._RPCError, "outside dedicated LinkGet routes"):
+            with self.assertRaisesRegex(mcp_server._RPCError, "not on a video site LinkGet knows"):
                 mcp_server._call_tool("inspect_url", {
                     "url_or_path": "https://example.com/clip", "save_as": "video",
                 })
