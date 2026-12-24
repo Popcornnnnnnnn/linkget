@@ -280,8 +280,8 @@ func TestBaiduQRLoginAccountAndSecretRedaction(t *testing.T) {
 		t.Fatalf("CheckAccount unexpected: %+v %v", acct, err)
 	}
 
-	redacted := RedactSecrets("BDUSS=mysecret123; https://pan.baidu.com/x?randsk=abc&token=xyz&ok=1")
-	if strings.Contains(redacted, "mysecret123") || strings.Contains(redacted, "abc") || strings.Contains(redacted, "xyz") {
+	redacted := RedactSecrets("BDUSS=mysecret123; https://pan.baidu.com/x?randsk=abc&token=xyz&channel_id=qrsecret&gid=qrsecret&ok=1")
+	if strings.Contains(redacted, "mysecret123") || strings.Contains(redacted, "qrsecret") || strings.Contains(redacted, "abc") || strings.Contains(redacted, "xyz") {
 		t.Fatalf("secrets leaked after RedactSecrets: %s", redacted)
 	}
 	if !strings.Contains(redacted, "ok=1") {

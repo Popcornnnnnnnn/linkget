@@ -193,6 +193,8 @@ func redactURL(raw string) string {
 				strings.Contains(lk, "randsk") ||
 				strings.Contains(lk, "sekey") ||
 				strings.Contains(lk, "sign") ||
+				lk == "channel_id" ||
+				lk == "gid" ||
 				strings.Contains(lk, "pwd") ||
 				strings.Contains(lk, "auth") ||
 				strings.Contains(lk, "key") ||
