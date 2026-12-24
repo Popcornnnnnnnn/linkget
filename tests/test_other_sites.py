@@ -59,7 +59,10 @@ class RecognitionTests(unittest.TestCase):
             self.assertFalse(video_sites.reads_as_story(url), url)
 
     def test_only_evidence_of_no_video_turns_a_page_into_an_article(self):
-        self.assertTrue(video_sites.page_without_video("ERROR: No video formats found!"))
+        self.assertTrue(video_sites.page_without_video("ERROR: [Tube] 42: There is no video in this article"))
+        self.assertFalse(video_sites.page_without_video(
+            "ERROR: [Tube] 42: No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues"))
+        self.assertFalse(video_sites.page_without_video("WARNING: HTTP Error 403: Forbidden\nERROR: No video formats found!"))
         self.assertFalse(video_sites.page_without_video("ERROR: Unable to extract iframe url"))
         self.assertFalse(video_sites.page_without_video("ERROR: HTTP Error 403: Forbidden"))
         self.assertFalse(video_sites.page_without_video(
@@ -146,15 +149,22 @@ class InspectTests(unittest.TestCase):
         self.assertEqual(self.inspect({"id": "4", "vcodec": "avc1", "ext": "mp4"})["destination_preview"], "/videos")
         sound = self.inspect({"id": "4", "ext": "mp3"})
         self.assertEqual((sound["ok"], sound["effective_audio_mode"], sound["destination_preview"]), (True, True, "/audio"))
-        story = self.inspect("ERROR: No video formats found!")
+        story = self.inspect("ERROR: There is no video on this page")
         self.assertEqual((story["engine"], story["destination_preview"]), ("web_article", "/articles"))
 
     def test_a_requested_video_is_not_reported_as_sound_or_article(self):
         found = self.inspect({"id": "4", "ext": "mp3"}, video=True)
         self.assertFalse(found["ok"])
         self.assertIn("sound only", found["error"]["message"])
-        found = self.inspect("ERROR: No video formats found!", url="https://tube.example/a.mp4")
+        found = self.inspect("ERROR: There is no video on this page", url="https://tube.example/a.mp4")
         self.assertEqual((found["ok"], found["engine"]), (False, "yt-dlp"))
+
+    def test_a_site_without_sign_in_says_so(self):
+        for message in ("ERROR: Use --cookies to provide account credentials.", "ERROR: Login required. Use --cookies-from-browser"):
+            found = self.inspect(message)
+            self.assertTrue(found["login_required"])
+            self.assertIn("cannot sign in to tube.example", found["error"]["message"])
+            self.assertNotIn("linkget auth", found["error"]["next_step"])
 
     def test_a_wrapped_video_is_opened_once(self):
         wrapped = {"_type": "playlist", "entries": [{"_type": "url", "url": "https://93.184.216.34/v/7"}]}
@@ -249,6 +259,13 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(self.save([{"id": "42", "requested_formats": [{"vcodec": codec}, {"vcodec": "none"}]}])[0], 0)
             self.assertEqual(self.download[self.download.index("--merge-output-format") + 1], container)
 
+    def test_sound_only_is_not_guessed_when_a_video_exists(self):
+        code, text = self.save([{"id": "42", "vcodec": "none", "ext": "m4a", "formats": [{"vcodec": "none"}, {"vcodec": "avc1"}]}],
+                               "--quality", "480p")
+        self.assertEqual(code, 1)
+        self.assertIn("another quality", text)
+        self.assertTrue(self.probes[0][self.probes[0].index("-f") + 1].endswith("/b[height<=?480]/ba"))
+
     def test_a_private_address_is_refused_before_ytdlp_runs(self):
         with patch.object(web_article, "_fake_ip_proxy_active", return_value=False), \
              patch.object(web_article.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("10.0.0.8", 443))]):
@@ -278,17 +295,18 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("sound only", text)
         with patch.object(cli, "download_article_target") as article:
-            self.assertEqual(self.save(["ERROR: No video formats found!"], "--video")[0], 1)
+            self.assertEqual(self.save(["ERROR: There is no video on this page"], "--video")[0], 1)
         article.assert_not_called()
 
     def test_a_page_without_video_is_saved_as_an_article(self):
         with patch.object(cli, "download_article_target", return_value=0) as article:
-            self.assertEqual(self.save(["ERROR: No video formats found!"])[0], 0)
+            self.assertEqual(self.save(["ERROR: There is no video on this page"])[0], 0)
         self.assertEqual(article.call_args.args[1]["url"], PAGE)
 
     def test_a_broken_or_closed_video_is_a_failure_not_an_article(self):
         with patch.object(cli, "download_article_target") as article:
             for message, expected in (("ERROR: [Tube] 42: Unable to extract player", "Unable to extract"),
+                                      ("ERROR: [Tube] Login required. Use --cookies-from-browser", "LinkGet cannot sign in"),
                                       ("ERROR: Use --cookies to provide account credentials.", "LinkGet cannot sign in"),
                                       ("No video found. Check if this post is accessible in your browser without being logged-in.", "private or removed")):
                 code, text = self.save([message])
@@ -318,7 +336,7 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Photos cannot hold", text)
         with patch.object(cli, "download_article_target", return_value=0) as article:
-            self.assertEqual(save((1, "", "ERROR: No video formats found!"), str(self.out))[0], 0)
+            self.assertEqual(save((1, "", "ERROR: There is no video on this page"), str(self.out))[0], 0)
         self.assertEqual((article.call_args.args[0].photos, article.call_args.args[0].folder), (False, self.out.resolve()))
 
     def test_one_video_in_a_list_is_opened_and_a_real_list_is_not(self):

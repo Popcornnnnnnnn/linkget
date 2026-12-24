@@ -108,8 +108,10 @@ public enum CommandBuilder {
                 if options.subfolder != .none {
                     args.append(contentsOf: ["--subfolder", options.subfolder.rawValue])
                 }
-            } else if options.destination == .photos && (options.mode == .auto || options.mode == .photo || options.mode == .video) {
+            } else if options.savesToPhotos {
                 args.append("--photos")
+            } else {
+                args.append(contentsOf: ["--folder", try validateFlagValue(options.otherFolder, field: "folder")])
             }
 
             let chosenFormat = options.selectedFormatID.trimmingCharacters(in: .whitespacesAndNewlines)

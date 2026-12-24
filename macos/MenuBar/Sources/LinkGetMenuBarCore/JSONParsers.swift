@@ -918,6 +918,14 @@ public enum JSONParsers {
         return (files[0]["dest_path"] ?? files[0]["output_path"]) as? String
     }
 
+    /// The folder a save ended up in, or nil for Photos. The last "Destination" line counts.
+    public static func completedFolder(_ data: Data) -> String? {
+        let label = "  Destination  "
+        let line = String(decoding: data, as: UTF8.self).split(separator: "\n").last { $0.hasPrefix(label) }
+        let place = line?.dropFirst(label.count).trimmingCharacters(in: .whitespaces) ?? ""
+        return place.hasPrefix("/") ? place : nil
+    }
+
     /// The title a save printed as its aligned "Title" (media) or "Article" status line.
     public static func completedTitle(_ data: Data) -> String? {
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {

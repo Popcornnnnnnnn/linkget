@@ -60,6 +60,7 @@ public struct MenuBarState: Equatable, Sendable {
         destinationLabel: String = "",
         scopeSummary: String = "",
         proxyOverride: String = "",
+        otherFolder: String = "",
         thumbnailURL: String? = nil,
         now: Date = Date()
     ) -> DownloadTaskItem {
@@ -78,6 +79,7 @@ public struct MenuBarState: Equatable, Sendable {
             destinationLabel: destinationLabel,
             scopeSummary: scopeSummary,
             proxyOverride: proxyOverride,
+            otherFolder: otherFolder,
             thumbnailURL: thumbnailURL,
             createdAt: now,
             updatedAt: now
@@ -110,7 +112,7 @@ public struct MenuBarState: Equatable, Sendable {
         tasks[idx].updatedAt = now
     }
 
-    public mutating func completeTask(taskID: String, outputPath: String? = nil, title: String? = nil, now: Date = Date()) {
+    public mutating func completeTask(taskID: String, outputPath: String? = nil, title: String? = nil, folder: String? = nil, now: Date = Date()) {
         guard let idx = tasks.firstIndex(where: { $0.id == taskID }) else { return }
         if tasks[idx].status == .cancelled { return }
         tasks[idx].status = .completed
@@ -123,6 +125,10 @@ public struct MenuBarState: Equatable, Sendable {
         }
         if let title, !title.isEmpty {
             tasks[idx].title = title
+        }
+        // A link saved to Photos can turn out to be sound only or an article.
+        if let folder, tasks[idx].replayArguments.contains("--photos") {
+            tasks[idx].destinationLabel = (folder as NSString).lastPathComponent
         }
         tasks[idx].updatedAt = now
     }

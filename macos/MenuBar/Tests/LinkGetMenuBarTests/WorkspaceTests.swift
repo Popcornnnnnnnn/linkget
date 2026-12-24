@@ -175,8 +175,8 @@ final class WorkspaceTests: XCTestCase {
 
     func testEverySiteWithASignInCanBeReachedFromAFailedLink() throws {
         let links = ["https://www.instagram.com/p/a/": "instagram", "https://youtu.be/a": "youtube", "https://mobile.twitter.com/a": "x",
-                     "https://xhslink.com/a": "xiaohongshu", "https://v.douyin.com/a": "douyin", "https://weibo.com/a": "weibo",
-                     "https://vm.tiktok.com/a": "tiktok", "https://www.pixiv.net/artworks/1": "pixiv", "https://b23.tv/a": "bilibili"]
+                     "https://xhslink.com/a": "xiaohongshu", "https://v.douyin.com/a": "douyin", "https://t.cn/a": "weibo",
+                     "https://www.tiktokv.com/a": "tiktok", "https://www.pixiv.net/artworks/1": "pixiv", "https://b23.tv/a": "bilibili"]
         for (link, key) in links { XCTAssertEqual(PlatformAccountStatus.key(forURL: link), key, link) }
         for link in ["https://notx.com/a", "https://www.facebook.com/reel/1", "nonsense"] { XCTAssertNil(PlatformAccountStatus.key(forURL: link), link) }
         for site in PlatformAccountStatus.defaultCatalog() where site.authKind == .browserSignIn {
@@ -187,6 +187,30 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(closed.code, "site_members_only")
         XCTAssertEqual(closed.fixAction, .openOriginal)
         XCTAssertEqual(ErrorDiagnoser.diagnose(rawError: "Login required", url: "https://www.instagram.com/p/a/", lang: .en).fixAction, .openAccounts)
+    }
+
+    func testFailuresOfferASignInOnlyWhereThereIsOne() {
+        func fix(_ url: String) -> DiagnosisFixAction { ErrorDiagnoser.diagnose(rawError: "Login required. Use --cookies-from-browser", url: url, lang: .en).fixAction }
+        XCTAssertEqual(fix("https://tube.example/a"), .openOriginal)
+        XCTAssertEqual(fix("https://t.cn/a"), .openAccounts)
+    }
+
+    func testAudioAndArticlesNeverGoToPhotos() throws {
+        for mode in [QuickSaveMode.audio, .article] {
+            for (folder, expected) in [("/Music", "/Music"), ("", NSHomeDirectory() + "/Downloads")] {
+                let options = QuickSaveOptions(mode: mode, destination: .photos, folderPath: folder)
+                let args = try CommandBuilder.buildQuickSaveArguments(url: "https://a.example/b", options: options)
+                XCTAssertEqual(args.firstIndex(of: "--folder").map { args[$0 + 1] }, expected)
+                XCTAssertFalse(args.contains("--photos"))
+            }
+        }
+        var state = MenuBarState()
+        let task = state.enqueueTask(url: "https://a.example/b", replayArguments: ["--photos"], destinationLabel: "Photos", otherFolder: "/Music")
+        let output = Data("  Destination             Photos\n  Source                  Sound only\n  Destination             /Music\n".utf8)
+        state.completeTask(taskID: task.id, folder: JSONParsers.completedFolder(output))
+        XCTAssertEqual(state.tasks[0].destinationLabel, "Music")
+        XCTAssertEqual(state.tasks[0].otherFolder, "/Music")
+        XCTAssertNil(JSONParsers.completedFolder(Data("  Destination             Photos\n".utf8)))
     }
 
     func testSiteNamesMatchAccountCatalog() {

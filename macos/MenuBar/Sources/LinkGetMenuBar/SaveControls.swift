@@ -260,7 +260,7 @@ struct SaveOptionRows: View {
     }
 
     private var destinationName: String {
-        if model.options.destination == .photos { return model.t(.destPhotos) }
+        if model.options.savesToPhotos { return model.t(.destPhotos) }
         let name = (model.options.folderPath as NSString).lastPathComponent
         return name.isEmpty ? model.tr("下载文件夹", "Downloads") : name
     }

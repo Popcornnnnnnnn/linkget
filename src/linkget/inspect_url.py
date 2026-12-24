@@ -394,10 +394,12 @@ def inspect_target(
         except ValueError as error:
             payload.update(ok=False, probe_status="failed", error=classify_error(error))
             return payload
-    command = [ytdlp, "--skip-download", "--dump-single-json", "--no-playlist", "--no-warnings"]
+    command = [ytdlp, "--skip-download", "--dump-single-json", "--no-playlist"]
     if video or domain is None:
         command.append("--ignore-config")
-    if domain is None:
+    if domain is not None:
+        command.append("--no-warnings")
+    else:
         command.extend([*engines.GENERIC_PAGE_OPTIONS, "-f",
                         "ba[ext=m4a]/ba/b" if effective_audio else engines.GENERIC_VIDEO_FORMAT])
     with tempfile.TemporaryDirectory(prefix="linkget-inspect-") as session_dir:
@@ -429,7 +431,8 @@ def inspect_target(
         if engines.needs_login(messages) or domain is None and video_sites.NEEDS_ACCOUNT in messages:
             payload["login_required"] = True
             payload["probe_status"] = "login_required"
-            payload["error"] = classify_error(engines.LoginRequired(f"{site}: authentication required"), phase="login")
+            payload["error"] = classify_error(engines.LoginRequired(
+                video_sites.members_only(site) if domain is None else f"{site}: authentication required"), phase="login")
             payload["ok"] = False
             return payload
         if (domain is None and not (video or effective_audio or links.is_video_file(url))

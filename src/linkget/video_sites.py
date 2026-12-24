@@ -37,8 +37,13 @@ HIDDEN_FROM_GUESTS = "without being logged-in"
 
 
 def page_without_video(messages):
-    """True only when the site said so. A changed or broken page is a failure."""
-    return HIDDEN_FROM_GUESTS not in messages and bool(_NO_VIDEO.search(messages))
+    """True only when the site said so. yt-dlp asks for a bug report when it cannot tell."""
+    return (bool(_NO_VIDEO.search(messages)) and HIDDEN_FROM_GUESTS not in messages
+            and not re.search(r"please report this issue|HTTP Error|Unable to (?:download|extract)", messages))
+
+
+def members_only(site):
+    return f"Login required: {site} shows this only to its own members. LinkGet cannot sign in to {site}."
 
 
 class PageWithoutVideo(RuntimeError):

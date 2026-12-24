@@ -240,18 +240,18 @@ def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=Fal
     log.write(messages)
     log.flush()
     if result.returncode or ("--cookies" in command and needs_login(messages)):
+        if domain is None and (video_sites.NEEDS_ACCOUNT in messages or needs_login(messages)):
+            raise LoginRequired(video_sites.members_only(site))
         if needs_login(messages):
             raise LoginRequired(f"{site} authentication response:\n" + messages)
         if domain == "youtube.com" and ("PO Token" in messages or "JavaScript" in messages or "challenge" in messages.lower()):
             raise RuntimeError("YouTube's verification could not be completed. Run brew upgrade yt-dlp deno, then retry.\n" + "\n".join(messages.splitlines()[-6:]))
         detail = f"Could not read this {site} media.\n" + "\n".join(messages.splitlines()[-8:])
-        if domain is None and video_sites.NEEDS_ACCOUNT in messages:
-            raise LoginRequired(f"Login required: {site} shows this only to its own members. LinkGet cannot sign in to {site}.")
         if domain is None and video_sites.HIDDEN_FROM_GUESTS in messages:
             raise RuntimeError(f"{site} shows no video here to signed-out visitors. The post may be private or removed.")
         if domain is None and video_sites.page_without_video(messages):
             raise video_sites.PageWithoutVideo(detail)
-        if domain is None and "Unable to extract" in messages:
+        if domain is None and ("Unable to extract" in messages or "No video formats found" in messages):
             detail += "\nIf this page is a story without a video, save its text with --as article."
         raise RuntimeError(detail)
     try:
@@ -271,6 +271,8 @@ def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=Fal
     if info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming", "post_live"}:
         raise ValueError(f"Live or upcoming {site} streams are not supported. Try the processed replay after it ends.")
     if domain is None and not audio_only and sound_only(info):
+        if any(item.get("vcodec") not in {None, "none"} for item in info.get("formats") or []):
+            raise RuntimeError("No video on this page fits the chosen quality. Choose another quality.")
         raise video_sites.AudioOnlySource("This link has sound only. Use --audio to save it.")
     codecs = [str(item.get("vcodec") or "") for item in info.get("requested_formats") or [info]]
     if domain is None and "--recode-video" in command and any(codec.startswith(("vp", "av0")) for codec in codecs):
@@ -446,6 +448,11 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
             if audio_only or pref.is_audio:
                 command.extend(["-f", selector])
             elif domain is None:
+                if not pref.is_exact_format_id:
+                    # Many sites do not state the height. A page with sound only is saved as audio.
+                    limit = f"[height<=?{pref.target_height}]" if pref.target_height is not None else ""
+                    limit += quality._YTDLP_NO_HDR_FILTER if no_hdr else ""
+                    selector += f"/bv*{limit}+ba/b{limit}/ba"
                 # Keep a codec the user asked for. Otherwise convert what Apple apps cannot open.
                 convert = "--recode-video" if pref.codec in {"compat", "h264", "h265"} and not pref.is_exact_format_id else "--remux-video"
                 command.extend(["-f", selector, "--merge-output-format", "mp4", convert, "mp4"])

@@ -153,6 +153,11 @@ public enum ErrorDiagnoser {
             lower.range(of: "(?<![a-z0-9_-])\(code)(?![a-z0-9_-])", options: .regularExpression) != nil
         }
 
+        // Offer a sign-in only where the app has one.
+        let host = LinkDetector.detect(in: url)?.url ?? url
+        let signIn = url.isEmpty || PlatformAccountStatus.key(forURL: host) != nil
+            ? "generic_login_required_or_expired" : "site_members_only"
+
         if lower.contains("no downloadable media") || lower.contains("no photos or videos were downloaded") || lower.contains("no audio was downloaded") {
             return card(for: "no_media_found", lang: lang)
         }
@@ -199,7 +204,7 @@ public enum ErrorDiagnoser {
             return card(for: "pan_passcode_required", lang: lang)
         }
         if lower.contains("sign in to confirm") || lower.contains("not a bot") || lower.contains("--cookies-from-browser") {
-            return card(for: "generic_login_required_or_expired", lang: lang)
+            return card(for: signIn, lang: lang)
         }
         if lower.contains("extractor error") || lower.contains("extractor failed") || lower.contains("extraction failed") || lower.contains("unable to extract") || lower.contains("yt-dlp") && lower.contains("outdated") {
             return card(for: "ytdlp_outdated_extractor", lang: lang)
@@ -220,7 +225,7 @@ public enum ErrorDiagnoser {
             return card(for: "browser_not_found_or_permission", lang: lang)
         }
         if hasStatus(401) || hasStatus(403) || lower.contains("login required") || lower.contains("sign in") || lower.contains("cookie") {
-            return card(for: "generic_login_required_or_expired", lang: lang)
+            return card(for: signIn, lang: lang)
         }
         if hasStatus(404) || lower.contains("deleted") || lower.contains("private video") || lower.contains("unavailable") {
             return card(for: "media_unavailable_or_deleted", lang: lang)
@@ -493,9 +498,9 @@ public enum ErrorDiagnoser {
         case "site_members_only":
             return DiagnosisCard(
                 code: code,
-                title: zh ? "这个网站只给会员看" : "For Members of This Site Only",
-                plainReason: zh ? "要登录这个网站才能看到内容，LinkGet 暂时还不能登录它。" : "This link needs an account on the site, and LinkGet cannot sign in to it yet.",
-                steps: zh ? ["可以在浏览器里登录后观看。"] : ["Sign in and watch it in your browser."],
+                title: zh ? "这个网站不让游客看" : "This Site Refused a Guest",
+                plainReason: zh ? "可能要先登录这个网站，也可能限制了地区。LinkGet 暂时还不能登录它。" : "The link may need an account or be closed to your region. LinkGet cannot sign in to this site yet.",
+                steps: zh ? ["可以在浏览器里打开看看。"] : ["Open it in your browser."],
                 suggestedCommand: "linkget sites",
                 retryable: false,
                 fixAction: .openOriginal
@@ -574,7 +579,7 @@ public enum ErrorDiagnoser {
         case "pan_passcode_required": return zh ? "缺少提取码" : "Passcode required"
         case "missing_dependency_tool": return zh ? "缺少下载组件" : "Missing tool"
         case "generic_login_required_or_expired": return zh ? "需要登录" : "Sign-in required"
-        case "site_members_only": return zh ? "仅限网站会员" : "Members only"
+        case "site_members_only": return zh ? "不让游客看" : "Closed to guests"
         case "generic_network_error": return zh ? "网络连接中断" : "Network error"
         case "generic_rate_limit", "telegram_flood_wait": return zh ? "触发频率限制" : "Rate limited"
         case "drm_encrypted_video": return zh ? "受 DRM 加密保护" : "DRM protected"

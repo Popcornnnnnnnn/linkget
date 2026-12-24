@@ -187,13 +187,6 @@ final class CLIRunner: @unchecked Sendable {
     private let lock = NSLock()
     private var runningProcesses: [String: Process] = [:]
     private var cancelledTaskIDs: Set<String> = []
-    private var storedOtherFolder = ""
-
-    /// Where audio and articles go when the user saves to Photos, which cannot hold them.
-    var otherFolder: String {
-        get { lock.lock(); defer { lock.unlock() }; return storedOtherFolder }
-        set { lock.lock(); defer { lock.unlock() }; storedOtherFolder = newValue }
-    }
 
     private static let verificationCacheLock = NSLock()
     private static var verificationCache: [String: (mtime: Date?, valid: Bool)] = [:]
@@ -323,6 +316,7 @@ final class CLIRunner: @unchecked Sendable {
         arguments: [String],
         taskID: String? = nil,
         proxyOverride: String = "",
+        otherFolder: String = "",
         interruptOnCancel: Bool = false,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> CLIExecutionResult {
@@ -331,6 +325,7 @@ final class CLIRunner: @unchecked Sendable {
             arguments: arguments,
             taskID: taskID,
             proxyOverride: proxyOverride,
+            otherFolder: otherFolder,
             interruptOnCancel: interruptOnCancel,
             onLine: onLine,
             onStdoutLine: nil
@@ -442,6 +437,7 @@ final class CLIRunner: @unchecked Sendable {
         arguments: [String],
         taskID: String?,
         proxyOverride: String,
+        otherFolder: String = "",
         interruptOnCancel: Bool = false,
         onLine: (@Sendable (String) -> Void)?,
         onStdoutLine: (@Sendable (String) -> Void)?
@@ -475,8 +471,7 @@ final class CLIRunner: @unchecked Sendable {
                 }
                 env["LINKGET_NON_INTERACTIVE"] = "1"
                 env["PYTHONUNBUFFERED"] = "1"
-                let folder = self.otherFolder
-                env["LINKGET_OTHER_FOLDER"] = folder.isEmpty ? NSHomeDirectory() + "/Downloads" : folder
+                if !otherFolder.isEmpty { env["LINKGET_OTHER_FOLDER"] = otherFolder }
                 // Prefer the bundled Go pan-engine inside LinkGet.app/Contents/Resources/bin/linkget-pan when present.
                 if (env["LINKGET_PAN_BIN"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    let bundledPan = Bundle.main.resourceURL?.appendingPathComponent("bin/linkget-pan").path,

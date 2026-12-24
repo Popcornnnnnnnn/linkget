@@ -152,8 +152,9 @@ def classify_response(domain, code, data):
         return Session("unverified", f"Website login check returned HTTP {code} without account data")
     if domain == "instagram.com":
         user = data.get("form_data")
+        fields = user.get("profile_edit_params") if isinstance(user, dict) else None
         if code == 200 and data.get("status") == "ok" and isinstance(user, dict) and (
-                user.get("username") or isinstance(user.get("profile_edit_params"), dict)):
+                user.get("username") or isinstance(fields, dict) and "username" in fields):
             return Session("valid", "Valid", str(user.get("username") or ""))
         if data.get("message") in ("login_required", "login_again", "session_invalid"):
             return Session("invalid", "Session rejected")

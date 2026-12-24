@@ -81,6 +81,7 @@ class SessionTests(unittest.TestCase):
         for domain, data in [
             ("instagram.com", {"status": "ok", "user": {"pk": 1}}),
             ("instagram.com", {"status": "ok", "form_data": {}}),
+            ("instagram.com", {"status": "ok", "form_data": {"profile_edit_params": {}}}),
             ("x.com", {"screen_name": "example"}),
             ("x.com", {"data": {"user": {"result": {"__typename": "User", "rest_id": "1"}}}}),
             ("x.com", {"data": {"viewer": []}}),
