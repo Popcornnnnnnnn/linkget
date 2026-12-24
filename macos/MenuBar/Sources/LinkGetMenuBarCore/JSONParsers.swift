@@ -882,26 +882,6 @@ public enum JSONParsers {
         )
     }
 
-    public static func parseMCPConfigJSON(_ data: Data) throws -> (command: String, args: [String]) {
-        guard let dict = try jsonObject(with: data) as? [String: Any] else {
-            throw JSONParseError.unexpectedShape("mcp config payload must be an object")
-        }
-        if let servers = dict["mcpServers"] as? [String: Any],
-           let lg = servers["linkget"] as? [String: Any] {
-            let cmd = stringValue(lg["command"])
-            let args = (lg["args"] as? [String]) ?? []
-            return (cmd, args)
-        }
-        if let mcp = dict["mcp"] as? [String: Any],
-           let servers = mcp["servers"] as? [String: Any],
-           let lg = servers["linkget"] as? [String: Any] {
-            let cmd = stringValue(lg["command"])
-            let args = (lg["args"] as? [String]) ?? []
-            return (cmd, args)
-        }
-        throw JSONParseError.unexpectedShape("missing linkget MCP server entry")
-    }
-
     /// A destination directory alone does not identify a file that can be opened or dragged.
     public static func completedFilePath(_ data: Data) -> String? {
         guard let result = try? jsonObject(with: data) as? [String: Any], result["ok"] as? Bool == true else { return nil }

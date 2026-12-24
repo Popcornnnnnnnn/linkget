@@ -177,8 +177,7 @@ final class AppModel: ObservableObject {
     @Published var authActivityBanner: String? = nil
 
     // U19 MCP
-    @Published var selectedMCPClient: MCPClientTarget = .claudeDesktop
-    @Published var mcpCopiedFlash: Bool = false
+    @Published var agentPromptCopied = false
 
     // U09, U10, U17 Settings, Doctor, Help
     @Published var doctorStatus: DoctorStatus?
@@ -240,14 +239,6 @@ final class AppModel: ObservableObject {
         async let acc: Void = refreshAccountsStatus()
         async let hist: Void = refreshHistory()
         _ = await (doc, acc, hist)
-    }
-
-    /// Single source of truth for MCP preview snippet AND Copy Configuration clipboard output.
-    var effectiveMCPBinaryPath: String {
-        if let path = resolvedCLIPath, !path.isEmpty {
-            return path
-        }
-        return "linkget"
     }
 
     private func invalidateCloudAndTorrentResults() {
@@ -1979,16 +1970,12 @@ final class AppModel: ObservableObject {
         statusBanner = t(.copiedToast)
     }
 
-    func copyMCPConfig() {
-        let snippet = MCPToolCatalog.generateConfig(
-            for: selectedMCPClient,
-            binaryPath: effectiveMCPBinaryPath
-        )
-        copyToClipboard(snippet)
-        mcpCopiedFlash = true
+    func copyAgentPrompt() {
+        copyToClipboard(MCPToolCatalog.setupPrompt(binaryPath: resolvedCLIPath ?? "linkget", lang: lang))
+        agentPromptCopied = true
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            self?.mcpCopiedFlash = false
+            self?.agentPromptCopied = false
         }
     }
 

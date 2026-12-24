@@ -127,15 +127,6 @@ public enum InboxInspectorTab: String, CaseIterable, Codable, Sendable, Identifi
     public var id: String { rawValue }
 }
 
-public enum MCPClientTarget: String, CaseIterable, Codable, Sendable, Identifiable {
-    case claudeDesktop = "Claude Desktop"
-    case cursor = "Cursor"
-    case codex = "Codex"
-    case t3Code = "T3 Code"
-
-    public var id: String { rawValue }
-}
-
 public struct QuickSaveOptions: Equatable, Codable, Sendable {
     public var mode: QuickSaveMode
     public var destination: SaveDestination

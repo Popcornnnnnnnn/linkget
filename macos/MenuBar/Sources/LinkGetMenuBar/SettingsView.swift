@@ -18,7 +18,7 @@ struct SettingsView: View {
                     group(.saving, "square.and.arrow.down", model.tr("保存", "Saving"), status: { EmptyView() }) { saving }
                     group(.general, "gearshape", model.t(.general), status: { EmptyView() }) { general }
                     group(.ai, "sparkles", model.tr("AI 工具", "AI Tools"),
-                          status: { Text(model.tr("让 Claude 等直接调用", "Use from Claude and others")).allowsHitTesting(false) }) { aiTools }
+                          status: { Text(model.tr("让 AI 帮你存链接", "Let your AI save links")).allowsHitTesting(false) }) { aiTools }
                     group(.doctor, "wrench.and.screwdriver", model.tr("运行检查", "Health Check"), status: { doctorStatus.allowsHitTesting(false) }) { doctor }
                     group(.help, "questionmark.circle", model.t(.helpCenterTitle), status: { EmptyView() }) { help }
                 }
@@ -208,25 +208,17 @@ struct SettingsView: View {
     // MARK: - AI tools
 
     @ViewBuilder private var aiTools: some View {
-        let config = MCPToolCatalog.generateConfig(for: model.selectedMCPClient, binaryPath: model.effectiveMCPBinaryPath)
-        let path = MCPToolCatalog.configPathHint(for: model.selectedMCPClient)
-        pickerRow("app.connected.to.app.below.fill", model.tr("用在", "Use In"), $model.selectedMCPClient,
-                  MCPClientTarget.allCases.map { ($0, $0.rawValue) })
-        row("doc.text", model.tr("配置文件", "Config File")) {
-            Text(path).foregroundStyle(palette.textSecondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-        }
-        Text(config).font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.textSecondary).textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-            .background(palette.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .padding(.vertical, 6)
-        HStack {
-            Button(model.tr(showsTools ? "收起工具列表" : "查看 \(MCPToolCatalog.tools.count) 个工具",
-                            showsTools ? "Hide Tools" : "Show \(MCPToolCatalog.tools.count) Tools")) { showsTools.toggle() }
-                .buttonStyle(RowButtonStyle())
-            Spacer()
-            Button(model.t(model.mcpCopiedFlash ? .mcpConfigCopied : .mcpCopyConfig)) { model.copyMCPConfig() }
-                .buttonStyle(PrimaryButtonStyle())
-        }.padding(.vertical, 4)
+        Button { model.copyAgentPrompt() } label: {
+            row("text.bubble", model.tr("发给你的 AI，它会自己装好", "Send this to your AI and it sets itself up")) {
+                Text(model.agentPromptCopied ? model.tr("已复制", "Copied") : model.tr("复制 Prompt", "Copy Prompt")).modifier(RowCapsule())
+            }
+        }.rowButton()
+        Button { showsTools.toggle() } label: {
+            row("hammer", model.tr("它能做什么", "What It Can Do")) {
+                Text(model.tr("\(MCPToolCatalog.tools.count) 个工具", "\(MCPToolCatalog.tools.count) tools")).foregroundStyle(palette.textSecondary)
+                Image(systemName: showsTools ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .semibold)).frame(width: 12)
+            }
+        }.rowButton()
         if showsTools {
             ForEach(MCPToolCatalog.tools) { tool in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {

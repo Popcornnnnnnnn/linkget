@@ -46,7 +46,7 @@ flowchart TB
 - **零门槛捕获：** 剪贴板自动识别、URL/文件拖放、全局快捷键（`⌥⌘L`），以及基于 Apple Vision 的**一键识别剪贴板二维码**。
 - **可视化扫码与零 F12 登录：** 图形化二维码登录（B站及网盘），以及**无需打开 F12** 的视频号独立浏览器登录（`weixin`）。
 - **人话级错误诊断：** 自动对凭据脱敏，将晦涩的解析器、网络与 Cookie 报错翻译为清晰的排查与修复建议。
-- **一键复制 MCP 配置：** 在「设置 → AI & MCP」复制 Claude Desktop、Cursor、Codex、T3 Code 的标准 MCP 配置 JSON。
+- **让 AI 自己装好：** 在「设置 → AI 工具」复制一段 prompt，发给任意 AI agent，它会自己接好 LinkGet。
 - **一条命令安装（Apple 芯片）：**
   ```sh
   linkget install-menubar
@@ -79,7 +79,24 @@ flowchart TB
 | **Go `pan-engine`（网盘 / BT / TG）** | `pan_providers`、`pan_detect`、`pan_parse_share` |
 | **任务管理、健康与引导** | `get_task`、`retry_task`、`clean_stages`、`doctor`、`get_setup_guide`、`diagnose_error` |
 
-将以下配置添加到 **Claude Desktop**、**Cursor**、**Codex** 或 **T3 Code**（也可在菜单栏应用内一键复制）：
+把这段话发给你的 AI agent，它会自己接好 LinkGet。菜单栏应用的「设置 → AI 工具」里也能一键复制。
+
+```text
+请把 LinkGet 接到你自己身上。装好以后，我发链接给你，你就能直接下载、阅读和搜索。
+
+LinkGet 是这台 Mac 上的命令行工具，自带 MCP server（stdio）：
+- 命令：linkget
+- 参数：mcp
+
+请你自己完成，不要让我手动改文件：
+1. 确认命令能运行。如果找不到，先执行 brew install Popcornnnnnnnn/tap/linkget，再用装好的路径。如果你运行不了这台 Mac 上的命令，直接告诉我，到此为止。
+2. 判断你自己是哪个 AI 工具（只装给你自己，不管电脑上的其他工具），用它自己的方式添加这个 MCP server：名字叫 linkget，对所有项目生效。先看它有没有添加命令（例如 claude mcp add --scope user、codex mcp add、opencode mcp add）；没有就改它的配置文件，改之前先备份，只动 linkget 这一项。已经添加过就更新，不要重复。需要权限就向我申请，不要直接放弃。
+3. 如果这个工具不支持 MCP，就在它的全局说明文件里加一小段：处理链接时运行 linkget，每次带上 --non-interactive --json，用法看 linkget --help。
+4. 检查结果：确认配置已生效，并且这个 MCP server 能启动、能列出工具。先不要下载任何东西。
+5. 最后简单告诉我：装好了没有，改了哪个文件，要不要重启或新开对话。
+```
+
+想手动配置，可以运行 `linkget mcp-config`，或把下面这段加进工具的 MCP 配置：
 
 ```json
 {

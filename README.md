@@ -46,7 +46,7 @@ Saved items appear below as a dated cover grid or a list. Select one to see its 
 - **Zero-friction capture:** Clipboard watcher, drag-and-drop URLs/files, global hotkey (`⌥⌘L`), and 1-click **Scan Clipboard QR** via Apple Vision.
 - **Visual QR & zero-F12 login:** Guided visual QR sign-in (Bilibili & cloud drives) and zero-F12 isolated browser login for WeChat Channels (`weixin`).
 - **Human-readable error diagnosis:** Translates raw extractor, network, and cookie failures into plain-language recovery steps with credentials redacted.
-- **1-click MCP config copy:** Copy ready-to-paste JSON for Claude Desktop, Cursor, Codex, or T3 Code from **Settings → AI & MCP**.
+- **Let your AI set itself up:** **Settings → AI Tools** copies a prompt. Send it to any AI agent and it connects LinkGet on its own.
 - **One-command install (Apple Silicon):**
   ```sh
   linkget install-menubar
@@ -79,7 +79,24 @@ A zero-dependency stdlib JSON-RPC 2.0 stdio MCP server exposing **20 native tool
 | **Go `pan-engine` (Cloud / BT / TG)** | `pan_providers`, `pan_detect`, `pan_parse_share` |
 | **Tasks, Health & Onboarding** | `get_task`, `retry_task`, `clean_stages`, `doctor`, `get_setup_guide`, `diagnose_error` |
 
-Add to **Claude Desktop**, **Cursor**, **Codex**, or **T3 Code** (or use 1-click copy inside the Menu Bar App):
+Send this to your AI agent and it connects LinkGet on its own. The menu bar app copies the same prompt from **Settings → AI Tools**.
+
+```text
+Connect LinkGet to yourself. After that I can send you a link and you can download, read or search it for me.
+
+LinkGet is a command-line tool on this Mac with a built-in MCP server (stdio):
+- Command: linkget
+- Arguments: mcp
+
+Do this yourself. Don't ask me to edit files:
+1. Check that the command runs. If it is missing, run brew install Popcornnnnnnnn/tap/linkget and use the installed path. If you can't run commands on this Mac, tell me and stop.
+2. Work out which AI tool you are (set up only yourself, not other tools on this Mac), and add this MCP server the way that tool expects: name it linkget and make it available in every project. Look for an add command first (for example claude mcp add --scope user, codex mcp add or opencode mcp add). Otherwise edit its config file: back it up first and change only the linkget entry. If linkget is already there, update it instead of adding a second one. If you need permission, ask me for it rather than giving up.
+3. If the tool doesn't support MCP, add a short note to its global instructions file: for links, run linkget with --non-interactive --json, and see linkget --help for usage.
+4. Check the result: the configuration is in effect, and the MCP server starts and lists its tools. Don't download anything yet.
+5. Then tell me briefly whether it worked, which file changed, and whether I need to restart or open a new chat.
+```
+
+To do it by hand, run `linkget mcp-config`, or add this to your tool's MCP configuration:
 
 ```json
 {

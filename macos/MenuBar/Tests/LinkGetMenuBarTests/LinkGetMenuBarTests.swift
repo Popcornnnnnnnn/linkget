@@ -360,17 +360,15 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(L10n.text(.readOnlyBadge, lang: .zh), "只读")
     }
 
-    func testMCPCatalogHasAll20ToolsAndValidClientConfigs() throws {
+    func testMCPCatalogHasAll20Tools() {
         XCTAssertEqual(MCPToolCatalog.tools.count, 20)
-        for target in MCPClientTarget.allCases {
-            let cfg = MCPToolCatalog.generateConfig(for: target, binaryPath: "/opt/homebrew/bin/linkget")
-            XCTAssertTrue(cfg.contains("/opt/homebrew/bin/linkget"))
-            XCTAssertTrue(cfg.contains("mcp"))
-            if target != .codex {
-                let parsed = try JSONParsers.parseMCPConfigJSON(cfg.data(using: .utf8)!)
-                XCTAssertEqual(parsed.command, "/opt/homebrew/bin/linkget")
-                XCTAssertEqual(parsed.args, ["mcp"])
-            }
+    }
+
+    func testReadmesCarryTheSamePromptAsTheApp() throws {
+        let repo = URL(fileURLWithPath: #filePath).pathComponents.dropLast(5).joined(separator: "/")
+        for (file, lang) in [("README.md", ResolvedLanguage.en), ("README.zh-CN.md", .zh)] {
+            let readme = try String(contentsOfFile: "\(repo)/\(file)", encoding: .utf8)
+            XCTAssertTrue(readme.contains(MCPToolCatalog.setupPrompt(binaryPath: "linkget", lang: lang)), file)
         }
     }
 
@@ -413,7 +411,6 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(authPlatformsMap["weixin"], true)
         XCTAssertEqual(authPlatformsMap["telegram"], false)
         XCTAssertEqual(CommandBuilder.buildAuthStatusArguments(), ["auth", "status", "--json"])
-        XCTAssertEqual(try CommandBuilder.buildMCPConfigArguments(client: "claude"), ["mcp-config", "--client", "claude", "--json"])
 
         let diagJSON = """
         {"diagnosis": {"code": "bilibili_vip_or_4k_login", "title": "Need QR", "plain_reason": "4K requires sign-in", "steps": ["Scan QR"], "suggested_command": "linkget auth bilibili --qr", "retryable": true}}

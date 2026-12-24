@@ -183,8 +183,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case gdriveWizardScopeNote
 
     // MCP Hub (U19)
-    case mcpCopyConfig
-    case mcpConfigCopied
     case mcpGroupMedia
     case mcpGroupArticles
     case mcpGroupAIRead
@@ -478,8 +476,6 @@ public enum L10n {
         .gdriveWizardSelectFile: "或点击选择 JSON 文件",
         .gdriveWizardInvalidBadge: "JSON 格式不合法（缺少客户端凭据）",
         .gdriveWizardScopeNote: "仅限 LinkGet 专属目录，最小权限授权",
-        .mcpCopyConfig: "复制配置",
-        .mcpConfigCopied: "已复制配置",
         .mcpGroupMedia: "音视频与嗅探",
         .mcpGroupArticles: "文章与评论",
         .mcpGroupAIRead: "AI 内容阅读",
@@ -697,8 +693,6 @@ public enum L10n {
         .gdriveWizardSelectFile: "Or choose JSON file",
         .gdriveWizardInvalidBadge: "Invalid JSON (missing client credentials)",
         .gdriveWizardScopeNote: "Minimal permission: dedicated LinkGet folder only",
-        .mcpCopyConfig: "Copy Configuration",
-        .mcpConfigCopied: "Copied",
         .mcpGroupMedia: "Media & Sniffing",
         .mcpGroupArticles: "Articles & Comments",
         .mcpGroupAIRead: "AI Content Reading",
