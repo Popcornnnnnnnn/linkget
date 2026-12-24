@@ -12,7 +12,8 @@
 - Rows respond across their full width, and every control reacts to the pointer. Small icons have larger click areas.
 - AI Tools now copies a prompt instead of a config file. Send it to any AI agent and the agent connects LinkGet on its own.
 - Window buttons, switches and other system controls now have the size and look of the macOS version you use.
-- Accounts that work show just a green check and come first, and the sign-in buttons line up. Click a row to see the account name and when the site last confirmed it.
+- The accounts page lists services from mainland China first, then the others.
+- Accounts that work show just a green check, and the sign-in buttons line up. Click a row to see the account name and when the site last confirmed it.
 - WeChat Channels counts as signed in only after you scan the QR code. Opening the window and closing it used to be enough, because Yuanbao gives visitors a guest identity. A guest session saved earlier now shows as signed out once the app or `linkget auth status --verify` checks it.
 - Closing the WeChat sign-in window ends the wait right away and says that the sign-in was not completed.
 - `linkget auth SITE --browser-login` waits until the site confirms the account, and reports a failure otherwise.

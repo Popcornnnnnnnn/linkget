@@ -898,6 +898,21 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
         return hosts.first { $0.value.contains { host == $0 || host.hasSuffix("." + $0) } }?.key
     }
 
+    private static let mainlandKeys: Set = ["weixin", "bilibili", "baidu", "quark", "pan123", "xiaohongshu", "douyin", "weibo"]
+
+    /// The accounts page: services from mainland China first. In each half, sign-ins to renew, then what works,
+    /// then what can be added. `others` are sites that stay in the menu until used.
+    public static func accountsPage(_ accounts: [PlatformAccountStatus]) -> (rows: [PlatformAccountStatus], others: [PlatformAccountStatus]) {
+        let rank = { (account: PlatformAccountStatus) in
+            account.state == .expired ? 0 : account.authKind == .noLoginNeeded ? 2 : account.state == .connected ? 1
+                : account.authKind == .browserSignIn ? 4 : 3
+        }
+        let sorted = [true, false].flatMap { mainland in
+            (0...4).flatMap { group in accounts.filter { mainlandKeys.contains($0.key) == mainland && rank($0) == group } }
+        }
+        return (sorted.filter { rank($0) < 4 }, sorted.filter { rank($0) == 4 })
+    }
+
     /// Most links on these sites work without an account, so they stay out of the list until used.
     private static let browserSites: [PlatformAccountStatus] = [
         ("instagram", "Instagram", "Instagram", "camera"), ("x", "X", "X", "at"),

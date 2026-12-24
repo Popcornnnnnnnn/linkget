@@ -272,4 +272,15 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(JSONParsers.completedFilePath(Data(#"{"ok":true,"dest_dir":"/folder"}"#.utf8)))
         XCTAssertNil(JSONParsers.completedFilePath(Data(#"{"ok":true,"report":{"written_files":["a","b"]}}"#.utf8)))
     }
+
+    func testAccountsPageListsMainlandServicesFirst() {
+        var accounts = PlatformAccountStatus.defaultCatalog()
+        for (key, state) in [("x", AccountConnectionState.connected), ("bilibili", .connected), ("gdrive", .expired), ("quark", .expired)] {
+            accounts[accounts.firstIndex { $0.key == key }!].state = state
+        }
+        let page = PlatformAccountStatus.accountsPage(accounts)
+        XCTAssertEqual(page.rows.map(\.key),
+                       ["quark", "bilibili", "weixin", "baidu", "pan123", "gdrive", "x", "mega", "telegram", "pikpak"])
+        XCTAssertEqual(page.others.map(\.key), ["xiaohongshu", "douyin", "weibo", "instagram", "youtube", "tiktok", "pixiv"])
+    }
 }
