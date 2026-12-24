@@ -60,6 +60,7 @@ public struct MenuBarState: Equatable, Sendable {
         destinationLabel: String = "",
         scopeSummary: String = "",
         proxyOverride: String = "",
+        thumbnailURL: String? = nil,
         now: Date = Date()
     ) -> DownloadTaskItem {
         let detected = LinkDetector.detect(in: url)
@@ -77,6 +78,7 @@ public struct MenuBarState: Equatable, Sendable {
             destinationLabel: destinationLabel,
             scopeSummary: scopeSummary,
             proxyOverride: proxyOverride,
+            thumbnailURL: thumbnailURL,
             createdAt: now,
             updatedAt: now
         )
@@ -142,6 +144,10 @@ public struct MenuBarState: Equatable, Sendable {
         tasks[idx].status = .cancelled
         tasks[idx].etaText = ""
         tasks[idx].updatedAt = now
+    }
+
+    public mutating func removeTask(taskID: String) {
+        tasks.removeAll { $0.id == taskID && $0.status.isTerminal }
     }
 
     public mutating func clearFinishedTasks() {

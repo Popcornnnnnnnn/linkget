@@ -8,10 +8,13 @@ final class WorkspaceTests: XCTestCase {
                       "file:///example/sample.torrent", "https://example.org/file.torrent?download=1"] {
             XCTAssertEqual(LinkDetector.inboxPicker(for: input), .torrent, input)
         }
-        for input in ["saved", "me", "t.me/studio", "https://t.me/c/44", "@studio"] {
+        for input in ["t.me/studio", "https://t.me/c/44", "@studio"] {
             XCTAssertEqual(LinkDetector.inboxPicker(for: input), .telegram, input)
         }
-        XCTAssertEqual(LinkDetector.inboxPicker(for: "studio", telegramMode: true), .telegram)
+        for name in ["saved", "me", "studio"] {
+            XCTAssertNil(LinkDetector.inboxPicker(for: name), name)
+            XCTAssertEqual(LinkDetector.inboxPicker(for: name, telegramMode: true), .telegram, name)
+        }
         XCTAssertEqual(LinkDetector.telegramTarget("@studio"), "t.me/studio")
         XCTAssertEqual(LinkDetector.telegramTarget("studio"), "t.me/studio")
         XCTAssertEqual(LinkDetector.telegramTarget("saved"), "saved")
@@ -19,6 +22,43 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(LinkDetector.inboxPicker(for: "https://pan.baidu.com/s/demo 提取码 abcd", telegramMode: true), .pan)
         XCTAssertNil(LinkDetector.inboxPicker(for: "https://www.bilibili.com/video/demo", telegramMode: true))
         XCTAssertNil(LinkDetector.inboxPicker(for: "https://t.me.example.org/"))
+    }
+
+    func testWordsSearchTheLibraryAndLinksNeverDo() {
+        for input in ["本地优先", "saved", "swift concurrency", "C++", "and/or", "4K HDR"] {
+            XCTAssertTrue(LinkDetector.isSearch(input), input)
+            XCTAssertFalse(LinkDetector.isSearch(input, telegramMode: true), input)
+        }
+        for input in ["", "  ", "https://youtu.be/abc", "youtube.com/watch?v=abc", "t.me/studio", "@studio", "https://",
+                      "magnet:?xt=urn:btih:0123456789abcdef", "看这个 https://youtu.be/abc 很好", "/example/sample.torrent"] {
+            XCTAssertFalse(LinkDetector.isSearch(input), input)
+        }
+    }
+
+    func testOnlyFinishedTasksCanBeRemoved() {
+        var state = MenuBarState()
+        state.enqueueTask(id: "a", url: "https://youtu.be/abc", thumbnailURL: "https://example.org/a.jpg")
+        state.removeTask(taskID: "a")
+        XCTAssertEqual(state.tasks.first?.thumbnailURL, "https://example.org/a.jpg")
+        state.cancelTask(taskID: "a")
+        state.removeTask(taskID: "a")
+        XCTAssertTrue(state.tasks.isEmpty)
+    }
+
+    func testDefaultQualitySurvivesOldSettings() throws {
+        var settings = MenuBarSettings()
+        settings.defaultQuality = .q1080p
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        XCTAssertEqual(try JSONDecoder().decode(MenuBarSettings.self, from: JSONSerialization.data(withJSONObject: json)).defaultQuality, .q1080p)
+        json["defaultQuality"] = nil
+        XCTAssertEqual(try JSONDecoder().decode(MenuBarSettings.self, from: JSONSerialization.data(withJSONObject: json)).defaultQuality, .best)
+    }
+
+    func testRemainingTimeReadsAsWords() {
+        XCTAssertEqual(ByteFormatting.remaining("00:09", lang: .zh), "剩 9 秒")
+        XCTAssertEqual(ByteFormatting.remaining("04:50", lang: .en), "5 min left")
+        XCTAssertEqual(ByteFormatting.remaining("01:02:03", lang: .zh), "剩 1 小时 2 分")
+        for unknown in ["", "Unknown", "--:--"] { XCTAssertEqual(ByteFormatting.remaining(unknown, lang: .zh), "") }
     }
 
     func testAutoPreviewOnlyAcceptsOneCompleteMediaLink() {
@@ -139,17 +179,6 @@ final class WorkspaceTests: XCTestCase {
                 XCTAssertEqual(LinkDetector.localizedSiteName(platform.key, lang: lang), platform.displayName(lang: lang))
             }
         }
-    }
-
-    func testLegacyWorkspaceRoutes() throws {
-        XCTAssertEqual(WorkspaceSection.allCases, [.inbox, .library, .accounts, .settings])
-        for (source, destination) in [("cloud", WorkspaceSection.inbox), ("mcp", .settings), ("library", .library)] {
-            let route = try XCTUnwrap(WorkspaceRoute(source))
-            XCTAssertEqual(route.section, destination)
-            XCTAssertEqual(route.showMCP, source == "mcp")
-            XCTAssertEqual(try JSONDecoder().decode(WorkspaceSection.self, from: JSONEncoder().encode(source)), destination)
-        }
-        XCTAssertNil(WorkspaceRoute("missing"))
     }
 
     func testAdditiveCoverFieldsAndCollectionMerge() throws {

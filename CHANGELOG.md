@@ -5,6 +5,14 @@
 - LinkGet removes verified temporary copies after saving to a folder or Photos and shows where it kept any subtitles or danmaku it could not save separately.
 - `linkget read cancel` now stops a task that was submitted from a script's background job.
 - Say so when a link has no photos, video or audio, such as a text-only X post, instead of reporting an unknown error or deleted content. The app offers to open the post.
+- Redesign the menu bar panel and the main window, with Liquid Glass on macOS 26 and later. Earlier versions get the same layout with solid surfaces.
+- The main window now has one input: paste a link to save it, or type words to search what you saved. Saved items, running tasks and failures share the same page, and accounts, preferences, AI tools and help share one settings page.
+- Opening the panel fills in the link you just copied, and a copied QR code is recognized on its own.
+- A failed task shows one button that starts the fix. Add Edit and Window menus, so ⌘C, ⌘V and ⌘A work in every text field.
+- Use a larger, solid LinkGet mark as the menu bar icon. A dot shows that a copied link is waiting.
+- Save a Bilibili video without signing in when `--quality` asks for a quality that is already available, such as 480p.
+- Save links that point straight to a video file, such as `https://example.org/clip.mp4`, without `--video`.
+- When YouTube asks to sign in, say so instead of reporting yt-dlp as missing.
 - The app no longer mistakes digits in a link for HTTP errors such as 401, 404 or 429.
 
 ## 0.5.1 (2026-12-22)

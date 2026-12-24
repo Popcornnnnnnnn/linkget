@@ -2920,6 +2920,7 @@ def explain_error_for_human(
         category_hint == "missing_dependency_tool"
         or (
             missing_tool is not None
+            and not _is_cookie_or_bot_prompt
             and any(tok in lowered for tok in ("not found", "missing", "need ", "needs ", "no such file", "not installed", "not built"))
         )
     ):

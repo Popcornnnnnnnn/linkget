@@ -79,56 +79,12 @@ public enum SubfolderMode: String, CaseIterable, Codable, Sendable, Identifiable
     public var id: String { rawValue }
 }
 
-public enum WorkspaceSection: String, CaseIterable, Codable, Sendable, Identifiable {
+/// Places other parts of the app can open. The first two are the home page, the others the settings page.
+public enum WorkspaceSection: Sendable {
     case inbox
     case library
     case accounts
     case settings
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let key = try container.decode(String.self)
-        guard let route = WorkspaceRoute(key) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown workspace section")
-        }
-        self = route.section
-    }
-
-    public var id: String { rawValue }
-
-    public var symbolName: String {
-        switch self {
-        case .inbox: return "tray.and.arrow.down"
-        case .library: return "books.vertical"
-        case .accounts: return "person.crop.circle.badge.checkmark"
-        case .settings: return "slider.horizontal.3"
-        }
-    }
-
-    public func title(lang: ResolvedLanguage) -> String {
-        switch self {
-        case .inbox: return L10n.text(.navInbox, lang: lang)
-        case .library: return L10n.text(.navLibrary, lang: lang)
-        case .accounts: return L10n.text(.navAccounts, lang: lang)
-        case .settings: return L10n.text(.navSettings, lang: lang)
-        }
-    }
-}
-
-public struct WorkspaceRoute: Equatable, Sendable {
-    public let section: WorkspaceSection
-    public let showMCP: Bool
-
-    public init?(_ key: String) {
-        showMCP = key == "mcp"
-        switch key {
-        case "cloud": section = .inbox
-        case "mcp": section = .settings
-        default:
-            guard let value = WorkspaceSection(rawValue: key) else { return nil }
-            section = value
-        }
-    }
 }
 
 public enum InboxPicker: String, CaseIterable, Codable, Sendable, Identifiable {
@@ -274,6 +230,7 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
     public var destinationLabel: String
     public var scopeSummary: String
     public var proxyOverride: String
+    public var thumbnailURL: String?
     public let createdAt: Date
     public var updatedAt: Date
 
@@ -295,6 +252,7 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         destinationLabel: String = "",
         scopeSummary: String = "",
         proxyOverride: String = "",
+        thumbnailURL: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -315,6 +273,7 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         self.destinationLabel = destinationLabel
         self.scopeSummary = scopeSummary
         self.proxyOverride = proxyOverride
+        self.thumbnailURL = thumbnailURL
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -322,7 +281,7 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, url, title, site, mode, status, progress, speedText, etaText, sizeText
         case outputPath, errorMessage, diagnosisCode
-        case replayArguments, destinationLabel, scopeSummary, proxyOverride
+        case replayArguments, destinationLabel, scopeSummary, proxyOverride, thumbnailURL
         case createdAt, updatedAt
     }
 
@@ -345,6 +304,7 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
         self.destinationLabel = try c.decodeIfPresent(String.self, forKey: .destinationLabel) ?? ""
         self.scopeSummary = try c.decodeIfPresent(String.self, forKey: .scopeSummary) ?? ""
         self.proxyOverride = try c.decodeIfPresent(String.self, forKey: .proxyOverride) ?? ""
+        self.thumbnailURL = try c.decodeIfPresent(String.self, forKey: .thumbnailURL)
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
@@ -1223,6 +1183,7 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
     public var defaultDestination: SaveDestination
     public var defaultFolderPath: String
     public var defaultSubfolder: SubfolderMode
+    public var defaultQuality: VideoQuality
     public var language: AppLanguage
     public var theme: AppThemeMode
     public var launchAtLogin: Bool
@@ -1240,6 +1201,7 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
         defaultDestination: SaveDestination = .photos,
         defaultFolderPath: String = "",
         defaultSubfolder: SubfolderMode = .none,
+        defaultQuality: VideoQuality = .best,
         language: AppLanguage = .system,
         theme: AppThemeMode = .system,
         launchAtLogin: Bool = false,
@@ -1256,6 +1218,7 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
         self.defaultDestination = defaultDestination
         self.defaultFolderPath = defaultFolderPath
         self.defaultSubfolder = defaultSubfolder
+        self.defaultQuality = defaultQuality
         self.language = language
         self.theme = theme
         self.launchAtLogin = launchAtLogin
@@ -1265,7 +1228,7 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case cliPathOverride, clipboardWatchEnabled, hotkeyEnabled, hotkey
         case proxyOverride, notificationsEnabled, completionSoundEnabled, soundName
-        case defaultDestination, defaultFolderPath, defaultSubfolder
+        case defaultDestination, defaultFolderPath, defaultSubfolder, defaultQuality
         case language, theme, launchAtLogin, hasCompletedOnboarding
     }
 
@@ -1282,6 +1245,7 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
         self.defaultDestination = try c.decodeIfPresent(SaveDestination.self, forKey: .defaultDestination) ?? .photos
         self.defaultFolderPath = try c.decodeIfPresent(String.self, forKey: .defaultFolderPath) ?? ""
         self.defaultSubfolder = try c.decodeIfPresent(SubfolderMode.self, forKey: .defaultSubfolder) ?? .none
+        self.defaultQuality = try c.decodeIfPresent(VideoQuality.self, forKey: .defaultQuality) ?? .best
         self.language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         self.theme = try c.decodeIfPresent(AppThemeMode.self, forKey: .theme) ?? .system
         self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
@@ -1312,6 +1276,18 @@ public enum ByteFormatting {
             return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%02d:%02d", m, s)
+    }
+
+    /// "00:09" from the downloader reads as "剩 9 秒".
+    public static func remaining(_ clock: String, lang: ResolvedLanguage) -> String {
+        let parts = clock.split(separator: ":").map { Int($0) }
+        guard !parts.isEmpty, parts.count <= 3, !parts.contains(nil) else { return "" }
+        let seconds = parts.reduce(0) { $0 * 60 + ($1 ?? 0) }
+        let zh = lang.isChinese
+        if seconds < 60 { return zh ? "剩 \(seconds) 秒" : "\(seconds) s left" }
+        let minutes = (seconds + 30) / 60
+        if minutes < 60 { return zh ? "剩 \(minutes) 分钟" : "\(minutes) min left" }
+        return zh ? "剩 \(minutes / 60) 小时 \(minutes % 60) 分" : "\(minutes / 60) h \(minutes % 60) min left"
     }
 
     public static func compactIndexRange(_ indices: Set<Int>) -> String {

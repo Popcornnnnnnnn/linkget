@@ -848,6 +848,9 @@ class HumanErrorDoctorTests(unittest.TestCase):
             ("yt-dlp: HTTP Error 429: Too Many Requests", "generic_rate_limit", None),
             ("yt-dlp: Video unavailable (404)", "media_unavailable_or_deleted", None),
             ("Please update yt-dlp to the latest release", "ytdlp_outdated_extractor", "linkget upgrade --engines"),
+            ("YouTube authentication response:\nWARNING: [youtube] Other metadata may also be missing\n"
+             "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies. "
+             "See https://github.com/yt-dlp/yt-dlp/wiki/FAQ", "generic_login_required_or_expired", "linkget auth <SITE>"),
         ]
         for err, expected_code, expected_cmd in cases:
             diag = og.explain_error_for_human(err, lang="en")

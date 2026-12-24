@@ -1,306 +1,125 @@
 import LinkGetMenuBarCore
 import SwiftUI
 
-/// Form 2 — Ice-Grade Native macOS Workspace Window (`980 × 680`, real `.sidebar` vibrancy + sticky titlebar)
+/// Main window: one input for saving and searching, the library below it, settings behind the gear.
 struct WorkspaceView: View {
     @ObservedObject private var systemAppearance = SystemAppearanceMonitor.shared
+    @Environment(\.isGlass) private var glass
     @ObservedObject var model: AppModel
-    var forcedPalette: LinkGetPalette? = nil
-    @State private var hoveredSection: WorkspaceSection? = nil
+    var forcedPalette: LinkGetPalette?
+    @FocusState private var inputFocused: Bool
 
-    private var palette: LinkGetPalette {
+    private var solid: LinkGetPalette {
         forcedPalette ?? LinkGetPalette.resolve(model.state.settings.theme, systemIsDark: systemAppearance.isDark)
     }
-
-    private var useLiveVibrancy: Bool { forcedPalette == nil && !model.isHeadlessCapture }
+    private var palette: LinkGetPalette { glass ? solid.onGlass : solid }
+    private var showsSettings: Bool { model.showsSettings }
 
     var body: some View {
         ZStack {
-            HStack(spacing: 0) {
-                sidebar
-                    .frame(width: 178)
-                    .background {
-                        if useLiveVibrancy {
-                            VisualEffectBlur(material: .sidebar, blendingMode: .behindWindow)
-                                .ignoresSafeArea()
-                        } else {
-                            palette.sidebar
-                                .ignoresSafeArea()
-                        }
-                    }
-
-                LinearHairlineDivider(vertical: true)
-                    .background(palette.canvas)
-                    .ignoresSafeArea()
-
-                VStack(spacing: 0) {
-                    // Ice-style sticky 50pt macOS titlebar (calm typography, no rainbow icon tile)
-                    HStack(spacing: 8) {
-                        Text(model.workspaceSection.title(lang: model.lang))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(palette.textPrimary)
-                            .lineLimit(1)
-
-                        Spacer()
-                        if model.workspaceSection == .library {
-                            LibraryToolbar(model: model)
-                        } else if model.workspaceSection == .settings {
-                            Picker(model.t(.navSettings), selection: $model.showMCP) {
-                                Text(model.t(.general)).tag(false)
-                                Text(model.t(.navMCP)).tag(true)
-                            }.labelsHidden().pickerStyle(.segmented).fixedSize()
-                            Spacer()
-                        }
-
-                        if model.workspaceSection != .library {
-                            Button {
-                                withAnimation(.easeOut(duration: 0.14)) {
-                                    model.commandPaletteQuery = ""
-                                    model.isCommandPaletteOpen = true
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "magnifyingglass")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                    Text("⌘K")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .monospacedDigit()
-                                }
-                                .foregroundStyle(palette.textSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(palette.elevated.opacity(0.85))
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(model.t(.commandPalette))
-                            .help(model.t(.commandPalette))
-                        }
-                    }
-                    .padding(.horizontal, 22)
-                    .frame(height: 50)
-                    .background(
-                        palette.surface.opacity(palette.isDark ? 0.65 : 0.80)
-                            .ignoresSafeArea(edges: .top)
-                    )
-
-                    LinearHairlineDivider()
-
-                    mainDetail
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    // Room for the window buttons.
+                    Color.clear.frame(width: 62, height: 42)
+                    if showsSettings { settingsHeader } else { homeHeader }
                 }
-                .background(palette.canvas.ignoresSafeArea())
+                .padding(.horizontal, 14).padding(.top, 5)
+                if showsSettings { SettingsView(model: model) } else { HomeView(model: model) }
             }
-            .ignoresSafeArea(.container, edges: .top)
+            .disabled(model.isOnboardingVisible)
 
-            if model.isCommandPaletteOpen {
-                CommandPaletteOverlay(model: model)
-                    .transition(.opacity)
+            Group {
+                if model.isCommandPaletteOpen { CommandPaletteOverlay(model: model).transition(.opacity) }
+                if model.isOnboardingVisible { OnboardingOverlay(model: model).transition(.opacity) }
             }
-
-            if model.isOnboardingVisible {
-                OnboardingOverlay(model: model)
-                    .transition(.opacity)
-            }
+            // See-through cards on top of other text cannot be read.
+            .environment(\.lgPalette, solid)
+            .environment(\.isGlass, false)
         }
-        .frame(minWidth: 920, idealWidth: 980, minHeight: 620, idealHeight: 680)
-        .background(Color.clear)
-        .sheet(item: $model.activeSheet, onDismiss: {
-            model.dismissActiveSheet()
-        }) { sheet in
+        .overlay(alignment: .bottom) { Toast(model: model).animation(.easeOut(duration: 0.16), value: model.statusBanner) }
+        .frame(minWidth: 680, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
+        .background { if glass { solid.glassBase } else { solid.canvas } }
+        .ignoresSafeArea()
+        .onDrop(of: [.fileURL, .url, .plainText], isTargeted: $model.isDropTargeted) { model.handleDrop(providers: $0) }
+        .sheet(item: $model.activeSheet, onDismiss: model.dismissActiveSheet) { sheet in
             Group {
                 switch sheet {
                 case .qrLogin:
                     if let session = model.qrSession {
-                        QRLoginSheetView(
-                            session: session,
-                            lang: model.lang,
-                            onRefresh: { model.startQRLogin(for: session.platformKey) },
-                            onClose: { model.dismissActiveSheet() }
-                        )
+                        QRLoginSheetView(session: session, lang: model.lang,
+                                         onRefresh: { model.startQRLogin(for: session.platformKey) },
+                                         onClose: { model.dismissActiveSheet() })
                     }
-                case .telegramWizard:
-                    TelegramWizardSheetView(model: model)
-                case .gdriveWizard:
-                    GDriveWizardSheetView(model: model)
+                case .telegramWizard: TelegramWizardSheetView(model: model)
+                case .gdriveWizard: GDriveWizardSheetView(model: model)
                 }
             }
-            .environment(\.lgPalette, palette)
-            .preferredColorScheme(palette.isDark ? .dark : .light)
+            .environment(\.lgPalette, solid)
+            .environment(\.isGlass, false)
+            .preferredColorScheme(solid.isDark ? .dark : .light)
         }
-        .background {
-            // Global Workspace Keyboard Shortcuts (⌘K + ⌘1–⌘4)
-            Group {
-                Button("") {
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        model.commandPaletteQuery = ""
-                        model.isCommandPaletteOpen.toggle()
-                    }
-                }
-                .keyboardShortcut("k", modifiers: .command)
-
-                Button("") { model.workspaceSection = .inbox }.keyboardShortcut("1", modifiers: .command)
-                Button("") { model.workspaceSection = .library }.keyboardShortcut("2", modifiers: .command)
-                Button("") { model.workspaceSection = .accounts }.keyboardShortcut("3", modifiers: .command)
-                Button("") { model.showMCP = false; model.workspaceSection = .settings }.keyboardShortcut("4", modifiers: .command)
-            }
-            .opacity(0)
-            .frame(width: 0, height: 0)
-        }
-        .background(WindowAppearanceSync(theme: forcedPalette == nil ? model.state.settings.theme : (palette.isDark ? .dark : .light)))
+        .background { shortcuts }
+        .background(WindowAppearanceSync(theme: forcedPalette == nil ? model.state.settings.theme : (solid.isDark ? .dark : .light)))
         .environment(\.lgPalette, palette)
-        .preferredColorScheme(forcedPalette != nil ? (palette.isDark ? .dark : .light) : (model.state.settings.theme == .system ? nil : (palette.isDark ? .dark : .light)))
+        .preferredColorScheme(forcedPalette != nil ? (solid.isDark ? .dark : .light) : (model.state.settings.theme == .system ? nil : (solid.isDark ? .dark : .light)))
+        .onAppear { focusInput() }
+        .onChange(of: model.inputFocusRequest) { _ in focusInput() }
     }
 
-    // MARK: - Sidebar
+    private func focusInput() {
+        guard !model.isHeadlessCapture, !showsSettings, !model.isOnboardingVisible else { return }
+        DispatchQueue.main.async { inputFocused = true }
+    }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 2) {
-                ForEach(WorkspaceSection.allCases.dropLast()) { section in
-                    sidebarItem(section)
+    private var homeHeader: some View {
+        Group {
+            LinkInput(model: model, focused: $inputFocused, inWindow: true) {
+                if model.isSearching {
+                    Task {
+                        await model.refreshHistory(search: true)
+                        guard model.isSearching, let first = model.filteredLibraryEntries.first else { return }
+                        model.selectedHistoryID = first.id
+                        inputFocused = false // Arrow keys now move through the results.
+                    }
+                } else if model.canStartQuickSave, !model.isInboxBusy {
+                    if model.inboxPicker != nil { model.inspectPicker() } else { model.startQuickSave() }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 48)
+            GlassIconButton(symbol: "gearshape", label: model.t(.navSettings), size: 42,
+                            showsDot: model.accounts.contains { $0.state == .expired }) {
+                model.show(model.accounts.contains { $0.state == .expired } ? .accounts : .settings)
+            }
+        }
+    }
 
+    private var settingsHeader: some View {
+        Group {
+            GlassIconButton(symbol: "chevron.left", label: model.tr("返回", "Back"), size: 42) { model.show(.inbox) }
+                .keyboardShortcut("[", modifiers: .command)
+            Text(model.t(.navSettings)).font(.system(size: 16, weight: .semibold)).foregroundStyle(palette.textPrimary)
+                .padding(.leading, 4)
             Spacer()
-            sidebarItem(.settings)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 14)
+        }
+    }
 
-            if model.cliLoadState == .checking || model.cliLoadState == .failed || (model.cliLoadState == .ready && model.resolvedCLIPath == nil) {
-
-                LinearHairlineDivider()
-
-                // Quiet native status footer (clicking jumps straight to Environment Doctor)
-                Button {
-                    model.showMCP = false
-                    model.workspaceSection = .settings
-                    if model.cliLoadState != .ready {
-                        Task { await model.runDoctor() }
-                    }
-                } label: {
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(engineDotColor)
-                            .frame(width: 6.5, height: 6.5)
-                        Text(engineStatusLabel)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(model.cliLoadState == .failed ? palette.amberText : palette.textSecondary)
-                            .lineLimit(1)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
+    private var shortcuts: some View {
+        Group {
+            Button("") {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    model.commandPaletteQuery = ""
+                    model.isCommandPaletteOpen.toggle()
                 }
-                .buttonStyle(.plain)
+            }.keyboardShortcut("k")
+            Button("") { model.show(.inbox) }.keyboardShortcut("f")
+            Button("") { model.show(.settings) }.keyboardShortcut(",")
+            // While typing, the field handles Esc itself, so an input method can use it first.
+            if !inputFocused, !showsSettings, !model.urlInput.isEmpty || model.selectedHistoryID != nil,
+               !model.isCommandPaletteOpen, model.activeSheet == nil {
+                Button("") {
+                    if model.selectedHistoryID != nil { model.selectedHistoryID = nil } else { model.urlInput = ""; inputFocused = true }
+                }.keyboardShortcut(.escape, modifiers: [])
             }
         }
-    }
-
-    private var engineDotColor: Color {
-        switch model.cliLoadState {
-        case .ready:
-            return model.resolvedCLIPath != nil ? palette.green : palette.amber
-        case .checking:
-            return palette.accent
-        case .failed:
-            return palette.amber
-        case .unknown:
-            return palette.textTertiary
-        }
-    }
-
-    private var engineStatusLabel: String {
-        switch model.cliLoadState {
-        case .ready where model.resolvedCLIPath != nil:
-            return model.t(.engineReady)
-        case .checking:
-            return model.t(.engineChecking)
-        case .failed, .ready:
-            return model.t(.engineMissing)
-        case .unknown:
-            return model.t(.doctorUnchecked)
-        }
-    }
-
-    private func sidebarItem(_ section: WorkspaceSection) -> some View {
-        let active = model.workspaceSection == section
-        let hovered = hoveredSection == section && !active
-        return Button {
-            withAnimation(.easeOut(duration: 0.14)) {
-                if section == .settings { model.showMCP = false }
-                model.workspaceSection = section
-            }
-        } label: {
-            HStack(spacing: 9) {
-                Image(systemName: section.symbolName)
-                    .font(.system(size: 13.5, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? palette.accent : palette.textSecondary)
-                    .frame(width: 18, alignment: .center)
-
-                Text(section.title(lang: model.lang))
-                    .font(.system(size: 13, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? palette.textPrimary : palette.textSecondary)
-                    .lineLimit(1)
-
-                Spacer()
-
-                if section == .inbox && model.state.activeTaskCount > 0 {
-                    Text("\(model.state.activeTaskCount)")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(palette.accentText)
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(palette.accentSoft))
-                        .clipShape(Capsule())
-                } else if section == .accounts {
-                    let expiredCount = model.accounts.filter { $0.state == .expired }.count
-                    if expiredCount > 0 {
-                        HStack(spacing: 3) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 8.5))
-                            Text("\(expiredCount)")
-                                .font(.system(size: 10, weight: .semibold))
-                                .monospacedDigit()
-                        }
-                        .foregroundStyle(palette.amberText)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(palette.amberSoft))
-                        .clipShape(Capsule())
-                    }
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(active
-                          ? palette.sidebarActiveFill
-                          : (hovered ? (palette.isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.04)) : Color.clear))
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hoveredSection = $0 ? section : (hoveredSection == section ? nil : hoveredSection) }
-    }
-
-    @ViewBuilder
-    private var mainDetail: some View {
-        switch model.workspaceSection {
-        case .inbox:
-            InboxQueueView(model: model)
-        case .library:
-            LibraryReaderView(model: model)
-        case .accounts:
-            AccountsView(model: model)
-        case .settings:
-            if model.showMCP { MCPHubView(model: model) } else { SettingsDoctorView(model: model) }
-        }
+        .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
     }
 }

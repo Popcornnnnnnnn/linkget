@@ -9,8 +9,8 @@ import SwiftUI
 enum LGRadius {
     static let xs: CGFloat = 4
     static let sm: CGFloat = 6
-    static let segOuter: CGFloat = 7
-    static let segThumb: CGFloat = 5
+    static let segOuter: CGFloat = 13
+    static let segThumb: CGFloat = 11
     static let md: CGFloat = 8
     static let lg: CGFloat = 12
     static let pill: CGFloat = 9999
@@ -21,48 +21,48 @@ enum LGRadius {
 struct LinkGetPalette: Equatable {
     let isDark: Bool
 
-    let canvas: Color
-    let surface: Color
-    let elevated: Color
-    let hover: Color
-    let sidebar: Color
-    let sidebarActiveFill: Color
-    let segmentedThumb: Color
-    let segmentedThumbBorder: Color
-    let selectedCardFill: Color
-    let secondaryControlFill: Color
-    let secondaryControlBorder: Color
-    let switchOffTrack: Color
-    let switchOffBorder: Color
+    var canvas: Color
+    var surface: Color
+    var elevated: Color
+    var hover: Color
+    var sidebar: Color
+    var sidebarActiveFill: Color
+    var segmentedThumb: Color
+    var segmentedThumbBorder: Color
+    var selectedCardFill: Color
+    var secondaryControlFill: Color
+    var secondaryControlBorder: Color
+    var switchOffTrack: Color
+    var switchOffBorder: Color
 
-    let border: Color
-    let borderHover: Color
-    let accentRing: Color
+    var border: Color
+    var borderHover: Color
+    var accentRing: Color
 
-    let textPrimary: Color
-    let textSecondary: Color
-    let textTertiary: Color
+    var textPrimary: Color
+    var textSecondary: Color
+    var textTertiary: Color
 
     // Backwards-compatible semantic aliases (guaranteed >= 4.5:1 AA)
     var textMuted: Color { textSecondary }
     var textSubtle: Color { textTertiary }
 
-    let accent: Color
-    let accentHover: Color
-    let accentSoft: Color
-    let accentText: Color
+    var accent: Color
+    var accentHover: Color
+    var accentSoft: Color
+    var accentText: Color
 
-    let green: Color
-    let greenSoft: Color
-    let greenText: Color
+    var green: Color
+    var greenSoft: Color
+    var greenText: Color
 
-    let amber: Color
-    let amberSoft: Color
-    let amberText: Color
+    var amber: Color
+    var amberSoft: Color
+    var amberText: Color
 
-    let red: Color
-    let redSoft: Color
-    let redText: Color
+    var red: Color
+    var redSoft: Color
+    var redText: Color
 
     static let obsidianDark = LinkGetPalette(
         isDark: true,
@@ -130,7 +130,7 @@ struct LinkGetPalette: Equatable {
         greenText: Color(hex: 0x1D7A34),
         amber: Color(hex: 0xC67D00),
         amberSoft: Color(hex: 0xE59A00).opacity(0.14),
-        amberText: Color(hex: 0x8A5600),
+        amberText: Color(hex: 0xAD5200),
         red: Color(hex: 0xD93025),
         redSoft: Color(hex: 0xD93025).opacity(0.11),
         redText: Color(hex: 0xB3261E)
@@ -181,72 +181,6 @@ final class SystemAppearanceMonitor: ObservableObject {
 }
 
 /// True macOS frosted vibrancy backed by `NSVisualEffectView` (used for Ice-style sidebar & Maccy/Stats popover).
-struct VisualEffectBlur: NSViewRepresentable {
-    var material: NSVisualEffectView.Material
-    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
-    var state: NSVisualEffectView.State = .active
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = state
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = state
-    }
-}
-
-/// Maccy-style full-width hoverable native macOS menu row with trailing keyboard shortcut.
-struct MaccyMenuRow: View {
-    @Environment(\.lgPalette) private var palette
-    let title: String
-    var symbol: String? = nil
-    var tint: Color? = nil
-    var shortcut: String? = nil
-    var isDestructive: Bool = false
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(isHovered ? Color.white : (isDestructive ? palette.redText : (tint ?? palette.textSecondary)))
-                        .frame(width: 16)
-                }
-                Text(title)
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundStyle(isHovered ? Color.white : (isDestructive ? palette.redText : palette.textPrimary))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if let shortcut {
-                    Text(shortcut)
-                        .font(.system(size: 11, weight: .regular))
-                        .monospacedDigit()
-                        .foregroundStyle(isHovered ? Color.white.opacity(0.85) : palette.textTertiary)
-                }
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? palette.accent : Color.clear)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-    }
-}
-
 /// Keeps the host NSWindow's `NSAppearance` in lockstep with `AppThemeMode` so AppKit menus/chrome match Light/Dark.
 struct WindowAppearanceSync: NSViewRepresentable {
     let theme: AppThemeMode
@@ -329,6 +263,44 @@ struct LinkGetLogoGlyph: View {
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// Solid menu bar version of the brand mark: arrow and tray are cut out of a filled tile.
+enum MenuBarIcon {
+    /// `showsDot` marks a copied link that has not been looked at yet.
+    static func image(showsDot: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            defer { context.endTransparencyLayer() }
+            NSColor.black.set()
+            NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+
+            context.setBlendMode(.destinationOut)
+            let mark = NSBezierPath()
+            mark.lineWidth = 2
+            mark.lineCapStyle = .round
+            mark.lineJoinStyle = .round
+            mark.move(to: NSPoint(x: 9, y: 14.4))
+            mark.line(to: NSPoint(x: 9, y: 7.4))
+            mark.move(to: NSPoint(x: 5.4, y: 10.4))
+            mark.line(to: NSPoint(x: 9, y: 6.9))
+            mark.line(to: NSPoint(x: 12.6, y: 10.4))
+            mark.move(to: NSPoint(x: 5.2, y: 3.7))
+            mark.line(to: NSPoint(x: 12.8, y: 3.7))
+            mark.stroke()
+
+            if showsDot {
+                NSBezierPath(ovalIn: NSRect(x: 11, y: 11, width: 8.4, height: 8.4)).fill()
+                context.setBlendMode(.normal)
+                NSBezierPath(ovalIn: NSRect(x: 12.4, y: 12.4, width: 5.6, height: 5.6)).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "LinkGet"
+        return image
     }
 }
 
@@ -436,31 +408,21 @@ struct QRCodeImageView: View {
 
 struct LinearSurfaceCard<Content: View>: View {
     @Environment(\.lgPalette) private var palette
-    @Environment(\.displayScale) private var displayScale
     var elevated: Bool = false
     var highlighted: Bool = false
     var padding: CGFloat = 12
     @ViewBuilder let content: () -> Content
 
-    private var hairline: CGFloat { 1.0 / max(1.0, displayScale) }
-
     var body: some View {
-        content()
-            .padding(padding)
-            .background(elevated ? palette.elevated : palette.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        highlighted ? palette.accentRing : palette.border,
-                        lineWidth: highlighted ? 1.5 : hairline
-                    )
-            )
-            .shadow(
-                color: (!palette.isDark && !elevated) ? Color.black.opacity(0.025) : Color.clear,
-                radius: 2,
-                y: 0.5
-            )
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        Group {
+            if elevated {
+                content().padding(padding).background(palette.elevated, in: shape)
+            } else {
+                content().padding(padding).raised(18)
+            }
+        }
+        .overlay { if highlighted { shape.strokeBorder(palette.accentRing, lineWidth: 1.5) } }
     }
 }
 
@@ -512,23 +474,38 @@ struct LinearSegmentedOption<Value: Hashable>: Identifiable {
     }
 }
 
-/// High-contrast native TextField using SwiftUI `prompt:` (guaranteed >= 5.0:1 AA in Dark & Light, zero IME/AX overlap)
+/// Text field with a placeholder that stays readable on glass.
 struct LinearTextField: View {
     @Environment(\.lgPalette) private var palette
+    /// Input method text is on screen but not in `text` yet.
+    @State private var isComposing = false
     let placeholder: String
     @Binding var text: String
     var font: Font = .system(size: 12.5)
     var onSubmit: (() -> Void)? = nil
 
     var body: some View {
-        TextField(
-            "",
-            text: $text,
-            prompt: Text(placeholder).foregroundColor(palette.textTertiary)
-        )
+        TextField("", text: $text)
         .textFieldStyle(.plain)
         .font(font)
         .foregroundStyle(palette.textPrimary)
+        .overlay(alignment: .leading) {
+            // The system prompt ignores its color and is too faint.
+            if text.isEmpty && !isComposing {
+                Text(placeholder)
+                    .font(font)
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+                    .padding(.leading, 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityLabel(placeholder)
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
+            guard let editor = note.object as? NSTextView else { return }
+            isComposing = editor.hasMarkedText()
+        }
         .onSubmit {
             onSubmit?()
         }
@@ -537,7 +514,6 @@ struct LinearTextField: View {
 
 struct WorkspaceField: View {
     @Environment(\.lgPalette) private var palette
-    @Environment(\.displayScale) private var scale
     let placeholder: String
     @Binding var text: String
     var search = true
@@ -555,11 +531,8 @@ struct WorkspaceField: View {
             }
         }
         .font(.system(size: 11)).foregroundStyle(palette.textSecondary)
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(palette.isDark ? palette.canvas : palette.elevated)
-        .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous)
-            .strokeBorder(palette.secondaryControlBorder, lineWidth: palette.isDark ? 1 / max(1, scale) : 1))
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(palette.elevated, in: Capsule())
     }
 }
 
@@ -676,6 +649,7 @@ struct LinearKeyCap: View {
 struct LinearPrimaryButtonStyle: ButtonStyle {
     @Environment(\.lgPalette) private var palette
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isGlass) private var glass
     var compact: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -683,14 +657,14 @@ struct LinearPrimaryButtonStyle: ButtonStyle {
             .lineLimit(1)
             .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
             .foregroundStyle(isEnabled ? Color.white : Color.white.opacity(0.75))
-            .padding(.horizontal, compact ? 10 : 14)
+            .padding(.horizontal, compact ? 13 : 16)
             .padding(.vertical, compact ? 5 : 7)
             .background(
                 isEnabled
                     ? (configuration.isPressed ? palette.accentHover : palette.accent)
                     : palette.accent.opacity(0.38)
             )
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: LGRadius.pill, style: .continuous))
             .opacity(configuration.isPressed ? 0.92 : 1.0)
             .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
@@ -699,6 +673,7 @@ struct LinearPrimaryButtonStyle: ButtonStyle {
 struct LinearGhostButtonStyle: ButtonStyle {
     @Environment(\.lgPalette) private var palette
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isGlass) private var glass
     @Environment(\.displayScale) private var displayScale
     var compact: Bool = false
 
@@ -709,16 +684,16 @@ struct LinearGhostButtonStyle: ButtonStyle {
             .lineLimit(1)
             .font(.system(size: compact ? 11 : 12, weight: .medium))
             .foregroundStyle(isEnabled ? palette.textPrimary : palette.textTertiary)
-            .padding(.horizontal, compact ? 8.5 : 11)
+            .padding(.horizontal, compact ? 12 : 14)
             .padding(.vertical, compact ? 4.5 : 6)
             .background(
                 configuration.isPressed
                     ? palette.hover
                     : palette.secondaryControlFill
             )
-            .clipShape(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: LGRadius.pill, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous)
+                RoundedRectangle(cornerRadius: LGRadius.pill, style: .continuous)
                     .strokeBorder(
                         configuration.isPressed ? palette.borderHover : palette.secondaryControlBorder,
                         lineWidth: palette.isDark ? hairline : 1.0
@@ -792,44 +767,6 @@ struct LinearIconButton: View {
         .onHover { hovered = $0 }
         .help(help)
         .animation(.easeOut(duration: 0.14), value: hovered)
-    }
-}
-
-struct LinearSwitchToggleStyle: ToggleStyle {
-    @Environment(\.lgPalette) private var palette
-    var lang: ResolvedLanguage = .zh
-
-    func makeBody(configuration: Configuration) -> some View {
-        let stateLabel = configuration.isOn
-            ? (lang.isChinese ? "已开启" : "On")
-            : (lang.isChinese ? "已关闭" : "Off")
-        return Button {
-            withAnimation(.easeOut(duration: 0.14)) {
-                configuration.isOn.toggle()
-            }
-        } label: {
-            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                Capsule()
-                    .fill(configuration.isOn ? palette.accent : palette.switchOffTrack)
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                configuration.isOn ? Color.clear : palette.switchOffBorder,
-                                lineWidth: 1.0
-                            )
-                    )
-                    .frame(width: 30, height: 17)
-
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 13, height: 13)
-                    .shadow(color: Color.black.opacity(0.22), radius: 1.5, y: 0.5)
-                    .padding(2)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(configuration.isOn ? [.isButton, .isSelected] : [.isButton])
-        .accessibilityValue(stateLabel)
     }
 }
 

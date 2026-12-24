@@ -135,6 +135,15 @@ public enum LinkDetector {
         default: return site
         }
     }
+
+    /// Plain words search the library. Anything that could be an address, or a Telegram name, is a link.
+    public static func isSearch(_ text: String, telegramMode: Bool = false) -> Bool {
+        let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, !telegramMode, detect(in: token) == nil, inboxPicker(for: token) == nil else { return false }
+        return !token.contains("://")
+            && token.range(of: #"^([a-z0-9-]+\.)+[a-z]{2,}/\S*$"#, options: [.regularExpression, .caseInsensitive]) == nil
+    }
+
     public static func inboxPicker(for text: String, telegramMode: Bool = false) -> InboxPicker? {
         switch detect(in: text)?.kind {
         case .panShare: return .pan
@@ -142,8 +151,7 @@ public enum LinkDetector {
         case .telegram: return .telegram
         case nil:
             let token = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return telegramMode || ["saved", "saved_messages", "me"].contains(token)
-                || token.hasPrefix("@") || token.hasPrefix("t.me/") ? .telegram : nil
+            return telegramMode || token.hasPrefix("@") || token.hasPrefix("t.me/") ? .telegram : nil
         default: return nil
         }
     }

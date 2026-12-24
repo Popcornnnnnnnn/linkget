@@ -1,3 +1,5 @@
+import CoreImage
+import AppKit
 import Foundation
 import XCTest
 import LinkGetMenuBarCore
@@ -111,5 +113,48 @@ final class PickerTests: XCTestCase {
             try await waitFor { FileManager.default.fileExists(atPath: root.appendingPathComponent("cancelled").path) }
             XCTAssertNil(model.cloudDiagnosis)
         }
+    }
+
+    @MainActor func testOpeningThePanelFillsTheCopiedLinkOnce() {
+        let model = AppModel(isHeadlessCapture: true)
+        model.state.recordClipboardDetection(DetectedLink(url: "https://b23.tv/abc", kind: .socialMedia, site: "Bilibili"))
+        model.onPopoverAppear()
+        XCTAssertEqual(model.urlInput, "https://b23.tv/abc")
+        XCTAssertFalse(model.previewLoading)
+        model.urlInput = ""
+        model.onPopoverAppear()
+        XCTAssertEqual(model.urlInput, "")
+        model.urlInput = "https://youtu.be/abc"
+        model.state.recordClipboardDetection(DetectedLink(url: "https://b23.tv/def", kind: .socialMedia, site: "Bilibili"))
+        model.onPopoverAppear()
+        XCTAssertEqual(model.urlInput, "https://youtu.be/abc")
+    }
+
+    @MainActor func testFixingFromTheExplanationUsesThatTask() {
+        let model = AppModel(isHeadlessCapture: true)
+        for id in ["a", "b"] {
+            model.state.enqueueTask(id: id, url: "https://youtu.be/\(id)", title: id)
+            model.state.failTask(taskID: id, error: "x", diagnosisCode: "generic_network_error")
+        }
+        let card = ErrorDiagnoser.card(for: "generic_network_error", lang: .en)
+        model.explainFailure(of: model.state.tasks.first { $0.id == "a" }!, card: card)
+        XCTAssertEqual(model.activeDiagnosisTaskID, "a")
+        XCTAssertEqual(model.activeDiagnosisTaskTitle, "a")
+        model.activeDiagnosis = card
+        XCTAssertNil(model.activeDiagnosisTaskID)
+        XCTAssertNil(model.activeDiagnosisTaskTitle)
+    }
+
+    func testCopiedQRCodeBecomesALink() throws {
+        func png(_ text: String) throws -> Data {
+            let filter = try XCTUnwrap(CIFilter(name: "CIQRCodeGenerator"))
+            filter.setValue(Data(text.utf8), forKey: "inputMessage")
+            let image = try XCTUnwrap(filter.outputImage).transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+            let framed = image.composited(over: CIImage(color: .white).cropped(to: image.extent.insetBy(dx: -40, dy: -40)))
+            let cg = try XCTUnwrap(CIContext().createCGImage(framed, from: framed.extent))
+            return try XCTUnwrap(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+        }
+        XCTAssertEqual(AppModel.qrLink(in: try png("https://b23.tv/abc"))?.url, "https://b23.tv/abc")
+        XCTAssertNil(AppModel.qrLink(in: try png("WIFI:S:demo;T:WPA;P:demo;;")))
     }
 }

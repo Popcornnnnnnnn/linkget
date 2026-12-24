@@ -238,7 +238,7 @@ def inspect_target(
 
     try:
         cand_host = (parsed_raw.hostname or "").lower().rstrip(".")
-        if video:
+        if video or (not article and not photo_only and links.is_video_file(raw_url)):
             url, site, domain = engines.route_video(raw_url, no_network=no_network)
             engine = "yt-dlp"
         elif cand_host in toutiao.HOSTS:

@@ -176,8 +176,8 @@ public enum HelpCatalog {
             categoryEN: "Accounts",
             titleZH: "视频号一键扫码登录",
             titleEN: "One-Click WeChat Channels QR Login",
-            summaryZH: "在「账号」中微信扫码一次即可解析视频号，无需额外工具，凭据安全保存在本机钥匙串。",
-            summaryEN: "Scan once with WeChat in Accounts to save Channels videos without any browser DevTools.",
+            summaryZH: "在「设置 → 账号」用微信扫码一次即可解析视频号，无需额外工具，凭据安全保存在本机钥匙串。",
+            summaryEN: "Scan once with WeChat in Settings → Accounts to save Channels videos without any browser DevTools.",
             commandExample: "linkget auth weixin --browser-login"
         ),
         HelpTopic(
@@ -196,8 +196,8 @@ public enum HelpCatalog {
             categoryEN: "Cloud & BT",
             titleZH: "五大网盘与严格不做种 BT 下载",
             titleEN: "5 Cloud Drives & Strict Zero-Upload BT",
-            summaryZH: "在收件箱粘贴网盘或磁力链接，也可从加号菜单打开种子。选好文件再下载。私有种子隔离，不做种。",
-            summaryEN: "Paste a share or magnet in Inbox, or open a .torrent from +. Select files before downloading. Private torrents stay isolated with uploads disabled.",
+            summaryZH: "粘贴网盘或磁力链接，也可从加号菜单打开种子。选好文件再下载。私有种子隔离，不做种。",
+            summaryEN: "Paste a share or magnet link, or open a .torrent from +. Select files before downloading. Private torrents stay isolated with uploads disabled.",
             commandExample: "linkget bt get --select 1,3-5 --folder ~/Downloads -- <magnet>"
         ),
         HelpTopic(
@@ -206,8 +206,8 @@ public enum HelpCatalog {
             categoryEN: "Privacy",
             titleZH: "Telegram 频道与收藏",
             titleEN: "Telegram Channel Scanner & 1:1 DM Privacy Shield",
-            summaryZH: "在收件箱粘贴 t.me 链接，或点加号后输入频道名或 saved。可按类型筛选，不读取一对一私聊。",
-            summaryEN: "Paste a t.me link in Inbox, or choose Telegram from + and enter a channel name or saved. Private DMs are blocked.",
+            summaryZH: "粘贴 t.me 链接，或点加号后输入频道名或 saved。可按类型筛选，不读取一对一私聊。",
+            summaryEN: "Paste a t.me link, or choose Telegram from + and enter a channel name or saved. Private DMs are blocked.",
             commandExample: "linkget tg scan t.me/channel --type video --json"
         ),
         HelpTopic(
@@ -216,15 +216,15 @@ public enum HelpCatalog {
             categoryEN: "AI Read",
             titleZH: "离线文章归档、语音转写与 MCP 集成",
             titleEN: "Offline Articles, Whisper ASR & MCP Server",
-            summaryZH: "在收件箱选择 AI 阅读。在「设置 → AI & MCP」复制客户端配置，查看 20 个工具。",
-            summaryEN: "Choose AI Read in Inbox. Open Settings → AI & MCP to copy a client configuration and browse all 20 tools.",
+            summaryZH: "粘贴链接后，在「保存什么」里选 AI 阅读。在「设置 → AI 工具」复制客户端配置，查看 20 个工具。",
+            summaryEN: "Paste a link and choose AI Read under What to Save. Open Settings → AI Tools to copy a client configuration and browse all 20 tools.",
             commandExample: "linkget read --json -- <url>"
         ),
         HelpTopic(
             id: "help-photos",
             categoryZH: "Apple 照片",
             categoryEN: "Apple Photos",
-            titleZH: "安全导入 Apple 照片与原件保护",
+            titleZH: "安全导入照片与原件保护",
             titleEN: "Safe Apple Photos Import & Original Protection",
             summaryZH: "采用 TLA+ 形式化验证的暂存清理策略，确保已导入照片图库的原件绝不被误删。",
             summaryEN: "Uses formally verified staging cleanup so shared Photos originals are never prematurely deleted.",
@@ -236,8 +236,8 @@ public enum HelpCatalog {
             categoryEN: "Shortcuts",
             titleZH: "全局快捷键与拖放操作",
             titleEN: "Global Hotkeys & Drag-and-Drop",
-            summaryZH: "⌘1–4 切换收件箱、媒体库、账号和设置。⌘K 打开命令面板，⌘F 搜索媒体库，空格键快速查看。⌥⌘L 捕获剪贴板，⌘⇧W 切换工作区。",
-            summaryEN: "⌘1–4 opens Inbox, Library, Accounts or Settings. Use ⌘K for commands, ⌘F for Library search, Space for Quick Look, ⌥⌘L for clipboard capture and ⌘⇧W for Workspace.",
+            summaryZH: "⌘F 保存或搜索，⌘, 打开设置，⌘K 打开命令面板，空格键快速查看。⌥⌘L 捕获剪贴板，⌘⇧W 打开主窗口。",
+            summaryEN: "⌘F saves or searches, ⌘, opens Settings, ⌘K opens commands and Space shows Quick Look. ⌥⌘L captures the clipboard and ⌘⇧W opens the main window.",
             commandExample: "linkget qr --clipboard --json"
         ),
     ]

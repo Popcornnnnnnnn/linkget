@@ -57,8 +57,25 @@ public struct DiagnosisCard: Identifiable, Equatable, Codable, Sendable {
         case .runDoctor: return zh ? "运行环境体检" : "Run Diagnostics"
         case .buildPanEngine: return zh ? "安装 / 修复网盘组件" : "Install Cloud Engine"
         case .retryTask: return zh ? "重试任务" : "Retry Download"
-        case .openOriginal: return zh ? "打开原帖" : "Open Post"
+        case .openOriginal: return zh ? "打开原链接" : "Open Link"
         case .copySuggestedCommand: return zh ? "复制终端命令" : "Copy Command"
+        }
+    }
+
+    /// Fits on a button next to the task that failed.
+    public func shortActionLabel(lang: ResolvedLanguage) -> String {
+        let zh = lang.isChinese
+        switch fixAction {
+        case .openProxySettings: return zh ? "设置代理" : "Set Proxy"
+        case .loginWeixin: return zh ? "扫码授权" : "Sign In"
+        case .loginBilibiliQR: return zh ? "扫码登录" : "Sign In"
+        case .openTelegramWizard, .openGDriveWizard: return zh ? "去配置" : "Set Up"
+        case .openAccounts: return zh ? "去登录" : "Sign In"
+        case .runDoctor: return zh ? "运行检查" : "Run Check"
+        case .buildPanEngine: return zh ? "修复组件" : "Repair"
+        case .retryTask: return zh ? "重试" : "Retry"
+        case .openOriginal: return zh ? "打开原链接" : "Open Link"
+        case .copySuggestedCommand: return zh ? "复制命令" : "Copy Command"
         }
     }
 
@@ -177,7 +194,7 @@ public enum ErrorDiagnoser {
         if lower.contains("sign in to confirm") || lower.contains("not a bot") || lower.contains("--cookies-from-browser") {
             return card(for: "generic_login_required_or_expired", lang: lang)
         }
-        if lower.contains("extractor") || lower.contains("unable to extract") || lower.contains("yt-dlp") && lower.contains("outdated") {
+        if lower.contains("extractor error") || lower.contains("extractor failed") || lower.contains("extraction failed") || lower.contains("unable to extract") || lower.contains("yt-dlp") && lower.contains("outdated") {
             return card(for: "ytdlp_outdated_extractor", lang: lang)
         }
         if lower.contains("access_denied") || lower.contains("test user") || lower.contains("unverified app") {
@@ -265,7 +282,7 @@ public enum ErrorDiagnoser {
                 title: zh ? "B站高画质 / 大会员视频需要扫码登录" : "Bilibili 4K / VIP Requires QR Sign-In",
                 plainReason: zh ? "未登录状态仅能获取标清画质，扫码登录后可解锁 1080P+、4K HDR 与杜比全景声。" : "Guest sessions are capped at low quality. Scan Bilibili QR to unlock 1080p+, 4K HDR, and VIP streams.",
                 steps: zh
-                    ? ["点击「扫码登录 B站」弹出 B站高清二维码。", "使用手机上的 B站 App 扫码并确认。", "返回收件箱，右键点任务，选择「重试」。"]
+                    ? ["点击「扫码登录 B站」弹出 B站高清二维码。", "使用手机上的 B站 App 扫码并确认。", "登录成功后会自动重试这个任务。"]
                     : ["Click Sign in to Bilibili to open the native QR sheet.", "Scan and confirm inside the Bilibili mobile app.", "Retry your download for full resolution."],
                 suggestedCommand: "linkget auth bilibili --qr",
                 retryable: true,
@@ -293,7 +310,7 @@ public enum ErrorDiagnoser {
                     : ["Use the official app for offline playback.", "Try Article or AI Read mode if you only need text notes."],
                 suggestedCommand: "linkget inspect --json",
                 retryable: false,
-                fixAction: .copySuggestedCommand
+                fixAction: .openOriginal
             )
         case "photos_copy_items_unchecked":
             return DiagnosisCard(
@@ -350,8 +367,8 @@ public enum ErrorDiagnoser {
                 title: zh ? "不支持一对一私聊" : "1:1 Private DM Refused (Privacy Shield)",
                 plainReason: zh ? "只读取频道、群组、机器人和收藏。" : "By design, LinkGet refuses private 1:1 DMs and only reads channels, groups, bots, and Saved Messages.",
                 steps: zh
-                    ? ["先把要保存的内容转到自己的收藏。", "在收件箱输入 saved，点击「扫描媒体」。"]
-                    : ["Forward the media to your own Saved Messages.", "Enter saved in Inbox and click Scan Media."],
+                    ? ["先把要保存的内容转到自己的收藏。", "点输入框左边的加号，选「扫描 Telegram」，输入 saved。"]
+                    : ["Forward the media to your own Saved Messages.", "Click + in the input box, choose Telegram, and enter saved."],
                 suggestedCommand: "linkget tg scan saved --json",
                 retryable: false,
                 fixAction: .copySuggestedCommand
@@ -374,8 +391,8 @@ public enum ErrorDiagnoser {
                 title: zh ? "该网盘分享需要 4 位提取码" : "Share Passcode Required",
                 plainReason: zh ? "目标网盘链接已加密，未检测到有效的提取码。" : "This cloud share is protected by an extraction passcode.",
                 steps: zh
-                    ? ["复制包含「提取码: xxxx」的完整分享文案，LinkGet 会自动提取。", "也可在收件箱填入提取码，再点「查看文件」。"]
-                    : ["Paste the full share message with passcode for automatic extraction.", "Or enter the passcode in Inbox and click Show Files."],
+                    ? ["复制包含「提取码: xxxx」的完整分享文案，LinkGet 会自动提取。", "也可在链接下方填入提取码，再点「查看文件」。"]
+                    : ["Paste the full share message with passcode for automatic extraction.", "Or enter the passcode below the link and click Show Files."],
                 suggestedCommand: "linkget pan ls --passcode CODE",
                 retryable: true,
                 fixAction: .copySuggestedCommand
@@ -460,8 +477,8 @@ public enum ErrorDiagnoser {
                 title: zh ? "目标平台需要登录或会话已失效" : "Platform Login Required or Expired",
                 plainReason: zh ? "该内容仅限已登录账号查看，或您保存的 Cookie 已被平台登出。" : "This content requires an authenticated session or your cookie expired.",
                 steps: zh
-                    ? ["打开「账号」重新连接对应平台。", "返回收件箱，右键点任务，选择「重试」。"]
-                    : ["Open Accounts and reconnect the platform.", "In Inbox, right-click the task and choose Retry."],
+                    ? ["打开「账号」重新连接对应平台。", "登录成功后会自动重试这个任务。"]
+                    : ["Open Accounts and reconnect the platform.", "The task retries by itself after you sign in."],
                 suggestedCommand: "linkget auth",
                 retryable: true,
                 fixAction: .openAccounts
@@ -488,7 +505,7 @@ public enum ErrorDiagnoser {
                     : ["Verify the URL still opens in your browser.", "Sign in first if the media is restricted to followers."],
                 suggestedCommand: "linkget inspect --json",
                 retryable: false,
-                fixAction: .copySuggestedCommand
+                fixAction: .openOriginal
             )
         case "generic_rate_limit":
             return DiagnosisCard(

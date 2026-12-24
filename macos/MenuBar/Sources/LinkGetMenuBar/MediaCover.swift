@@ -120,6 +120,7 @@ struct MediaCover: View {
     var proxy = ""
     var duration = ""
     var demo: Int?
+    var radius: CGFloat = 10
     @State private var image: NSImage?
 
     var body: some View {
@@ -158,10 +159,10 @@ struct MediaCover: View {
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay {
             if image == nil && sources.last == .article {
-                RoundedRectangle(cornerRadius: 7).strokeBorder(.black.opacity(0.22), lineWidth: 1 / max(1, scale))
+                RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.black.opacity(0.22), lineWidth: 1 / max(1, scale))
             }
         }
         .accessibilityHidden(true)

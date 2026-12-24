@@ -47,7 +47,7 @@ enum ScreenCaptureRunner {
             exit(1)
         }
 
-        let workspaceSize = CommandLine.arguments.contains("--minimum-size") ? CGSize(width: 920, height: 620) : CGSize(width: 940, height: 640)
+        let workspaceSize = CommandLine.arguments.contains("--minimum-size") ? CGSize(width: 680, height: 480) : CGSize(width: 860, height: 640)
         let primaryPalette: LinkGetPalette = config.defaultTheme == .light ? .swissLight : .obsidianDark
         var capturedFiles: [String] = []
 
@@ -73,7 +73,6 @@ enum ScreenCaptureRunner {
 
         // 01. Popover (active queue + URL token + clipboard banner)
         let popModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        popModel.showAdvancedOptions = false
         popModel.urlInput = config.lang.isChinese ? "https://b23.tv/CraftLab" : "https://youtu.be/LocalCraft2"
         save("01-popover.png", width: 360, view: PopoverView(model: popModel, forcedPalette: primaryPalette))
 
@@ -83,7 +82,6 @@ enum ScreenCaptureRunner {
 
         // 03. Popover Error + Failed Queue Item
         let popErrModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        popErrModel.showAdvancedOptions = false
         popErrModel.urlInput = popModel.urlInput
         guard let failed = popErrModel.state.tasks.first(where: { $0.status == .failed }),
               let diagnosisCode = failed.diagnosisCode else {
@@ -155,8 +153,7 @@ enum ScreenCaptureRunner {
 
         // 11. Workspace AI & MCP
         let mcpModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
-        mcpModel.workspaceSection = .settings
-        mcpModel.showMCP = true
+        mcpModel.openSettings(.ai)
         saveWorkspace("11-workspace-mcp.png", model: mcpModel)
 
         // 12. Workspace Settings & Doctor (healthy)

@@ -231,7 +231,7 @@ struct CloudBtTgView: View {
                     }
                 }
                 .onDrop(of: [UTType.fileURL, UTType.plainText], isTargeted: $isTorrentDropTarget) { providers in
-                    model.handleDrop(providers: providers, inWorkspace: true)
+                    model.handleDrop(providers: providers)
                 }
             }
 
