@@ -105,13 +105,26 @@ struct SettingsView: View {
                 Spacer(minLength: 0)
             }.padding(.vertical, 6)
         }
+        Text(model.tr("大多数公开链接不用登录，直接粘贴就能存。", "Most public links need no sign-in. Just paste them."))
+            .foregroundStyle(palette.textSecondary).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2).padding(.bottom, 6)
         // Problems first, then what works, then what can be added.
         let rank = { (account: PlatformAccountStatus) in
-            account.state == .expired ? 0 : account.authKind == .noLoginNeeded ? 2 : account.state == .connected ? 1 : 3
+            account.state == .expired ? 0 : account.authKind == .noLoginNeeded ? 2 : account.state == .connected ? 1
+                : account.authKind == .browserSignIn ? 4 : 3
         }
         ForEach((0...3).flatMap { group in model.accounts.filter { rank($0) == group } }) { account in
             accountRow(account)
                 .help(account.detail(lang: model.lang))
+        }
+        let others = model.accounts.filter { rank($0) == 4 }
+        if !others.isEmpty {
+            MenuRow(symbol: "plus.circle", title: model.tr("登录其他网站", "Sign In to Another Site"),
+                    value: model.tr("Instagram、小红书等", "Instagram, X and more"), height: 34) {
+                ForEach(others) { account in
+                    Button(account.displayName(lang: model.lang)) { model.signIn(account) }
+                }
+            }
         }
     }
 
@@ -131,11 +144,11 @@ struct SettingsView: View {
                 let details = [account.accountLabel, checkText(account)].filter { !$0.isEmpty }
                 ForEach(details, id: \.self) { Text($0) }
                 if !details.isEmpty { Divider() }
-                Button(model.t(.reloginAction)) { signIn(account) }
+                Button(model.t(.reloginAction)) { model.signIn(account) }
                 Button(model.t(.disconnectAction), role: .destructive) { model.disconnectAccount(key: account.key) }
             }
         } else {
-            Button { signIn(account) } label: {
+            Button { model.signIn(account) } label: {
                 row(account.symbolName, name) {
                     switch account.state {
                     case .expired: Text(model.tr("登录已过期", "Session expired")).foregroundStyle(palette.amberText)
@@ -165,19 +178,7 @@ struct SettingsView: View {
         case .weixinZeroF12, .qrLogin: return model.tr("扫码登录", "Scan to Sign In")
         case .telegramDual: return model.telegramAPIConfigured ? model.tr("扫码登录", "Scan to Sign In") : model.tr("去配置", "Set Up")
         case .gdriveWizard: return model.gdriveClientConfigured ? model.tr("登录", "Sign In") : model.tr("去配置", "Set Up")
-        case .accountSignIn, .noLoginNeeded: return model.tr("登录", "Sign In")
-        }
-    }
-
-    private func signIn(_ account: PlatformAccountStatus) {
-        switch account.authKind {
-        case .weixinZeroF12: Task { await model.triggerWeixinZeroF12Login() }
-        case .qrLogin: model.startQRLogin(for: account.key)
-        case .accountSignIn: Task { await model.startPikPakAccountSignIn() }
-        case .telegramDual:
-            if model.telegramAPIConfigured { model.startQRLogin(for: "telegram") } else { model.activeSheet = .telegramWizard }
-        case .gdriveWizard: model.activeSheet = .gdriveWizard
-        case .noLoginNeeded: break
+        case .accountSignIn, .browserSignIn, .noLoginNeeded: return model.tr("登录", "Sign In")
         }
     }
 

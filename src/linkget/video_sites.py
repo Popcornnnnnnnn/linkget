@@ -11,17 +11,13 @@ if __package__:
 else:
     from runtime import run_process
 
-# yt-dlp names the extractor before its first request. The closed proxy port stops
-# that request, so the question is answered locally in well under a second.
-_ASK = ("--ignore-config", "--no-plugin-dirs", "--ies", "all,-generic", "--proxy", "http://127.0.0.1:9",
-        "--retries", "0", "--extractor-retries", "0", "--socket-timeout", "2", "--no-warnings",
-        "--simulate", "--no-playlist")
-# Sites that check for an account first report an error under their name instead.
-_NAMED = re.compile(r"^(?:\[(?P<name>[^\]]+)\] Extracting URL: |ERROR: \[(?P<refused>[^\]]+)\] )", re.M)
+# yt-dlp matches addresses against its own list. This makes no network request.
+_ASK = ("--ignore-config", "--no-plugin-dirs", "--list-extractors")
 
 # Many news sites have an extractor for clips inside their stories. A story link keeps
 # its text; the same site's video pages still count as videos.
-_VIDEO_PATH = re.compile(r"video|watch|clip|episode|player|embed|/vod|/tv/|/live|podcast|/audio|/play/|/programmes/", re.I)
+_VIDEO_PATH = re.compile(
+    r"/(?:videos?|video-clips?|watch|clips?|episodes?|player|embed|vod|tv|live|podcasts?|audio|play|programmes|av)(?:/|$)", re.I)
 _STORY_PATH = re.compile(
     r"/(?:news|articles?|artikel|story|stories|blogs?|noticias?|nyheter|opinion|politics|clanek|recipes?|guides?)(?:/|$)"
     r"|/(?:19|20)\d\d/\d\d?(?:/|$)|/(?:19|20)\d\d-\d\d-\d\d/", re.I)
@@ -36,20 +32,13 @@ _NO_VIDEO = re.compile(
     r"|does(?: not|n't) (?:contain|have) (?:a |any )?(?:video|media)|Unsupported URL", re.I)
 # yt-dlp ends every sign-in refusal with this advice.
 NEEDS_ACCOUNT = "to provide account credentials"
-
-
 # Facebook gives the same answer for a private post and a removed one.
 HIDDEN_FROM_GUESTS = "without being logged-in"
 
 
-def page_without_video(url, messages):
-    if HIDDEN_FROM_GUESTS in messages:
-        return False
-    # A story without a clip breaks an extractor that looks for one. On an address
-    # that promises a video, the same message is a real failure.
-    return bool(_NO_VIDEO.search(messages)) or (
-        "Unable to extract" in messages and not _VIDEO_PATH.search(urlsplit(url).path)
-        and urlsplit(url).hostname != "www.facebook.com")
+def page_without_video(messages):
+    """True only when the site said so. A changed or broken page is a failure."""
+    return HIDDEN_FROM_GUESTS not in messages and bool(_NO_VIDEO.search(messages))
 
 
 class PageWithoutVideo(RuntimeError):
@@ -76,7 +65,7 @@ def reads_as_story(url):
 
 @lru_cache(maxsize=1024)
 def extractor(url):
-    """Name the yt-dlp extractor for this URL, or None. Makes no network request."""
+    """Name a working yt-dlp extractor for this URL, or None. Makes no network request."""
     tool = _ytdlp()
     if tool is None:
         return None
@@ -84,9 +73,15 @@ def extractor(url):
         result = run_process([tool, *_ASK, "--", url], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
-    found = _NAMED.search((result.stdout or "") + "\n" + (result.stderr or ""))
-    name = found and (found["name"] or found["refused"])
-    return name if name != "UnsupportedURL" else None
+    name = None
+    # Each extractor's name is followed by the indented addresses it takes.
+    for line in (result.stdout or "").splitlines():
+        if not line.startswith("  "):
+            name = line.strip()
+        elif (name and line.strip() == url and name != "generic"
+              and not name.endswith((":shortener", "(CURRENTLY BROKEN)"))):
+            return name
+    return None
 
 
 def is_video_page(url):

@@ -7,10 +7,10 @@ import re
 import sys
 
 if __package__:
-    from . import accounts, agent_output, engines, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime, video_sites
+    from . import accounts, agent_output, engines, links, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime, video_sites
     from .version import VERSION
 else:
-    import accounts, agent_output, engines, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime, video_sites
+    import accounts, agent_output, engines, links, media_limits, naming, onboarding_guide, quality as quality_mod, read_store, read_tasks, runtime, video_sites
     from version import VERSION
 
 DEFAULT_PROTOCOL = '2024-11-05'
@@ -466,7 +466,7 @@ def _save_type_args(arguments, url):
             _, _, domain = engines.route_video(url, no_network=True)
         except ValueError as error:
             raise _RPCError(-32602, str(error)) from error
-        if domain is None and not video_sites.is_video_page(url):
+        if domain is None and not links.is_short_link(url) and not video_sites.is_video_page(url):
             raise _RPCError(-32602, 'This page is not on a video site LinkGet knows. Use the LinkGet CLI to try it anyway.')
     return ['--as', mode] if mode else []
 

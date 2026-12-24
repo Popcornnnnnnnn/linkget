@@ -452,8 +452,8 @@ public enum CommandBuilder {
         return ["auth", "logout", safePlatform, "--json"]
     }
 
-    public static func buildWeixinBrowserLoginArguments() -> [String] {
-        ["auth", "weixin", "--browser-login", "--json"]
+    public static func buildBrowserLoginArguments(platform: String) throws -> [String] {
+        ["auth", try validateFlagValue(platform, field: "platform"), "--browser-login", "--json"]
     }
 
     public static func buildBilibiliQRLoginArguments(

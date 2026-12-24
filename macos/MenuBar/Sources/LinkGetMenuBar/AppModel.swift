@@ -216,6 +216,7 @@ final class AppModel: ObservableObject {
         self.lastCLIPathOverride = loadedSettings.cliPathOverride
         self.options.destination = loadedSettings.defaultDestination
         self.options.folderPath = loadedSettings.defaultFolderPath
+        runner.otherFolder = loadedSettings.defaultFolderPath
         self.options.subfolder = loadedSettings.defaultSubfolder
         self.options.quality = loadedSettings.defaultQuality
         self.options.proxy = loadedSettings.proxyOverride
@@ -479,6 +480,7 @@ final class AppModel: ObservableObject {
         options.proxy = state.settings.proxyOverride
         options.destination = state.settings.defaultDestination
         options.folderPath = state.settings.defaultFolderPath
+        runner.otherFolder = state.settings.defaultFolderPath
         options.subfolder = state.settings.defaultSubfolder
         refreshCLIResolution()
         configureClipboardWatcher()
@@ -839,7 +841,7 @@ final class AppModel: ObservableObject {
         case .loginWeixin:
             pendingAuthRetryTaskID = linkedTaskID
             openWorkspace()
-            Task { await triggerWeixinZeroF12Login() }
+            Task { await signInWithBrowser("weixin") }
         case .loginBilibiliQR:
             pendingAuthRetryTaskID = linkedTaskID
             openWorkspace()
@@ -855,6 +857,11 @@ final class AppModel: ObservableObject {
         case .openAccounts:
             pendingAuthRetryTaskID = linkedTaskID
             openSettings(.accounts)
+            let link = state.tasks.first { $0.id == linkedTaskID }?.url ?? ""
+            if let key = PlatformAccountStatus.key(forURL: LinkDetector.detect(in: link)?.url ?? link),
+               let account = accounts.first(where: { $0.key == key }) {
+                signIn(account)
+            }
         case .runDoctor:
             openSettings(.doctor)
             Task { await runDoctor() }
@@ -1332,33 +1339,56 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func triggerWeixinZeroF12Login() async {
+    func signIn(_ account: PlatformAccountStatus) {
+        switch account.authKind {
+        case .weixinZeroF12, .browserSignIn: Task { await signInWithBrowser(account.key) }
+        case .qrLogin: startQRLogin(for: account.key)
+        case .accountSignIn: Task { await startPikPakAccountSignIn() }
+        case .telegramDual:
+            if telegramAPIConfigured { startQRLogin(for: "telegram") } else { activeSheet = .telegramWizard }
+        case .gdriveWizard: activeSheet = .gdriveWizard
+        case .noLoginNeeded: break
+        }
+    }
+
+    func signInWithBrowser(_ key: String) async {
+        guard authActivityBanner == nil else { return }
+        let weixin = key == "weixin"
+        let name = accounts.first { $0.key == key }?.displayName(lang: lang) ?? key
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             return
         }
         isBusy = true
-        authActivityBanner = lang.isChinese
-            ? "请在打开的窗口里用微信扫码。没看到二维码就点右上角「登录」，登录成功后窗口会自动关闭…"
-            : "Scan the QR code with WeChat in the window that opens. No QR code? Click Log In at the top right. The window closes on its own after you sign in…"
+        authActivityBanner = weixin
+            ? tr("请在打开的窗口里用微信扫码。没看到二维码就点右上角「登录」，登录成功后窗口会自动关闭…",
+                 "Scan the QR code with WeChat in the window that opens. No QR code? Click Log In at the top right. The window closes on its own after you sign in…")
+            : tr("请在打开的窗口里登录 \(name)，成功后窗口会自动关闭…",
+                 "Sign in to \(name) in the window that opens. It closes on its own after you sign in…")
         defer {
             isBusy = false
             authActivityBanner = nil
         }
         do {
-            let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildWeixinBrowserLoginArguments())
+            let result = try await runner.run(
+                executable: executable,
+                arguments: CommandBuilder.buildBrowserLoginArguments(platform: key),
+                proxyOverride: weixin ? "" : state.settings.proxyOverride
+            )
             await refreshAccountsStatus()
             switch JSONParsers.browserSignInOutcome(result.stdout, exitCode: result.exitCode) {
             case .connected:
-                updateAccount(key: "weixin", state: .connected)
+                updateAccount(key: key, state: .connected)
                 statusBanner = t(.accountConnected)
                 retryPendingAuthTaskIfAny()
             case .notCompleted:
-                statusBanner = lang.isChinese ? "没有完成微信扫码，视频号未登录" : "Not signed in: the WeChat scan was not completed"
+                statusBanner = weixin
+                    ? tr("没有完成微信扫码，视频号未登录", "Not signed in: the WeChat scan was not completed")
+                    : tr("没有完成登录，\(name) 未登录", "Not signed in to \(name): the sign-in was not completed")
             case .unconfirmed:
                 statusBanner = lang.isChinese ? "暂时无法确认登录状态，请检查网络后重试" : "Could not confirm the sign-in. Check your network and try again"
             case .failed(let message):
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: message.isEmpty ? result.stderr : message, url: "https://yuanbao.tencent.com", lang: lang)
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: message.isEmpty ? result.stderr : message, url: weixin ? "https://yuanbao.tencent.com" : "", lang: lang)
             }
         } catch {
             statusBanner = LinkDetector.redactSensitive(error.localizedDescription)

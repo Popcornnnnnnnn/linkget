@@ -370,6 +370,12 @@ def build_safe_opener(*, resolve_dns=True, initial_resolved=None):
     )
 
 
+def open_public_url(request, *, timeout):
+    """Open a request, and every redirect it follows, only on public hosts."""
+    _, resolved = _validate_and_resolve_public_url(request.full_url)
+    return build_safe_opener(initial_resolved=resolved).open(request, timeout=timeout)
+
+
 def _bounded_read(response, max_bytes):
     chunks = []
     total = 0

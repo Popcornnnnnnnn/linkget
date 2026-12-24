@@ -38,11 +38,12 @@ def initial_state(html):
     match = re.search(r"window\.__INITIAL_STATE__\s*=\s*", html)
     if not match:
         return {}
-    # SSR includes undefined and empty Maps in unrelated stores. Normalize only
+    # SSR includes undefined and empty Maps and Sets in unrelated stores. Normalize only
     # these known literals, preserving strings and never executing page code.
-    source = re.sub(r'"(?:\\.|[^"\\])*"|\bundefined\b|\bnew\s+Map\s*\(\s*\[\s*\]\s*\)',
+    source = re.sub(r'"(?:\\.|[^"\\])*"|\bundefined\b|\bnew\s+(?:Map|Set)\s*\(\s*\[\s*\]\s*\)',
                     lambda token: (token[0] if token[0].startswith('"') else
-                                   "null" if token[0] == "undefined" else "{}"), html[match.end():])
+                                   "null" if token[0] == "undefined" else
+                                   "[]" if "Set" in token[0] else "{}"), html[match.end():])
     try:
         value = json.JSONDecoder().raw_decode(source)[0]
         return value if isinstance(value, dict) else {}

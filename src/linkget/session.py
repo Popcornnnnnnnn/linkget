@@ -152,8 +152,9 @@ def classify_response(domain, code, data):
         return Session("unverified", f"Website login check returned HTTP {code} without account data")
     if domain == "instagram.com":
         user = data.get("form_data")
-        if code == 200 and data.get("status") == "ok" and isinstance(user, dict) and user.get("username"):
-            return Session("valid", "Valid")
+        if code == 200 and data.get("status") == "ok" and isinstance(user, dict) and (
+                user.get("username") or isinstance(user.get("profile_edit_params"), dict)):
+            return Session("valid", "Valid", str(user.get("username") or ""))
         if data.get("message") in ("login_required", "login_again", "session_invalid"):
             return Session("invalid", "Session rejected")
         if data.get("message") in ("challenge_required", "checkpoint_required", "consent_required") or data.get("checkpoint_url"):
@@ -215,7 +216,9 @@ def check_session(jar, domain):
         "Referer": "https://www." + domain + "/" if domain != "x.com" else "https://x.com/",
     }
     if domain == "instagram.com":
-        headers.update({"X-IG-App-ID": "936619743392459", "X-Requested-With": "XMLHttpRequest", "X-CSRFToken": values.get("csrftoken", "")})
+        headers.update({"X-IG-App-ID": "936619743392459", "X-Requested-With": "XMLHttpRequest", "X-CSRFToken": values.get("csrftoken", ""),
+                        # Without these Instagram answers with its web page instead of the account.
+                        "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"})
     elif domain == "x.com":
         if not values.get("ct0"):
             return Session("unverified", "CSRF cookie missing")

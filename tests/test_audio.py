@@ -328,7 +328,7 @@ class AudioPipelineTests(unittest.TestCase):
         out_two = self.root / "stage2" / "audio"
         dest = self.root / "music"
 
-        with patch.object(audio, "urlopen", side_effect=lambda *a, **kw: FakeResponse(cover.read_bytes())):
+        with patch.object(audio, "open_public_url", side_effect=lambda *a, **kw: FakeResponse(cover.read_bytes())):
             files_one, notes_one = audio.prepare_audio(
                 [src], [], {}, meta, "https://music.youtube.com/watch?v=BaW_jenozKc&list=PL1",
                 "YouTube Music", out_one, self.tools,
@@ -394,7 +394,7 @@ class AudioPipelineTests(unittest.TestCase):
             ("flac", "flac", True),
             ("wav", "pcm_s16le", True),
         ):
-            with self.subTest(fmt=fmt), patch.object(audio, "urlopen", side_effect=lambda *a, **kw: FakeResponse(cover.read_bytes())):
+            with self.subTest(fmt=fmt), patch.object(audio, "open_public_url", side_effect=lambda *a, **kw: FakeResponse(cover.read_bytes())):
                 files, notes = audio.prepare_audio(
                     [src], [], {}, meta, "https://www.youtube.com/watch?v=BaW_jenozKc",
                     "YouTube", self.root / ("out-" + fmt), self.tools, target_format=fmt,
@@ -409,7 +409,7 @@ class AudioPipelineTests(unittest.TestCase):
                     self.assertFalse(any("does not restore lost audio detail" in n for n in notes))
 
         # Cover fetch failure warns and still saves audio.
-        with patch.object(audio, "urlopen", side_effect=URLError("offline")):
+        with patch.object(audio, "open_public_url", side_effect=URLError("offline")):
             files, notes = audio.prepare_audio(
                 [src], [], {}, meta, "https://www.youtube.com/watch?v=BaW_jenozKc",
                 "YouTube", self.root / "out-no-cover", self.tools,
@@ -687,7 +687,7 @@ class MixedBatchAndRecoveryAudioTests(unittest.TestCase):
                 return CompletedProcess(command, 1, "", "mux failed")
             return real_run(command, **kwargs)
 
-        with patch.object(audio, "urlopen", side_effect=lambda *a, **kw: FakeResponse(cover.read_bytes())), \
+        with patch.object(audio, "open_public_url", side_effect=lambda *a, **kw: FakeResponse(cover.read_bytes())), \
                 patch.object(audio, "run_process", side_effect=flaky_mux):
             files, notes = audio.prepare_audio(
                 [src], [], {}, meta, "https://www.youtube.com/watch?v=BaW_jenozKc",

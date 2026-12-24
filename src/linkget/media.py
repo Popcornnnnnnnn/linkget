@@ -46,7 +46,8 @@ def reference(url):
     parsed = urlsplit(url)
     host = parsed.hostname or ""
     value = host + parsed.path
-    if parsed.path == "/watch" and host.endswith("youtube.com"):
+    if (parsed.path == "/watch" and host.endswith("youtube.com")
+            or parsed.path.rstrip("/") == "/watch" and host == "www.facebook.com"):
         value += "?v=" + parse_qs(parsed.query).get("v", [""])[0]
     if parsed.path == "/view_video.php" and host == "www.pornhub.com":
         keys = parse_qs(parsed.query, keep_blank_values=True).get("viewkey", [])

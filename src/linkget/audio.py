@@ -9,18 +9,20 @@ import re
 import subprocess
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 if __package__:
     from . import ownership, transfers
     from .media import AUDIO, VIDEO, reference
     from .read_formats import plain
     from .runtime import check_batch_cancelled, run_process
+    from .web_article import open_public_url
 else:
     import ownership, transfers
     from media import AUDIO, VIDEO, reference
     from read_formats import plain
     from runtime import check_batch_cancelled, run_process
+    from web_article import open_public_url
 
 AUDIO_FORMATS = ("mp3", "m4a", "flac", "wav", "opus")
 CODEC_EXT = {
@@ -275,12 +277,7 @@ def _unique_path(directory, stem, suffix):
 
 
 def fetch_cover(url, work_dir, ffmpeg):
-    try:
-        parsed = urlsplit(url or "")
-    except ValueError:
-        return None, "Cover art unavailable; saved audio without thumbnail."
-    if (parsed.scheme not in {"http", "https"} or not parsed.hostname
-            or parsed.username or parsed.password):
+    if not url:
         return None, "Cover art unavailable; saved audio without thumbnail."
     work_dir.mkdir(parents=True, exist_ok=True)
     token = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
@@ -289,7 +286,7 @@ def fetch_cover(url, work_dir, ffmpeg):
     writer = None
     try:
         request = Request(url, headers={"User-Agent": COVER_UA})
-        with urlopen(request, timeout=15) as response:
+        with open_public_url(request, timeout=15) as response:
             if _url_scheme(response.geturl() or url) not in {"http", "https"}:
                 return None, "Cover art unavailable; saved audio without thumbnail."
             writer = ownership.Writer(raw_path)

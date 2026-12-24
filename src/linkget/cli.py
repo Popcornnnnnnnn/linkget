@@ -520,6 +520,15 @@ def resolve_article_folder(explicit_folder=None):
     raise ValueError("Article downloads require a folder. Use --folder [PATH] or set a default with linkget config --article-folder PATH.")
 
 
+def _leave_photos(args):
+    """Send audio and articles, which Photos cannot hold, to the folder the Mac app names for them."""
+    folder = os.environ.get("LINKGET_OTHER_FOLDER")
+    if getattr(args, "photos", False) and folder:
+        args.photos = args._explicit_photos = args.folder_from_default = False
+        args.folder, args._explicit_folder = Path(folder).expanduser().resolve(), True
+    return args
+
+
 def _is_article_link_text(text, force_article=False):
     try:
         return article_archive.classify_article_target(text, force_article=force_article) is not None
@@ -1678,7 +1687,7 @@ def _main(argv=None):
   mcp                  Run a stdio JSON-RPC 2.0 MCP server for AI agents
   compare A.json B.json Compare reports for the same links
   auth                 Check logins and public access without sign-in prompts
-  auth status          Fast offline login readiness JSON across all 16 platforms
+  auth status          Fast offline login readiness JSON across all platforms
   auth logout PLATFORM Remove encrypted session keys for a platform
   auth SITE            Connect one website explicitly (e.g. auth bilibili)
   logout SITE          Remove a saved login and disable automatic browser access
@@ -2446,6 +2455,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
         )
         all_x_articles = bool(article_items) and all(_is_x_article_capable(item) for item in article_items)
         if is_article_run:
+            if not all_x_articles:
+                _leave_photos(args)
             if args.photos:
                 if not all_x_articles:
                     raise ValueError("Articles cannot be imported into Photos. Use --folder or linkget config --article-folder.")
@@ -2466,7 +2477,7 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             (not is_batch and args.link and _is_audio_only_link_text(args.link))
             or (is_batch and batch_links and all(_is_audio_only_link_text(link) for link in batch_links))
         ):
-            if args.photos:
+            if _leave_photos(args).photos:
                 raise ValueError("Audio files cannot be imported into Photos. Use --folder or linkget config --audio-folder.")
             if args.date_now:
                 raise ValueError("--date-now applies to Photos imports only, not audio downloads.")
@@ -2799,10 +2810,14 @@ def download(args, setup_results, records=None, media_consumer=None):
                 if article_target is not None:
                     domain = article_target.get("domain")
                     url = article_target["url"]
+                    if article_target["kind"] != "x_article":
+                        _leave_photos(args)
                     return download_article_target(args, article_target, setup_results, evidence, started)
                 if getattr(args, "article", False):
                     raise ValueError("--article supports X posts/articles, WeChat, Toutiao articles, Zhihu articles, or public web article URLs.")
             site, engine, domain = route(url)
+            if engine == "yt-dlp" and domain is None:
+                web_article.validate_public_web_url(url)
         if photo_mode:
             check_photo_source(engine)
         evidence.update(reference=reference(url), site=site)
@@ -2816,7 +2831,7 @@ def download(args, setup_results, records=None, media_consumer=None):
             if getattr(args, "live_photos", False):
                 raise ValueError("--clip cannot be combined with --live-photos.")
         if audio_mode:
-            if getattr(args, "photos", False):
+            if _leave_photos(args).photos:
                 raise ValueError("Audio files cannot be imported into Photos. Use --folder or linkget config --audio-folder.")
             if getattr(args, "live_photos", False):
                 raise ValueError("--live-photos cannot be used with audio downloads.")
@@ -3199,7 +3214,7 @@ def download(args, setup_results, records=None, media_consumer=None):
                 # The site was not known to be sound only until it answered.
                 if video_mode or audio_mode or media_consumer is not None:
                     raise
-                if getattr(args, "photos", False):
+                if _leave_photos(args).photos:
                     raise ValueError("This link has sound only, which Photos cannot hold. Use --folder to choose a folder.") from None
                 folder = audio_destination()
                 folder.mkdir(parents=True, exist_ok=True)
@@ -3207,11 +3222,13 @@ def download(args, setup_results, records=None, media_consumer=None):
                 jobs.record(destination_folder=str(folder))
                 status("Source", "Sound only; saving it as audio")
                 status("Destination", str(folder))
-                attempt += 1
+                # Nothing was downloaded yet. Start again in the same place.
+                media_dir.rmdir()
+                created_media_dirs.pop()
                 continue
             except video_sites.PageWithoutVideo:
                 if (video_mode or audio_mode or photo_mode or media_consumer is not None
-                        or getattr(args, "photos", False) or is_video_file(url)):
+                        or is_video_file(url) or _leave_photos(args).photos):
                     raise
                 article_target = article_archive.classify_article_target(url, force_article=True)
                 if article_target is None:

@@ -13,7 +13,7 @@ def block_security(event, args):
         raise AssertionError("Real Keychain access in offline test. Inject MemoryKeyProvider or a fake runner.")
 
     # A yt-dlp on this machine must not decide how test links are routed.
-    if event == "subprocess.Popen" and "all,-generic" in map(os.fsdecode, args[1]):
+    if event == "subprocess.Popen" and "--list-extractors" in map(os.fsdecode, args[1]):
         raise FileNotFoundError("yt-dlp is not consulted in offline tests. Patch video_sites.extractor.")
 
 

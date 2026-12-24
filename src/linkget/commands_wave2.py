@@ -1616,6 +1616,7 @@ AUTH_STATUS_PLATFORMS: tuple[str, ...] = (
     "weibo",
     "instagram",
     "tiktok",
+    "pixiv",
     "baidu",
     "quark",
     "pan123",
@@ -1634,6 +1635,7 @@ _SOCIAL_PLATFORM_META: tuple[tuple[str, str, str, str, str], ...] = (
     ("weibo", "Weibo", "weibo.com", "browser", "linkget auth weibo"),
     ("instagram", "Instagram", "instagram.com", "browser", "linkget auth instagram"),
     ("tiktok", "TikTok", "tiktok.com", "browser", "linkget auth tiktok"),
+    ("pixiv", "Pixiv", "pixiv.net", "browser", "linkget auth pixiv"),
 )
 
 _PAN_PLATFORM_META: tuple[tuple[str, str, str, bool, bool, str], ...] = (
@@ -1791,7 +1793,7 @@ def _verify_sessions(store: secure_store.SecretStore, checks: dict) -> dict:
 
 
 def collect_auth_status(*, verify: bool = False) -> dict:
-    """Inspect local auth/session readiness across all 16 platforms.
+    """Inspect local auth/session readiness across all platforms.
 
     Default (`verify=False`) performs zero network or browser prompts.
     When `verify=True`, every saved session except Telegram and PikPak is checked with its
@@ -1836,7 +1838,7 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         except Exception:
             pass
 
-    # 1. WeChat Channels (Yuanbao)
+    # WeChat Channels (Yuanbao)
     wx_secret = onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME in stored_secrets
     wx_env = "hy_token" in weixin_env
     if weixin_env:
@@ -1857,7 +1859,7 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         "setup_command": "linkget setup weixin",
     }
 
-    # 2-9. Social platforms backed by accounts / encrypted sessions (zero network!)
+    # Social platforms backed by accounts / encrypted sessions (zero network!)
     for site_id, display_name, domain, auth_method, setup_cmd in _SOCIAL_PLATFORM_META:
         saved_file = accounts.saved_session_file(domain, stored_secrets)
         has_secret = saved_file is not None and saved_file.suffix == ".lgk"
@@ -1901,7 +1903,7 @@ def collect_auth_status(*, verify: bool = False) -> dict:
             "setup_command": setup_cmd,
         }
 
-    # 10-13. Cloud drives backed by pan-engine SecretStore entries
+    # Cloud drives backed by pan-engine SecretStore entries
     for prov_id, display_name, auth_method, auth_req, anon_ok, setup_cmd in _PAN_PLATFORM_META:
         secret_key = f"pan_{prov_id}"
         has_secret = secret_key in stored_secrets
@@ -1947,7 +1949,7 @@ def collect_auth_status(*, verify: bool = False) -> dict:
             entry["verified"] = prov_verified
         platforms[prov_id] = entry
 
-    # 14. Mega.nz (zero login required)
+    # Mega.nz (zero login required)
     platforms["mega"] = {
         "id": "mega",
         "display_name": "Mega.nz",
@@ -1961,7 +1963,7 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         "setup_command": None,
     }
 
-    # 15. Telegram (read-only channels/groups/Saved Messages)
+    # Telegram (read-only channels/groups/Saved Messages)
     tg_session_secret = "pan_telegram" in stored_secrets
     tg_api_secret = onboarding_guide.TELEGRAM_CREDS_SECRET_NAME in stored_secrets
     tg_env_api = bool((os.environ.get("LINKGET_TG_API_ID") or "").strip())
@@ -1990,7 +1992,7 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         "setup_command": "linkget tg login --qr" if (tg_api_secret or tg_builtin_env or tg_env_api) else "linkget setup telegram",
     }
 
-    # 16. Google Drive backup (minimal drive.file OAuth2 PKCE)
+    # Google Drive backup (minimal drive.file OAuth2 PKCE)
     gd_client_configured = bool(prefs.get("gdrive_client_secret"))
     gd_env = bool((os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN") or "").strip())
     gd_secret = onboarding_guide.GDRIVE_TOKEN_SECRET_NAME in stored_secrets

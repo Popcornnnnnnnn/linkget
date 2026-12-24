@@ -27,11 +27,10 @@ SITES = (
 AUDIO_ONLY_SITES = {"YouTube Music", "Bilibili Audio", "SoundCloud", "Bandcamp"}
 SAVE_TYPES = ("auto", "photo", "video", "article")
 MP4_FORMAT = "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]"
-GENERIC_PAGE_OPTIONS = ("--no-plugin-dirs", "--flat-playlist", "--playlist-items", "1")
+GENERIC_PAGE_OPTIONS = ("--no-plugin-dirs", "--flat-playlist", "--playlist-items", "1:2")
 # Apple apps cannot open VP9 and older Macs cannot open AV1, so ask for those last.
 _PLAYABLE = "[vcodec!^=?vp][vcodec!^=?av0]"
-GENERIC_VIDEO_OPTIONS = (*GENERIC_PAGE_OPTIONS, "-f",
-                         f"bv*[ext=mp4]{_PLAYABLE}+ba[ext=m4a]/b[ext=mp4]{_PLAYABLE}/{MP4_FORMAT}/bv*+ba/b/bv*")
+GENERIC_VIDEO_FORMAT = f"bv*[ext=mp4]{_PLAYABLE}+ba[ext=m4a]/bv*{_PLAYABLE}+ba/b{_PLAYABLE}/bv*+ba/b/bv*"
 
 
 def is_audio_only_site(site):
@@ -202,14 +201,27 @@ def sound_only(info):
 
 
 def only_entry(info):
-    """Some extractors wrap a page's one video in a list. Return it, or None for a real list."""
+    """Some extractors wrap a page's one video in a list. Return it, or None for a real list.
+
+    GENERIC_PAGE_OPTIONS asks for two entries, so one entry means there is only one."""
     entries = info.get("entries")
-    if info.get("playlist_count") == 1 and isinstance(entries, list) and len(entries) == 1 and isinstance(entries[0], dict):
+    if (isinstance(entries, list) and len(entries) == 1 and isinstance(entries[0], dict)
+            and info.get("playlist_count") in {None, 1}):
         return entries[0]
     return None
 
 
-def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=False, requested_quality=None):
+def entry_link(entry, page):
+    """The checked address of a wrapped video that must be opened on its own, or None."""
+    if entry is None or not str(entry.get("_type")).startswith("url"):
+        return None
+    target = validate_public_web_url(entry.get("url") or "")
+    if target == page:
+        raise RuntimeError("This page lists itself as its only video.")
+    return target
+
+
+def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=False, requested_quality=None, nested=False):
     if domain == "bilibili.com":
         return prepare_bilibili(command, info_path, log, audio_only=audio_only, no_pcdn=no_pcdn,
                                 requested_quality=requested_quality)
@@ -237,8 +249,10 @@ def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=Fal
             raise LoginRequired(f"Login required: {site} shows this only to its own members. LinkGet cannot sign in to {site}.")
         if domain is None and video_sites.HIDDEN_FROM_GUESTS in messages:
             raise RuntimeError(f"{site} shows no video here to signed-out visitors. The post may be private or removed.")
-        if domain is None and video_sites.page_without_video(command[-1], messages):
+        if domain is None and video_sites.page_without_video(messages):
             raise video_sites.PageWithoutVideo(detail)
+        if domain is None and "Unable to extract" in messages:
+            detail += "\nIf this page is a story without a video, save its text with --as article."
         raise RuntimeError(detail)
     try:
         info = json.loads(lines[-1])
@@ -247,12 +261,10 @@ def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=Fal
     except (IndexError, ValueError):
         raise RuntimeError(f"{site} returned unreadable media information; nothing has been downloaded.") from None
     entry = only_entry(info) if domain is None else None
-    if entry is not None and str(entry.get("_type")).startswith("url"):
-        target = validate_public_web_url(entry.get("url") or "")
-        if target == command[-1]:
-            raise RuntimeError(f"Could not read this {site} media.")
-        return prepare_video(command[:-1] + [target], info_path, log, domain, audio_only=audio_only)
-    if entry is not None:
+    target = entry_link(entry, command[-1])
+    if target is not None and not nested:
+        return prepare_video(command[:-1] + [target], info_path, log, domain, audio_only=audio_only, nested=True)
+    if entry is not None and target is None:
         info = entry
     if info.get("_type") in {"playlist", "multi_video"} or "entries" in info:
         raise ValueError(f"Use a single {site} link, not a playlist, album, or channel.")
@@ -260,6 +272,11 @@ def prepare_video(command, info_path, log, domain, audio_only=False, no_pcdn=Fal
         raise ValueError(f"Live or upcoming {site} streams are not supported. Try the processed replay after it ends.")
     if domain is None and not audio_only and sound_only(info):
         raise video_sites.AudioOnlySource("This link has sound only. Use --audio to save it.")
+    codecs = [str(item.get("vcodec") or "") for item in info.get("requested_formats") or [info]]
+    if domain is None and "--recode-video" in command and any(codec.startswith(("vp", "av0")) for codec in codecs):
+        # yt-dlp converts only when the container changes, so do not merge these straight to MP4.
+        command = list(command)
+        command[command.index("--merge-output-format") + 1] = "mkv"
     proof = write_metadata(info_path, info)
     return PreparedCommand(command[:-1] + ["--load-info-json", str(info_path)], proof)
 
@@ -411,6 +428,8 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
     else:
         command = [tools[engine], "--ignore-config", "--no-playlist", "--no-progress",
                    "--ffmpeg-location", str(Path(tools["ffmpeg"]).parent)]
+        if domain is None:
+            command.extend(GENERIC_PAGE_OPTIONS)
         req_quality = getattr(args, "quality", None)
         req_codec = getattr(args, "codec", None)
         no_hdr = bool(getattr(args, "no_hdr", False))
@@ -427,15 +446,17 @@ def command_for(args, url, engine, domain, media_dir, tools, cookie_path=None, a
             if audio_only or pref.is_audio:
                 command.extend(["-f", selector])
             elif domain is None:
-                command.extend([*GENERIC_PAGE_OPTIONS, "-f", selector, "--merge-output-format", "mp4", "--recode-video", "mp4"])
+                # Keep a codec the user asked for. Otherwise convert what Apple apps cannot open.
+                convert = "--recode-video" if pref.codec in {"compat", "h264", "h265"} and not pref.is_exact_format_id else "--remux-video"
+                command.extend(["-f", selector, "--merge-output-format", "mp4", convert, "mp4"])
             else:
                 command.extend(["-f", selector, "--merge-output-format", "mp4"])
         elif audio_only:
-            command.extend([*(GENERIC_PAGE_OPTIONS if domain is None else ()), "-f", "ba[ext=m4a]/ba/b"])
+            command.extend(["-f", "ba[ext=m4a]/ba/b"])
         elif domain == "reddit.com":
             command.extend(["-f", "bestvideo+bestaudio/best", "--merge-output-format", "mp4"])
         elif domain is None:
-            command.extend([*GENERIC_VIDEO_OPTIONS, "-S", "res,fps,hdr,vbr", "--merge-output-format", "mp4", "--recode-video", "mp4"])
+            command.extend(["-f", GENERIC_VIDEO_FORMAT, "-S", "res,fps,hdr,vbr", "--merge-output-format", "mp4", "--recode-video", "mp4"])
         else:
             command.extend(["-f", MP4_FORMAT, "-S", "res,fps,hdr,vbr", "--merge-output-format", "mp4"])
         prefix = domain.split(".")[0] if domain else "%(extractor_key)s"

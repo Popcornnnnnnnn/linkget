@@ -80,6 +80,7 @@ linkget 'https://www.douyin.com/note/POST_ID' --page-data post.json --browser no
 ```
 
 - When `ffprobe` is available, `linkget` inspects dimensions, codecs, frame rate, bitrate, and audio, and validates gallery completeness against exposed source counts.
+- `LINKGET_OTHER_FOLDER=PATH`, set by the Mac app, receives audio and articles during a run with `--photos`, which cannot hold them.
 - `--report` files exclude share query tokens, cookies, and raw request logs, and never overwrite existing files.
 - `--live-photos` supports explicit picture/motion pairs exposed by Xiaohongshu, Weibo, Bilibili, and Douyin without re-encoding image pixels or video streams. Folder mode keeps originals and places paired copies in `Live Photos/`.
 

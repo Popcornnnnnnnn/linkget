@@ -426,6 +426,9 @@ def classify(error, *, phase=None):
     if observed('login_expired', r'(?:cookies|session|login|authentication)(?: are| is| have| has)? (?:expired|rejected)|expired (?:cookies|session|login)|会话过期|登录(?:已)?失效'):
         return Failure('login_expired', 'Login expired', message,
                        'Reconnect only the named website with linkget auth SITE, then retry this item.')
+    if re.search(r'LinkGet cannot sign in to', message):
+        return Failure('login_required', 'Login required', message,
+                       'Open the post in your browser. LinkGet can save only what this site shows without an account.')
     if observed('login_required', r"login[_ -]required|log[ -]?in (?:is )?required|(?:please|must|need to) (?:log[ -]?in|sign in)|(?:account|login) credentials (?:required|needed)|(?:cookies|authentication|authorization)[\"']? (?:are |is )?(?:required|needed)|invalid login credentials|fresh cookies.*needed|redirect to login page|sign in (?:to|if)|try your browser login|登录后|请(?:先)?登录|需要登录"):
         return Failure('login_required', 'Login required', message,
                        'Check the post in your browser; explicitly connect the named website with linkget auth SITE if needed.')
@@ -435,7 +438,7 @@ def classify(error, *, phase=None):
     if NO_MEDIA.fullmatch(message):
         return Failure('unavailable', 'No media found', message,
                        'Open the post to check that it has photos, video or audio. A text-only post has nothing to save.')
-    if code in {404, 410} or observed('unavailable', r"HTTP(?: Error)?[ :]+(?:404|410)|unavailable, deleted, or private|video unavailable|post (?:is )?(?:deleted|unavailable)|expired (?:share )?link|\[[a-z0-9_-]+\]\[error\]\s*['\"]?unavailable['\"]?"):
+    if code in {404, 410} or observed('unavailable', r"HTTP(?: Error)?[ :]+(?:404|410)|unavailable, deleted, or private|may be private or removed|video unavailable|post (?:is )?(?:deleted|unavailable)|expired (?:share )?link|\[[a-z0-9_-]+\]\[error\]\s*['\"]?unavailable['\"]?"):
         return Failure('unavailable', 'Unavailable', message,
                        'Check that the post still opens, or copy a fresh full share link; the server did not provide the requested resource.')
     if observed('unsupported', r'unsupported|no suitable extractor'):

@@ -72,6 +72,14 @@ def _other_site(raw_url, host, article, no_network):
     return url, host or "Web", "web_article", host or None
 
 
+def _entry_link(result, url):
+    try:
+        info = json.loads((result.stdout or "").rstrip().splitlines()[-1])
+    except (IndexError, ValueError):
+        return None
+    return engines.entry_link(engines.only_entry(info), url) if isinstance(info, dict) else None
+
+
 def _summarize_ytdlp_info(info, audio_only=False):
     formats = info.get("formats") or []
     sub_langs = sorted({
@@ -328,25 +336,23 @@ def inspect_target(
     tools_required = _required_tools(engine, domain, effective_audio)
     tools_missing = [name for name in tools_required if not find_tool(name)]
 
-    dest_preview = None
-    dest_error = None
-    try:
-        if effective_audio and resolve_audio_folder is not None:
-            dest_preview = str(resolve_audio_folder(None))
-        elif engine == "x_article" and accounts.preferences().get("x_article_photos") is True:
-            dest_preview = "Photos"
-        elif is_article_target and resolve_article_folder is not None:
-            dest_preview = str(resolve_article_folder(None))
-        elif configured_destination is not None:
-            setting = configured_destination()
-            if setting["mode"] == "photos":
-                dest_preview = "Photos"
-            elif setting["mode"] == "cwd":
-                dest_preview = str(Path.cwd())
-            elif setting["mode"] == "folder":
-                dest_preview = setting["path"]
-    except (OSError, ValueError, RuntimeError) as error:
-        dest_error = str(error)
+    def preview(as_audio, as_article):
+        """Where this kind of save goes: a destination, or the reason there is none."""
+        try:
+            if as_audio and resolve_audio_folder is not None:
+                return str(resolve_audio_folder(None)), None
+            if engine == "x_article" and accounts.preferences().get("x_article_photos") is True:
+                return "Photos", None
+            if as_article and resolve_article_folder is not None:
+                return str(resolve_article_folder(None)), None
+            if configured_destination is not None:
+                setting = configured_destination()
+                return {"photos": "Photos", "cwd": str(Path.cwd())}.get(setting["mode"]) or setting["path"], None
+        except (OSError, ValueError, RuntimeError) as error:
+            return None, str(error)
+        return None, None
+
+    dest_preview, dest_error = preview(effective_audio, is_article_target)
 
     payload = {
         "ok": True,
@@ -382,11 +388,18 @@ def inspect_target(
         payload["probe_status"] = "missing_tool"
         return payload
 
+    if domain is None:
+        try:
+            web_article.validate_public_web_url(url)
+        except ValueError as error:
+            payload.update(ok=False, probe_status="failed", error=classify_error(error))
+            return payload
     command = [ytdlp, "--skip-download", "--dump-single-json", "--no-playlist", "--no-warnings"]
     if video or domain is None:
         command.append("--ignore-config")
     if domain is None:
-        command.extend(engines.GENERIC_PAGE_OPTIONS if effective_audio else engines.GENERIC_VIDEO_OPTIONS)
+        command.extend([*engines.GENERIC_PAGE_OPTIONS, "-f",
+                        "ba[ext=m4a]/ba/b" if effective_audio else engines.GENERIC_VIDEO_FORMAT])
     with tempfile.TemporaryDirectory(prefix="linkget-inspect-") as session_dir:
         cookie_file = Path(session_dir) / "cookies.txt"
         if supports_auth and browser != "none":
@@ -395,6 +408,12 @@ def inspect_target(
         command.append(url)
         try:
             result = run_process(command, capture_output=True, text=True, timeout=30)
+            target = _entry_link(result, url) if domain is None else None
+            if target is not None:
+                result = run_process([*command[:-1], target], capture_output=True, text=True, timeout=30)
+        except (ValueError, RuntimeError) as error:
+            payload.update(ok=False, probe_status="failed", error=classify_error(error))
+            return payload
         except subprocess.TimeoutExpired as error:
             payload["ok"] = False
             payload["probe_status"] = "failed"
@@ -413,8 +432,10 @@ def inspect_target(
             payload["error"] = classify_error(engines.LoginRequired(f"{site}: authentication required"), phase="login")
             payload["ok"] = False
             return payload
-        if domain is None and not (video or effective_audio) and video_sites.page_without_video(url, messages):
+        if (domain is None and not (video or effective_audio or links.is_video_file(url))
+                and video_sites.page_without_video(messages)):
             payload.update(engine="web_article", tools_required=[], tools_missing=[], supports_article_download=True)
+            payload["destination_preview"], payload["destination_error"] = preview(False, True)
             return payload
         payload["ok"] = False
         payload["probe_status"] = "failed"
@@ -434,7 +455,9 @@ def inspect_target(
         return payload
 
     if domain is None:
-        info = engines.only_entry(info) or info
+        entry = engines.only_entry(info)
+        if entry is not None and not str(entry.get("_type")).startswith("url"):
+            info = entry
     if info.get("_type") in {"playlist", "multi_video"} or "entries" in info:
         payload["ok"] = False
         payload["supported"] = False
@@ -444,7 +467,12 @@ def inspect_target(
 
     payload["probe_status"] = "probed_metadata"
     if domain is None and not effective_audio and engines.sound_only(info):
+        if video:
+            payload.update(ok=False, probe_status="failed", error=classify_error(
+                video_sites.AudioOnlySource("This link has sound only. Use --audio to save it.")))
+            return payload
         effective_audio = payload["effective_audio_mode"] = payload["audio_only"] = True
+        payload["destination_preview"], payload["destination_error"] = preview(True, False)
     payload["metadata"] = _summarize_ytdlp_info(info, audio_only=effective_audio)
     if payload["metadata"].get("formats"):
         payload["formats"] = payload["metadata"]["formats"]

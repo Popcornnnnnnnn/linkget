@@ -230,13 +230,15 @@ def restore(journal, args, status, save_folder, import_photos, claimed=False, in
                             raise ValueError("The retained download is not audio; use linkget retry TASK --redownload --audio.")
                         is_audio_item = saved_audio
                         if is_audio_item:
-                            if getattr(args, "_explicit_photos", False) or getattr(args, "photos", False):
+                            recorded = row.get("destination_folder")
+                            recorded = Path(recorded) if recorded and recorded != "Photos" else None
+                            if getattr(args, "_explicit_photos", False) or getattr(args, "photos", False) and recorded is None:
                                 raise ValueError("Audio files cannot be imported into Photos. Use --folder.")
                             if getattr(args, "live_photos", False):
                                 raise ValueError("--live-photos cannot be used with audio downloads.")
-                            target_folder = args.folder
-                            if target_folder is None and row.get("destination_folder"):
-                                target_folder = Path(row["destination_folder"])
+                            # A link found to be sound only was given its own folder during the download.
+                            target_folder = (args.folder if getattr(args, "_explicit_folder", True) and args.folder
+                                             else recorded or args.folder)
                             if target_folder is None and audio_folder_resolver is not None:
                                 target_folder = audio_folder_resolver()
                             if target_folder is None:
