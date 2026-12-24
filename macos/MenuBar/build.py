@@ -57,88 +57,33 @@ let cardRect = CGRect(x: inset, y: inset, width: size - inset * 2, height: size 
 let radius: CGFloat = 196
 let cardPath = CGPath(roundedRect: cardRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
-// Deep Obsidian canvas (#0B0C0F -> #14161D subtle top-to-bottom tone)
-ctx.saveGState()
+// Black tile. The hairline keeps its edge visible on a dark Dock.
 ctx.addPath(cardPath)
-ctx.clip()
-let bgColors = [
-    CGColor(srgbRed: 22/255, green: 24/255, blue: 32/255, alpha: 1.0),
-    CGColor(srgbRed: 9/255, green: 10/255, blue: 12/255, alpha: 1.0),
-] as CFArray
-if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: bgColors, locations: [0.0, 1.0]) {
-    ctx.drawLinearGradient(
-        grad,
-        start: CGPoint(x: size / 2, y: size - inset),
-        end: CGPoint(x: size / 2, y: inset),
-        options: []
-    )
-}
-
-// Subtle Linear Indigo radial glow centered behind glyph (#5E6AD2)
-let glowColors = [
-    CGColor(srgbRed: 94/255, green: 106/255, blue: 210/255, alpha: 0.34),
-    CGColor(srgbRed: 94/255, green: 106/255, blue: 210/255, alpha: 0.0),
-] as CFArray
-if let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glowColors, locations: [0.0, 1.0]) {
-    ctx.drawRadialGradient(
-        glow,
-        startCenter: CGPoint(x: size * 0.5, y: size * 0.56),
-        startRadius: 20,
-        endCenter: CGPoint(x: size * 0.5, y: size * 0.56),
-        endRadius: 360,
-        options: []
-    )
-}
-ctx.restoreGState()
-
-// Crisp 1px whisper hairline outer ring
-ctx.saveGState()
-ctx.addPath(cardPath)
-ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14))
-ctx.setLineWidth(6)
-ctx.strokePath()
-ctx.restoreGState()
-
-// Indigo-violet precision badge inside obsidian tile
-let badgeSize: CGFloat = 468
-let badgeRect = CGRect(
-    x: (size - badgeSize) / 2,
-    y: (size - badgeSize) / 2,
-    width: badgeSize,
-    height: badgeSize
-)
-let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 118, cornerHeight: 118, transform: nil)
-ctx.saveGState()
-ctx.addPath(badgePath)
-ctx.setFillColor(CGColor(srgbRed: 94/255, green: 106/255, blue: 210/255, alpha: 1.0))
+ctx.setFillColor(CGColor(srgbRed: 10/255, green: 10/255, blue: 10/255, alpha: 1))
 ctx.fillPath()
-ctx.restoreGState()
+let hairline: CGFloat = 8
+ctx.addPath(CGPath(
+    roundedRect: cardRect.insetBy(dx: hairline / 2, dy: hairline / 2),
+    cornerWidth: radius - hairline / 2, cornerHeight: radius - hairline / 2, transform: nil))
+ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16))
+ctx.setLineWidth(hairline)
+ctx.strokePath()
 
-// Minimal crisp white downward precision arrow + tray bar
-ctx.saveGState()
-ctx.setStrokeColor(CGColor(srgbRed: 247/255, green: 248/255, blue: 248/255, alpha: 1.0))
-ctx.setLineWidth(44)
+// White download arrow on a 64-unit grid, the same drawing as site/assets/favicon.svg
+ctx.translateBy(x: cardRect.minX, y: cardRect.maxY)
+ctx.scaleBy(x: cardRect.width / 64, y: -cardRect.height / 64)
+ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+ctx.setLineWidth(5)
 ctx.setLineCap(.round)
 ctx.setLineJoin(.round)
-
-// Stem (CG y-axis points UP)
-ctx.move(to: CGPoint(x: size * 0.50, y: size * 0.64))
-ctx.addLine(to: CGPoint(x: size * 0.50, y: size * 0.43))
+ctx.move(to: CGPoint(x: 32, y: 16.5))
+ctx.addLine(to: CGPoint(x: 32, y: 37))
+ctx.move(to: CGPoint(x: 22.5, y: 28.5))
+ctx.addLine(to: CGPoint(x: 32, y: 38))
+ctx.addLine(to: CGPoint(x: 41.5, y: 28.5))
+ctx.move(to: CGPoint(x: 21, y: 47.5))
+ctx.addLine(to: CGPoint(x: 43, y: 47.5))
 ctx.strokePath()
-
-// Chevron
-ctx.move(to: CGPoint(x: size * 0.39, y: size * 0.51))
-ctx.addLine(to: CGPoint(x: size * 0.50, y: size * 0.40))
-ctx.addLine(to: CGPoint(x: size * 0.61, y: size * 0.51))
-ctx.strokePath()
-
-// Tray line
-ctx.setStrokeColor(CGColor(srgbRed: 247/255, green: 248/255, blue: 248/255, alpha: 0.86))
-ctx.setLineWidth(38)
-ctx.move(to: CGPoint(x: size * 0.37, y: size * 0.33))
-ctx.addLine(to: CGPoint(x: size * 0.63, y: size * 0.33))
-ctx.strokePath()
-ctx.restoreGState()
 
 guard let cgImage = ctx.makeImage() else { exit(3) }
 let rep = NSBitmapImageRep(cgImage: cgImage)

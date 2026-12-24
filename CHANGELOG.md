@@ -5,6 +5,7 @@
 - LinkGet removes verified temporary copies after saving to a folder or Photos and shows where it kept any subtitles or danmaku it could not save separately.
 - `linkget read cancel` now stops a task that was submitted from a script's background job.
 - Say so when a link has no photos, video or audio, such as a text-only X post, instead of reporting an unknown error or deleted content. The app offers to open the post.
+- New logo: a white download arrow on black, the same in the app, the menu bar, Raycast and the site.
 - Redesign the menu bar panel and the main window, with Liquid Glass on macOS 26 and later. Earlier versions get the same layout with solid surfaces.
 - The main window now has one input: paste a link to save it, or type words to search what you saved. Saved items, running tasks and failures share the same page, and accounts, preferences, AI tools and help share one settings page.
 - Opening the panel fills in the link you just copied, and a copied QR code is recognized on its own.
