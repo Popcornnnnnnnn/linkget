@@ -17,6 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 DEFAULT_YUANBAO_BASE = "https://yuanbao.tencent.com"
 DEFAULT_CHANNELS_BASE = "https://channels.weixin.qq.com"
 YUANBAO_PARSE_PATH = "/api/weixin/get_parse_result"
+YUANBAO_ACCOUNT_PATH = "/api/getuserinfo"
 CHANNELS_FEED_INFO_PATH = "/finder-preview/api/feed/get_feed_info"
 CHANNELS_FEED_REFERER_PATH = "/finder-preview/pages/feed"
 
@@ -83,6 +84,7 @@ __all__ = [
     "DEFAULT_CHANNELS_BASE",
     "DEFAULT_YUANBAO_BASE",
     "YUANBAO_PARSE_PATH",
+    "check_yuanbao_account",
     "compute_stable_dedup_id",
     "exchange_share_code",
     "extract_channels_feed",
@@ -416,6 +418,48 @@ def _build_yuanbao_cookie_header(
 
 def _build_default_opener() -> Any:
     return build_opener(_NoRedirectHandler())
+
+
+def check_yuanbao_account(
+    cookies: Mapping[str, Any],
+    *,
+    base_url: str = DEFAULT_YUANBAO_BASE,
+    opener: Any | None = None,
+    allow_loopback: bool = False,
+    timeout: float = 8.0,
+) -> str:
+    """Ask Yuanbao who these cookies belong to: ``valid``, ``guest``, ``invalid`` or ``unverified``.
+
+    Yuanbao gives visitors a guest identity with the same three cookies as a real
+    sign-in, so having the cookies does not mean anyone scanned the QR code.
+    """
+    try:
+        cookie_header, _ = _build_yuanbao_cookie_header(None, cookies=cookies)
+    except ChannelsAuthRequiredError:
+        return "invalid"
+    url = validate_api_url(base_url.rstrip("/") + YUANBAO_ACCOUNT_PATH, allow_loopback=allow_loopback)
+    request = Request(url, headers={
+        "Accept": "application/json",
+        "Cookie": cookie_header,
+        "Referer": DEFAULT_YUANBAO_BASE + "/",
+        "User-Agent": DEFAULT_USER_AGENT,
+    })
+    http_opener = opener if opener is not None else _build_default_opener()
+    try:
+        with http_opener.open(request, timeout=timeout) as response:
+            data = json.loads(response.read(MAX_API_RESPONSE_BYTES).decode("utf-8"))
+    except HTTPError as error:
+        status = error.code
+        error.close()
+        return "invalid" if status == 401 else "unverified"
+    except (URLError, HTTPException, OSError, ValueError):
+        return "unverified"
+    if not isinstance(data, dict):
+        return "unverified"
+    anonymous = data.get("AnonUser")
+    if data.get("userType") == "anonUser" or (isinstance(anonymous, dict) and anonymous.get("isAnon") is True):
+        return "guest"
+    return "valid" if data.get("userId") and data.get("userType") else "unverified"
 
 
 def _post_json(

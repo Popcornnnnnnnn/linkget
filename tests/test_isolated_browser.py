@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,8 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
+import urllib.request
 
 from linkget.isolated_browser import (
     BrowserCookie,
@@ -24,10 +27,12 @@ from linkget.isolated_browser import (
     cookies_to_netscape_txt,
     filter_cookies_by_domains,
     find_browser_executable,
+    has_open_page,
     isolated_profile_dir,
     launch_login_window,
     needs_refresh,
     read_cookies_via_cdp,
+    wait_for_account,
 )
 from linkget.proxy_net import ManagedProcessGroup
 
@@ -271,6 +276,43 @@ class IsolatedBrowserTests(unittest.TestCase):
         self.assertTrue(needs_refresh(0, now=now))
         self.assertFalse(needs_refresh(now - 1199.0, min_interval_seconds=1200.0, now=now))
         self.assertTrue(needs_refresh(now - 1200.0, min_interval_seconds=1200.0, now=now))
+
+    def test_wait_for_account_rechecks_and_stops_when_the_window_is_closed(self):
+        class Session:
+            def is_running(self):
+                return True
+
+        ticks = [0.0]
+        def sleep(seconds):
+            ticks[0] += seconds
+
+        def wait(answers, pages=None, cookies=("guest",)):
+            checks = []
+            def check(found):
+                checks.append(ticks[0])
+                return answers[min(len(checks), len(answers)) - 1]
+            ticks[0] = 0.0
+            pages = iter(pages) if pages else None
+            _, state = wait_for_account(
+                Session(), lambda: list(cookies), lambda found: found, check,
+                poll_interval=1.0, timeout=30.0, recheck_polls=5, sleep=sleep, clock=lambda: ticks[0],
+                page_open=(lambda: next(pages)) if pages else None,
+            )
+            return state, checks, ticks[0]
+
+        # The same cookie can become a member's cookie, so it is asked again, but not on every poll.
+        self.assertEqual(wait(["guest", "guest", "valid"]), ("valid", [0.0, 5.0, 10.0], 10.0))
+        self.assertEqual(wait(["guest"])[2], 30.0)
+        self.assertEqual(wait(["guest"], cookies=()), ("missing", [], 30.0))
+        # macOS browsers keep running without a window. A page that has not opened yet is not a closed one.
+        self.assertEqual(wait(["guest"], pages=[None, False, True, None, False]), ("guest", [0.0], 4.0))
+
+    def test_has_open_page(self):
+        targets = [b'[{"type": "page"}, {"type": "worker"}]', b'[{"type": "worker"}]', b"{}", b"oops"]
+        for body, expected in zip(targets, (True, False, None, None)):
+            with self.subTest(body=body), patch.object(
+                    urllib.request.OpenerDirector, "open", return_value=io.BytesIO(body)):
+                self.assertIs(has_open_page(9222), expected)
 
 
 if __name__ == "__main__":

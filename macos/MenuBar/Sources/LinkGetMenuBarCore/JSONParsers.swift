@@ -645,6 +645,23 @@ public enum JSONParsers {
         return QrScanResult(payloads: payloads, message: message)
     }
 
+    public enum BrowserSignInOutcome: Equatable, Sendable {
+        case connected, notCompleted, unconfirmed
+        case failed(String)
+    }
+
+    /// Only a sign-in the site itself confirmed counts as connected.
+    public static func browserSignInOutcome(_ data: Data, exitCode: Int32) -> BrowserSignInOutcome {
+        let payload = (try? jsonObject(with: data)) as? [String: Any] ?? [:]
+        let state = stringValue(payload["account_state"])
+        if exitCode == 0, boolValue(payload["ok"]), state == "valid" { return .connected }
+        switch state {
+        case "": return .failed(stringValue((payload["error"] as? [String: Any])?["message"]))
+        case "unverified": return .unconfirmed
+        default: return .notCompleted
+        }
+    }
+
     public struct AuthPlatformSnapshot: Equatable, Sendable {
         public let ready: Bool
         public let state: String

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -18,6 +19,7 @@ from urllib.request import urlopen
 from linkget.gdrive_backup import (
     GDRIVE_SCOPE,
     GDriveAuthError,
+    GDriveSignInRequired,
     GDriveUploadError,
     GoogleDriveUploader,
     LoopbackOAuthCallbackServer,
@@ -318,6 +320,21 @@ class PkceAndOAuthTests(unittest.TestCase):
             self.assertNotIn("SUPER_SECRET_CS", msg)
             self.assertNotIn("VERIFIER_SECRET_999", msg)
             self.assertNotIn("AUTH_CODE_SECRET", msg)
+
+        class Rejecting:
+            def __init__(self, body):
+                self.body = body
+
+            def open(self, request, timeout):
+                raise HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(self.body))
+
+        # Only Google's own rejection means the user has to sign in again.
+        google = OAuthClientConfig(client_id="cid_test", client_secret="cs", token_uri="https://oauth2.googleapis.com/token")
+        for body, expected in ((b'{"error": "invalid_grant"}', GDriveSignInRequired),
+                               (b'{"error": "invalid_request"}', GDriveAuthError), (b"", GDriveAuthError)):
+            with self.subTest(body=body), self.assertRaises(GDriveAuthError) as ctx:
+                refresh_access_token(google, "1//R", opener=Rejecting(body))
+            self.assertIs(type(ctx.exception), expected)
 
         redacted = redact_gdrive_secrets(
             "Authorization: Bearer ya29.SECRET https://www.googleapis.com/x?access_token=abc&k=1",

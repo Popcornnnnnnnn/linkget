@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import asdict
 import io
@@ -42,9 +43,11 @@ if __package__:
         tui,
     )
     from .output import status
+    from .session import LOGIN_URLS
 else:
     import accounts, agent_output, bilibili_auth, comments, danmaku, engine_update, gdrive_backup, isolated_browser, library_db, live_record, media_collections, media_limits, naming, onboarding_guide, proxy_net, qr_vision, runtime, secure_store, tui
     from output import status
+    from session import LOGIN_URLS
 
 WAVE2_COMMANDS = frozenset({
     "list",
@@ -927,14 +930,14 @@ def _resolve_gdrive_access_token(
         return access_token
 
     if not refresh_token:
-        raise gdrive_backup.GDriveAuthError(
+        raise gdrive_backup.GDriveSignInRequired(
             "Google Drive access token has expired and no refresh_token is stored. "
             "Run `linkget cloud login` to re-authorize."
         )
 
     client_path_raw = accounts.preferences().get("gdrive_client_secret")
     if not client_path_raw or not Path(str(client_path_raw)).is_file():
-        raise gdrive_backup.GDriveAuthError(
+        raise gdrive_backup.GDriveSignInRequired(
             "Google Drive access token expired and client_secret.json is not configured. "
             "Run `linkget cloud setup /path/to/client_secret.json`."
         )
@@ -1001,11 +1004,13 @@ def _has_gdrive_token_fast() -> bool:
     if (os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN") or "").strip():
         return True
     try:
-        if onboarding_guide.GDRIVE_TOKEN_SECRET_NAME in set(_gdrive_secret_store().list_secrets()):
-            return True
+        store = _gdrive_secret_store()
+        if onboarding_guide.GDRIVE_TOKEN_SECRET_NAME in set(store.list_secrets()):
+            return accounts.rejected_state(store.root_dir / f"{onboarding_guide.GDRIVE_TOKEN_SECRET_NAME}.lgk") is None
     except Exception:
         pass
-    return _gdrive_token_path().is_file()
+    path = _gdrive_token_path()
+    return path.is_file() and accounts.rejected_state(path) is None
 
 
 def cmd_cloud(argv: list[str]) -> int:
@@ -1458,43 +1463,71 @@ def run_auth_extras(args, sites: list[str]) -> int:
             raise ValueError(f"Unsupported site for --browser-login: {site_key}")
         domain = accounts.SITES[site_key]
         browser_name = args.browser if args.browser not in {"auto", "none"} else "auto"
-        login_url = f"https://{domain}/"
-        session = isolated_browser.launch_login_window(login_url, browser=browser_name)
-        try:
-            cookies_found = isolated_browser.read_cookies_via_cdp(
-                [domain],
-                browser=session.browser,
-                cdp_port=session.cdp_port,
-            )
-            saved_ok = False
-            if cookies_found:
-                netscape_txt = isolated_browser.cookies_to_netscape_txt(cookies_found)
-                with tempfile.TemporaryDirectory(prefix="linkget-iso-login-") as tmp:
-                    cookie_file = Path(tmp) / f"{domain}.txt"
-                    cookie_file.write_text(netscape_txt, encoding="utf-8")
-                    cookie_file.chmod(0o600)
-                    accounts.save(cookie_file, domain)
-                    saved_ok = True
-        finally:
-            session.close()
+        if not getattr(args, "json", False):
+            status("Browser login", f"Sign in to {site_key}. The window closes on its own once {site_key} confirms the account.")
+        browser_used, cookies_found, account_state = _browser_site_login(domain, browser_name)
+        saved_ok = account_state == "valid"
         payload = {
             "schema_version": agent_output.SCHEMA_VERSION,
-            "ok": True,
+            "ok": saved_ok,
             "command": "auth",
             "action": "browser_login",
             "site": site_key,
             "domain": domain,
-            "browser": session.browser,
+            "browser": browser_used,
             "cookies_captured": len(cookies_found),
             "saved": saved_ok,
+            "account_state": account_state,
         }
         if getattr(args, "json", False):
             agent_output.emit(payload)
+        elif saved_ok:
+            status("Connected", f"{site_key} ({browser_used})", "32")
         else:
-            status("Browser login", f"{site_key} ({session.browser}) · {len(cookies_found)} cookies captured")
-        return 0
+            reason = "could not confirm the sign-in" if account_state == "unverified" else "sign-in not completed"
+            status("Browser login", f"{site_key} · {reason}, nothing was saved", "33")
+        return 0 if saved_ok else 1
 
     return 0
+
+
+def _browser_site_login(domain: str, browser_name: str) -> tuple[str, list, str]:
+    """Open a sign-in window and save its cookies only after the site confirms the account."""
+    with tempfile.TemporaryDirectory(prefix="linkget-iso-login-") as tmp:
+        cookie_file = Path(tmp) / f"{domain}.txt"
+
+        def write(found) -> None:
+            cookie_file.write_text(isolated_browser.cookies_to_netscape_txt(found), encoding="utf-8")
+            cookie_file.chmod(0o600)
+
+        def login_values(found):
+            if not found:
+                return []
+            write(found)
+            jar, _ = accounts.read_session(cookie_file, domain)
+            return sorted((cookie.domain, cookie.name, cookie.value) for cookie in accounts.login_cookies(jar, domain))
+
+        def check(found) -> str:
+            jar, _ = accounts.read_session(cookie_file, domain)
+            return accounts.check_session(jar, domain).state
+
+        session = isolated_browser.launch_login_window(LOGIN_URLS[domain], browser=browser_name)
+        try:
+            found, state = isolated_browser.wait_for_account(
+                session,
+                lambda: isolated_browser.read_cookies_from_cdp_port(session.cdp_port, [domain], timeout=2.0),
+                login_values,
+                check,
+                recheck_polls=10,
+                page_open=lambda: isolated_browser.has_open_page(session.cdp_port),
+            )
+        finally:
+            session.close()
+        if state == "valid":
+            write(found)
+            if accounts.save(cookie_file, domain).state != "unverified":
+                state = "unavailable"
+        return session.browser, found, state
 
 
 def verify_engine_integrity() -> dict:
@@ -1680,12 +1713,81 @@ def _verify_pan_provider_live(prov_id: str, creds: dict) -> tuple[bool, str]:
         return False, ""
 
 
+def _verify_weixin_live(store: secure_store.SecretStore) -> str:
+    """Ask Yuanbao about the saved WeChat Channels session."""
+    try:
+        cookies = onboarding_guide.load_weixin_yuanbao_cookies(secret_store=store)
+    except (secure_store.SecretStoreError, OSError):
+        return "unavailable"
+    return onboarding_guide.weixin_channels.check_yuanbao_account(cookies) if cookies else "invalid"
+
+
+def recheck_weixin_session() -> None:
+    """After a rejected download, find out whether the saved session is to blame."""
+    store = secure_store.SecretStore(secure_store_root())
+    path = store.root_dir / f"{onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME}.lgk"
+    if path.is_file():
+        _verify_sessions(store, {path: lambda: _verify_weixin_live(store)})
+
+
+def _verify_gdrive_live(store: secure_store.SecretStore) -> str:
+    """Renew the saved Google Drive access if needed; a rejected renewal means signed out."""
+    try:
+        _resolve_gdrive_access_token(secret_store=store)
+        return "valid"
+    except gdrive_backup.GDriveSignInRequired:
+        return "invalid"
+    except (gdrive_backup.GDriveError, secure_store.SecretStoreError, OSError, ValueError):
+        return "unverified"
+
+
+def _site_session_file(store: secure_store.SecretStore, stored_secrets: set, site_id: str, domain: str) -> Path | None:
+    for name in (site_id, domain):
+        if name in stored_secrets:
+            return store.root_dir / f"{name}.lgk"
+    path = accounts.path_for(domain)
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def _verify_sessions(store: secure_store.SecretStore, checks: dict) -> None:
+    """Ask each site about its saved session and remember only decisive answers."""
+    encrypted = [path for path in checks if path.suffix == ".lgk"]
+    if encrypted:
+        # Read the Keychain once here, not from every worker.
+        try:
+            store.load_secret(encrypted[0].stem)
+        except secure_store.KeychainError:
+            checks = {path: check for path, check in checks.items() if path not in encrypted}
+        except (secure_store.SecretStoreError, OSError):
+            pass
+    if not checks:
+        return
+
+    def ask(path: Path, check) -> tuple[Path, int, str]:
+        modified = path.stat().st_mtime_ns
+        return path, modified, check()
+
+    with ThreadPoolExecutor(max_workers=len(checks)) as executor:
+        futures = [executor.submit(ask, path, check) for path, check in checks.items()]
+    for future in futures:
+        try:
+            path, modified, state = future.result()
+            if state == "valid":
+                accounts.record_check(path, modified, None)
+            elif state in {"guest", "missing"}:
+                accounts.record_check(path, modified, "missing")
+            elif state == "invalid":
+                accounts.record_check(path, modified, "expired")
+        except (OSError, ValueError):
+            continue
+
+
 def collect_auth_status(*, verify: bool = False) -> dict:
     """Inspect local auth/session readiness across all 16 platforms.
 
     Default (`verify=False`) performs zero network or browser prompts.
-    When `verify=True`, saved cloud-drive sessions are also probed via `pan_account_check`
-    so expired cookies/BDUSS are surfaced honestly instead of showing as connected.
+    When `verify=True`, every saved session except Telegram and PikPak is checked with its
+    site. A rejected one stays marked until the next sign-in, a failed check changes nothing.
     """
     try:
         prefs = accounts.preferences()
@@ -1700,17 +1802,33 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         stored_secrets = set()
 
     platforms: dict[str, dict] = {}
+    weixin_file = store.root_dir / f"{onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME}.lgk"
+    gdrive_file = store.root_dir / f"{onboarding_guide.GDRIVE_TOKEN_SECRET_NAME}.lgk"
+    if not gdrive_file.is_file():
+        gdrive_file = _gdrive_token_path()
+    if verify:
+        checks: dict[Path, object] = {}
+        if weixin_file.is_file():
+            checks[weixin_file] = lambda: _verify_weixin_live(store)
+        if gdrive_file.is_file() and not os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN"):
+            checks[gdrive_file] = lambda: _verify_gdrive_live(store)
+        for site_id, _, domain, _, _ in _SOCIAL_PLATFORM_META:
+            path = _site_session_file(store, stored_secrets, site_id, domain)
+            if path is not None and domain not in blocked:
+                checks[path] = lambda domain=domain: accounts.status(domain, secret_store=store).state
+        _verify_sessions(store, checks)
 
     # 1. WeChat Channels (Yuanbao)
     wx_env = bool((os.environ.get("LINKGET_YUANBAO_HY_TOKEN") or "").strip())
     wx_secret = onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME in stored_secrets
-    wx_ready = wx_secret or wx_env
+    wx_rejected = accounts.rejected_state(weixin_file) if wx_secret and not wx_env else None
+    wx_ready = (wx_secret or wx_env) and wx_rejected is None
     platforms["weixin"] = {
         "id": "weixin",
         "display_name": "WeChat Channels",
         "category": "social",
         "ready": wx_ready,
-        "state": "saved" if wx_ready else "missing",
+        "state": "saved" if wx_ready else (wx_rejected or "missing"),
         "auth_required": True,
         "anonymous_supported": False,
         "auth_method": "browser_login",
@@ -1742,6 +1860,11 @@ def collect_auth_status(*, verify: bool = False) -> dict:
                     state_str, ready, source = "invalid", False, "session_file"
             else:
                 state_str, ready, source = "missing", False, "none"
+
+        session_file = _site_session_file(store, stored_secrets, site_id, domain) if ready else None
+        rejected = accounts.rejected_state(session_file) if session_file is not None else None
+        if rejected:
+            state_str, ready = rejected, False
 
         platforms[site_id] = {
             "id": site_id,
@@ -1847,8 +1970,12 @@ def collect_auth_status(*, verify: bool = False) -> dict:
     gd_env = bool((os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN") or "").strip())
     gd_secret = onboarding_guide.GDRIVE_TOKEN_SECRET_NAME in stored_secrets
     gd_legacy = _gdrive_token_path().is_file()
-    gd_ready = gd_secret or gd_legacy or gd_env
-    if gd_ready:
+    gd_rejected = accounts.rejected_state(gdrive_file) if not gd_env else None
+    gd_ready = (gd_secret or gd_legacy or gd_env) and gd_rejected is None
+    if gd_rejected:
+        gd_state = gd_rejected
+        gd_source = "secret_store" if gd_secret else "legacy_file"
+    elif gd_ready:
         gd_state = "saved"
         gd_source = "secret_store" if gd_secret else ("legacy_file" if gd_legacy else "env")
     elif gd_client_configured:
@@ -2000,9 +2127,9 @@ def cmd_auth_logout(argv: list[str]) -> int:
 def cmd_auth_status(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="linkget auth status",
-        description="Inspect offline login/readiness status across all supported LinkGet platforms without browser prompts or network calls.",
+        description="Inspect offline login/readiness status across all supported LinkGet platforms. Makes no network calls without --verify.",
     )
-    parser.add_argument("--verify", action="store_true", help="Actively verify saved cloud-drive sessions via pan-engine and surface expired credentials")
+    parser.add_argument("--verify", action="store_true", help="Ask each site whether its saved session still works, and mark the ones it rejects")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output on stdout")
     parser.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
     args = parser.parse_args(argv)

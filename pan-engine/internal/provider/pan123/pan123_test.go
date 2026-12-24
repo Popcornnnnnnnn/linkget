@@ -308,3 +308,16 @@ func TestPan123LiveLoginHostQRFlow(t *testing.T) {
 		t.Fatalf("unexpected live QR flow: r1=%+v r2=%+v r3=%+v err3=%v r4=%+v", r1, r2, r3, err3, r4)
 	}
 }
+
+func TestPan123CheckAccountReportsRejectedToken(t *testing.T) {
+	for _, code := range []int{401, codeNotSignedIn} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "message": "未登录"})
+		}))
+		_, err := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client(), AccessToken: "old"}).CheckAccount(context.Background())
+		srv.Close()
+		if !errors.Is(err, ErrAuthRequired) {
+			t.Fatalf("code %d: want ErrAuthRequired, got %v", code, err)
+		}
+	}
+}

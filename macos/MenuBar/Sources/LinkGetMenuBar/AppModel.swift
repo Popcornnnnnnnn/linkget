@@ -1337,21 +1337,25 @@ final class AppModel: ObservableObject {
         }
         isBusy = true
         authActivityBanner = lang.isChinese
-            ? "正在打开腾讯元宝登录窗口：请用微信扫码，登录成功后 LinkGet 会自动捕获并关闭浏览器…"
-            : "Opening Tencent Yuanbao sign-in window: scan with WeChat and LinkGet will auto-capture and close it…"
+            ? "请在打开的窗口里用微信扫码。没看到二维码就点右上角「登录」，登录成功后窗口会自动关闭…"
+            : "Scan the QR code with WeChat in the window that opens. No QR code? Click Log In at the top right. The window closes on its own after you sign in…"
         defer {
             isBusy = false
             authActivityBanner = nil
         }
         do {
             let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildWeixinBrowserLoginArguments())
-            if result.exitCode == 0 {
-                updateAccount(key: "weixin", state: .connected, label: lang.isChinese ? "视频号 · 已授权" : "WeChat · Active")
+            await refreshAccountsStatus()
+            switch JSONParsers.browserSignInOutcome(result.stdout, exitCode: result.exitCode) {
+            case .connected:
                 statusBanner = t(.accountConnected)
-                await refreshAccountsStatus()
                 retryPendingAuthTaskIfAny()
-            } else {
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: "https://yuanbao.tencent.com", lang: lang)
+            case .notCompleted:
+                statusBanner = lang.isChinese ? "没有完成微信扫码，视频号未登录" : "Not signed in: the WeChat scan was not completed"
+            case .unconfirmed:
+                statusBanner = lang.isChinese ? "暂时无法确认登录状态，请检查网络后重试" : "Could not confirm the sign-in. Check your network and try again"
+            case .failed(let message):
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: message.isEmpty ? result.stderr : message, url: "https://yuanbao.tencent.com", lang: lang)
             }
         } catch {
             statusBanner = LinkDetector.redactSensitive(error.localizedDescription)

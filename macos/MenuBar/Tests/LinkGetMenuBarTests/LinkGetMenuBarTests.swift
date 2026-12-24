@@ -1080,4 +1080,16 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(L10n.text(.accountExpired, lang: .zh), "登录已过期")
         XCTAssertEqual(L10n.text(.accountExpired, lang: .en), "Expired")
     }
+
+    func testBrowserSignInCountsOnlyWhenTheSiteConfirmsIt() {
+        func outcome(_ json: String, _ code: Int32) -> JSONParsers.BrowserSignInOutcome {
+            JSONParsers.browserSignInOutcome(Data(json.utf8), exitCode: code)
+        }
+        XCTAssertEqual(outcome(#"{"ok": true, "account_state": "valid"}"#, 0), .connected)
+        XCTAssertEqual(outcome(#"{"ok": false, "account_state": "guest", "has_hy_token": true}"#, 1), .notCompleted)
+        XCTAssertEqual(outcome(#"{"ok": false, "account_state": "missing"}"#, 1), .notCompleted)
+        XCTAssertEqual(outcome(#"{"ok": false, "account_state": "unverified"}"#, 1), .unconfirmed)
+        XCTAssertEqual(outcome(#"{"ok": false, "error": {"message": "No supported browser"}}"#, 1), .failed("No supported browser"))
+        XCTAssertEqual(outcome("", 1), .failed(""))
+    }
 }

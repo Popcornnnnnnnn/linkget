@@ -67,6 +67,42 @@ def set_preferences(**changes):
             temporary.unlink(missing_ok=True)
 
 
+def _session_checks():
+    try:
+        data = json.loads((directory().parent / "session_checks.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def rejected_state(path):
+    """The state a site last gave this saved session file, or None if it was not rejected.
+
+    A new sign-in rewrites the file, which drops the old verdict.
+    """
+    try:
+        saved, modified = _session_checks().get(path.name), path.stat().st_mtime_ns
+    except OSError:
+        return None
+    if isinstance(saved, dict) and saved.get("modified") == modified and isinstance(saved.get("state"), str):
+        return saved["state"]
+    return None
+
+
+def record_check(path, modified, state):
+    """Remember that a site rejected the session file last written at `modified`; None clears it."""
+    checks = _session_checks()
+    entry = None if state is None else {"modified": modified, "state": state}
+    if checks.get(path.name) == entry:
+        return
+    checks.pop(path.name, None)
+    if entry:
+        checks[path.name] = entry
+    target = directory().parent / "session_checks.json"
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _write_private_file(target, json.dumps(checks).encode("utf-8"))
+
+
 def default_browser():
     if sys.platform != "darwin":
         return None
