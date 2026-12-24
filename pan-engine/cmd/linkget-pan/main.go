@@ -220,6 +220,8 @@ type server struct {
 	shutdownOnce       sync.Once
 	tgMu               sync.Mutex
 	tgSessions         map[string]*activeTGSession
+	baiduQRMu          sync.Mutex
+	baiduQRSessions    map[string]*baidu.Provider
 	tgTransportFactory func(cfg telegram.GotdConfig) (telegram.MTProtoTransport, func(), error)
 }
 
@@ -239,6 +241,7 @@ func newServer(stateDir string, cfg queue.Config, out io.Writer) (*server, error
 		out:                out,
 		shutdownCh:         make(chan struct{}),
 		tgSessions:         make(map[string]*activeTGSession),
+		baiduQRSessions:    make(map[string]*baidu.Provider),
 		tgTransportFactory: defaultTGTransportFactory,
 	}
 

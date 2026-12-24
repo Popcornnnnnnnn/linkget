@@ -4,6 +4,7 @@ package baidu
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -373,6 +374,8 @@ type Provider struct {
 	userAgent     string
 	webUserAgent  string
 	qrPollTimeout time.Duration
+	qrClient      *http.Client
+	qrVisitorID   string
 }
 
 // New constructs a Baidu Netdisk Provider with defaults suitable for production or httptest injection.
@@ -401,7 +404,13 @@ func New(cfg Config) *Provider {
 	}
 	prefix = path.Clean("/"+prefix) + "/"
 
+	// Baidu ties a QR code to the visitor that requested it, so one cookie jar and
+	// visitor id serve the request, every poll and the final exchange.
+	jar, _ := cookiejar.New(nil)
+
 	return &Provider{
+		qrClient:      &http.Client{Transport: client.Transport, Jar: jar},
+		qrVisitorID:   newQRVisitorID(),
 		baseURL:       base,
 		passportURL:   passport,
 		client:        client,
@@ -414,6 +423,14 @@ func New(cfg Config) *Provider {
 		userAgent:     ua,
 		webUserAgent:  webUA,
 	}
+}
+
+// newQRVisitorID matches the `gid` Baidu's own sign-in page makes up once per visit.
+func newQRVisitorID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	h := fmt.Sprintf("%X", b[:])
+	return h[:7] + "-" + h[8:12] + "-4" + h[13:16] + "-A" + h[17:20] + "-" + h[20:]
 }
 
 func (p *Provider) cookieHeader(extraRandsk string, extraCookies ...map[string]string) string {
@@ -474,6 +491,7 @@ type reqOptions struct {
 	UserAgent    string
 	ExtraRandsk  string
 	ExtraCookies map[string]string
+	Client       *http.Client
 }
 
 func (p *Provider) doJSONOpts(ctx context.Context, method, fullURL string, form url.Values, opts reqOptions, out any) (map[string]string, error) {
@@ -502,7 +520,11 @@ func (p *Provider) doJSONOpts(ctx context.Context, method, fullURL string, form 
 		req.Header.Set("Cookie", ch)
 	}
 
-	resp, err := p.client.Do(req)
+	client := p.client
+	if opts.Client != nil {
+		client = opts.Client
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("baidu: request failed (%s): %s", RedactSecrets(fullURL), RedactSecrets(err.Error()))
 	}
@@ -1423,13 +1445,13 @@ func (p *Provider) CleanupStaged(ctx context.Context, receipt staging.StagingRec
 
 // RequestQR initiates a Baidu QR login session.
 func (p *Provider) RequestQR(ctx context.Context) (QRSession, error) {
-	endpoint := fmt.Sprintf("%s/v2/api/getqrcode?lp=pc&qrloginfrom=pc&apiver=v3&tt=%d&tpl=netdisk", p.passportURL, time.Now().UnixMilli())
+	endpoint := fmt.Sprintf("%s/v2/api/getqrcode?lp=pc&qrloginfrom=pc&apiver=v3&tt=%d&tpl=netdisk&gid=%s", p.passportURL, time.Now().UnixMilli(), p.qrVisitorID)
 	var resp struct {
 		Errno  int    `json:"errno"`
 		Sign   string `json:"sign"`
 		ImgURL string `json:"imgurl"`
 	}
-	if err := p.doJSON(ctx, http.MethodGet, endpoint, nil, "", &resp); err != nil {
+	if _, err := p.doJSONOpts(ctx, http.MethodGet, endpoint, nil, reqOptions{Client: p.qrClient}, &resp); err != nil {
 		return QRSession{}, err
 	}
 	if resp.Errno != 0 || strings.TrimSpace(resp.Sign) == "" {
@@ -1450,12 +1472,7 @@ func (p *Provider) RequestQR(ctx context.Context) (QRSession, error) {
 // exchangeQRToken exchanges Baidu's one-time QR confirmation token (`v`) from /channel/unicast
 // for a real BDUSS (+ STOKEN when available) session via /v3/login/main/qrbdusslogin.
 func (p *Provider) exchangeQRToken(ctx context.Context, vToken string) (bduss, stoken, cookie string, err error) {
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{
-		Transport: p.client.Transport,
-		Timeout:   p.client.Timeout,
-		Jar:       jar,
-	}
+	client, jar := p.qrClient, p.qrClient.Jar
 
 	nowMs := time.Now().UnixMilli()
 	q := url.Values{}
@@ -1536,7 +1553,7 @@ func (p *Provider) exchangeQRToken(ctx context.Context, vToken string) (bduss, s
 	if bduss == "" {
 		errMsg := pickErrMsg(parsed.ErrInfo.Msg)
 		if parsed.ErrInfo.No != "" && parsed.ErrInfo.No != "0" {
-			return "", "", "", fmt.Errorf("baidu: qrbdusslogin rejected (code=%s): %s", parsed.ErrInfo.No, RedactSecrets(errMsg))
+			return "", "", "", fmt.Errorf("baidu: sign-in rejected (code=%s): %s", parsed.ErrInfo.No, RedactSecrets(errMsg))
 		}
 		return "", "", "", errors.New("baidu: qrbdusslogin did not return BDUSS cookie")
 	}
@@ -1583,7 +1600,7 @@ func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, er
 	if strings.TrimSpace(sess.Sign) == "" {
 		return QRPollResult{Status: QRStatusFailed}, errors.New("baidu: QR session missing sign")
 	}
-	endpoint := fmt.Sprintf("%s/channel/unicast?channel_id=%s&tpl=netdisk&apiver=v3&tt=%d", p.passportURL, url.QueryEscape(sess.Sign), time.Now().UnixMilli())
+	endpoint := fmt.Sprintf("%s/channel/unicast?channel_id=%s&gid=%s&tpl=netdisk&apiver=v3&tt=%d", p.passportURL, url.QueryEscape(sess.Sign), p.qrVisitorID, time.Now().UnixMilli())
 	var resp struct {
 		Errno       int    `json:"errno"`
 		ChannelV    string `json:"channel_v"`
@@ -1594,11 +1611,13 @@ func (p *Provider) PollQR(ctx context.Context, sess QRSession) (QRPollResult, er
 	}
 	pollTimeout := p.qrPollTimeout
 	if pollTimeout <= 0 {
-		pollTimeout = 12 * time.Second
+		// Baidu answers a quiet poll after 30 seconds. Hanging up earlier can lose the
+		// confirmation, which it sends only once.
+		pollTimeout = 35 * time.Second
 	}
 	pollCtx, cancel := context.WithTimeout(ctx, pollTimeout)
 	defer cancel()
-	if err := p.doJSON(pollCtx, http.MethodGet, endpoint, nil, "", &resp); err != nil {
+	if _, err := p.doJSONOpts(pollCtx, http.MethodGet, endpoint, nil, reqOptions{Client: p.qrClient}, &resp); err != nil {
 		if ctx.Err() == nil {
 			var netErr net.Error
 			lowerErr := strings.ToLower(err.Error())

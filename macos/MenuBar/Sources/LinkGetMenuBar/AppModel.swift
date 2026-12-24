@@ -1590,6 +1590,12 @@ final class AppModel: ObservableObject {
                 ? "检测到旧版 LinkGet 命令行引擎，请前往「设置」检查路径后重试。"
                 : "Detected an older LinkGet CLI binary. Check its path in Settings and retry."
         }
+        if let range = trimmed.range(of: "sign-in rejected (code=") {
+            let code = trimmed[range.upperBound...].prefix { $0.isNumber || $0 == "-" }
+            return lang.isChinese
+                ? "\(platformTitle)没有通过这次扫码（代码 \(code)）。请点重试，用新的二维码再扫一次。"
+                : "\(platformTitle) did not accept this scan (code \(code)). Click Retry and scan the new code."
+        }
         if lower.contains("context deadline exceeded")
             || lower.contains("timed out")
             || lower.contains("timeout")

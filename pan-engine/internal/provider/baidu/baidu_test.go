@@ -575,3 +575,46 @@ func TestResolveDirectDownloadSelfOwnedShareSkipsStaging(t *testing.T) {
 		t.Fatalf("unexpected direct download spec: %+v", spec)
 	}
 }
+
+func TestBaiduQRSignInKeepsOneVisitorThroughout(t *testing.T) {
+	var gid string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		visitor, _ := r.Cookie("BAIDUID")
+		sameVisitor := visitor != nil && visitor.Value == "visitor-1"
+		switch r.URL.Path {
+		case "/v2/api/getqrcode":
+			gid = r.URL.Query().Get("gid")
+			http.SetCookie(w, &http.Cookie{Name: "BAIDUID", Value: "visitor-1", Path: "/"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0, "sign": "qr-sign", "imgurl": "passport.baidu.com/qr.png"})
+		case "/channel/unicast":
+			if !sameVisitor || gid == "" || r.URL.Query().Get("gid") != gid {
+				t.Errorf("poll came from another visitor")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0, "channel_v": `{"status":0,"v":"one-time"}`})
+		case "/v3/login/main/qrbdusslogin":
+			if !sameVisitor {
+				_, _ = w.Write([]byte(`{"errInfo":{"no":"310005","msg":"expired"}}`))
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "BDUSS", Value: "real-bduss", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "STOKEN", Value: "real-stoken", Path: "/"})
+			_, _ = w.Write([]byte(`{"errInfo":{"no":"0","msg":""}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	p := New(Config{BaseURL: srv.URL, PassportURL: srv.URL, HTTPClient: srv.Client()})
+	qr, err := p.RequestQR(context.Background())
+	if err != nil {
+		t.Fatalf("RequestQR failed: %v", err)
+	}
+	res, err := p.PollQR(context.Background(), qr)
+	if err != nil || res.Status != QRStatusConfirmed || res.BDUSS != "real-bduss" {
+		t.Fatalf("sign-in not confirmed: status=%v err=%v", res.Status, err)
+	}
+	if strings.Contains(res.Cookie, "BAIDUID") {
+		t.Fatal("visitor cookie must not be stored with the credentials")
+	}
+}

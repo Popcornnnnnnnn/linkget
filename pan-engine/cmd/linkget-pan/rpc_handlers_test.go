@@ -754,3 +754,43 @@ func TestRPCBaiduRealWireListAndStagedDownload(t *testing.T) {
 		t.Fatalf("expected cryptographic staging cleanup to delete temporary remote copy")
 	}
 }
+
+func TestBaiduLoginPollReusesTheVisitorThatRequestedTheQRCode(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/api/getqrcode":
+			http.SetCookie(w, &http.Cookie{Name: "BAIDUID", Value: "visitor-1", Path: "/"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0, "sign": "qr-sign", "imgurl": "x/qr.png"})
+		case "/channel/unicast":
+			if c, _ := r.Cookie("BAIDUID"); c == nil || c.Value != "visitor-1" {
+				t.Errorf("poll came from another visitor")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 2})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+	srv, err := newServer(t.TempDir(), queue.DefaultConfig(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.queueMgr.Shutdown(ctx)
+	}()
+
+	params := map[string]any{"provider": "baidu", "base_url": api.URL, "passport_url": api.URL}
+	if resp := callRPC(t, srv, "pan_login_qr", params); resp.Error != nil {
+		t.Fatalf("pan_login_qr error: %+v", resp.Error)
+	}
+	params["session_id"] = "qr-sign"
+	resp := callRPC(t, srv, "pan_login_poll", params)
+	if resp.Error != nil || resp.Result.(map[string]any)["status"] != "expired" {
+		t.Fatalf("unexpected poll result: %+v", resp)
+	}
+	if len(srv.baiduQRSessions) != 0 {
+		t.Fatal("finished sign-in session was kept")
+	}
+}

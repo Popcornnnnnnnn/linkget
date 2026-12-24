@@ -16,6 +16,7 @@
 - Closing the WeChat sign-in window ends the wait right away and says that the sign-in was not completed.
 - `linkget auth SITE --browser-login` waits until the site confirms the account, and reports a failure otherwise.
 - `linkget auth status --verify` also checks WeChat Channels, Bilibili, YouTube, Weibo, X and the other cookie sites, and Google Drive. A session the site rejected stays marked until you sign in again.
+- Baidu Netdisk sign-in keeps the same identity from the QR code to the confirmation, as Baidu's own page does, and no longer hangs up while Baidu is about to confirm. If Baidu still refuses a scan, the app shows its code and offers a new QR code.
 - 123Pan shares and account checks work again after the site moved its API to another address.
 - The language setting is labeled in both English and Chinese, and the menus at the top of the screen follow it right away.
 - A failed task shows one button that starts the fix. Add Edit and Window menus, so ⌘C, ⌘V and ⌘A work in every text field.
