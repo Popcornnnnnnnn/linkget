@@ -452,11 +452,6 @@ public enum CommandBuilder {
         return ["auth", "logout", safePlatform, "--json"]
     }
 
-    public static func buildMCPConfigArguments(client: String = "all") throws -> [String] {
-        let safeClient = try validateFlagValue(client, field: "client")
-        return ["mcp-config", "--client", safeClient, "--json"]
-    }
-
     public static func buildWeixinBrowserLoginArguments() -> [String] {
         ["auth", "weixin", "--browser-login", "--json"]
     }

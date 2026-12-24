@@ -69,9 +69,9 @@ struct PopoverView: View {
             Button { model.openWorkspace(section: .inbox) } label: {
                 Label(model.tr("打开主窗口", "Open Window"), systemImage: "macwindow").font(.system(size: 13))
                     .foregroundStyle(palette.textPrimary).padding(.horizontal, 13).frame(height: 32)
-                    .contentShape(Capsule()).raised(16, interactive: true)
+                    .raised(16, interactive: true)
             }
-            .buttonStyle(.plain)
+            .shapedButton(Capsule())
             .keyboardShortcut("w", modifiers: [.command, .shift]).help("⌘⇧W")
             Spacer()
             let expired = model.accounts.contains { $0.state == .expired }
@@ -85,9 +85,8 @@ struct PopoverView: View {
                 Button(model.t(.scanClipboardQR)) { Task { await model.scanClipboardQR() } }
                 Divider()
                 Button(model.tr("退出 LinkGet", "Quit LinkGet")) { model.shutdownAndQuit() }.keyboardShortcut("q", modifiers: .command)
-            } label: { GlassIcon(symbol: "ellipsis") }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel(model.tr("更多", "More")).help(model.tr("更多", "More"))
+            } label: { GlassIcon(symbol: "ellipsis").menuArea() }
+                .fixedSize().menuButton(model.tr("更多", "More")).help(model.tr("更多", "More"))
         }
     }
 }

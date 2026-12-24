@@ -41,7 +41,7 @@ struct CloudBtTgView: View {
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(palette.textSecondary)
                     }
-                    .buttonStyle(.plain)
+                    .iconButton()
                     .accessibilityLabel(model.t(.clearAction))
                 }
                 .padding(10)
@@ -111,85 +111,73 @@ struct CloudBtTgView: View {
                             ForEach(filteredFiles) { file in
                                 let checked = file.selectIndex.map { model.selectedCloudFileIndices.contains($0) } ?? false
                                 let expanded = model.expandedCloudFolders.contains(file.path)
-                                HStack(spacing: 10) {
-                                    // Downloadable files toggle by 1-based `selectIndex`; directories show disclosure chevron;
-                                    // unmapped files (`selectIndex == nil`) render no checkbox and cannot be selected.
+                                // Folders open and close. Files toggle by 1-based `selectIndex`; without one they cannot be selected.
+                                Button {
                                     if file.isDir {
-                                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .foregroundStyle(palette.textTertiary)
-                                            .frame(width: 18, height: 18)
+                                        if expanded {
+                                            model.expandedCloudFolders.remove(file.path)
+                                        } else {
+                                            model.expandedCloudFolders.insert(file.path)
+                                        }
                                     } else if file.isSelectable {
-                                        Button {
-                                            model.toggleCloudFileSelection(file)
-                                        } label: {
+                                        model.toggleCloudFileSelection(file)
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        if file.isDir {
+                                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                                .foregroundStyle(palette.textTertiary)
+                                                .frame(width: 18, height: 18)
+                                        } else if file.isSelectable {
                                             Image(systemName: checked ? "checkmark.square.fill" : "square")
                                                 .font(.system(size: 12.5))
                                                 .foregroundStyle(checked ? palette.accent : palette.textSecondary)
                                                 .frame(width: 18, height: 18)
+                                        } else {
+                                            Image(systemName: "minus")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(palette.textTertiary)
+                                                .frame(width: 18, height: 18)
                                         }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel(file.name)
-                                        .accessibilityAddTraits(checked ? .isSelected : [])
-                                    } else {
-                                        Image(systemName: "minus")
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(palette.textTertiary)
-                                            .frame(width: 18, height: 18)
-                                    }
-
-                                    // Row body: for folders, toggles folder disclosure; for selectable files, toggles 1-based `selectIndex`
-                                    Button {
-                                        if file.isDir {
-                                            if expanded {
-                                                model.expandedCloudFolders.remove(file.path)
-                                            } else {
-                                                model.expandedCloudFolders.insert(file.path)
-                                            }
-                                        } else if file.isSelectable {
-                                            model.toggleCloudFileSelection(file)
-                                        }
-                                    } label: {
-                                        HStack(spacing: 10) {
-                                            Image(systemName: file.isDir ? (expanded ? "folder.fill.badge.minus" : "folder.fill") : "doc")
-                                                .font(.system(size: 12.5))
-                                                .foregroundStyle(file.isDir ? palette.accentText : palette.textSecondary)
-                                                .frame(width: 20, alignment: .center)
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(file.name)
-                                                    .font(.system(size: 12, weight: .medium))
-                                                    .foregroundStyle(palette.textPrimary)
+                                        Image(systemName: file.isDir ? (expanded ? "folder.fill.badge.minus" : "folder.fill") : "doc")
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(file.isDir ? palette.accentText : palette.textSecondary)
+                                            .frame(width: 20, alignment: .center)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(file.name)
+                                                .font(.system(size: 12, weight: .medium))
+                                                .foregroundStyle(palette.textPrimary)
+                                                .lineLimit(1)
+                                            let dirPath = directoryOnlyPath(file.path)
+                                            if !dirPath.isEmpty && dirPath != "/" {
+                                                Text(dirPath)
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .foregroundStyle(palette.textTertiary)
                                                     .lineLimit(1)
-                                                let dirPath = directoryOnlyPath(file.path)
-                                                if !dirPath.isEmpty && dirPath != "/" {
-                                                    Text(dirPath)
-                                                        .font(.system(size: 10.5, design: .monospaced))
-                                                        .foregroundStyle(palette.textTertiary)
-                                                        .lineLimit(1)
-                                                }
-                                            }
-                                            Spacer()
-                                            if file.isDir {
-                                                Text(model.t(.dirLabel))
-                                                    .font(.system(size: 11))
-                                                    .foregroundStyle(palette.textSecondary)
-                                            } else {
-                                                Text(ByteFormatting.formatBytes(file.sizeBytes))
-                                                    .font(.system(size: 11))
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(palette.textSecondary)
                                             }
                                         }
-                                        .contentShape(Rectangle())
+                                        Spacer()
+                                        if file.isDir {
+                                            Text(model.t(.dirLabel))
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(palette.textSecondary)
+                                        } else {
+                                            Text(ByteFormatting.formatBytes(file.sizeBytes))
+                                                .font(.system(size: 11))
+                                                .monospacedDigit()
+                                                .foregroundStyle(palette.textSecondary)
+                                        }
                                     }
-                                    .buttonStyle(.plain)
-                                    .disabled(!file.isDir && !file.isSelectable)
+                                    .padding(.leading, file.path.split(separator: "/").count > 1 ? 18 : 0)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6.5)
+                                    .background(checked ? palette.elevated : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
                                 }
-                                .padding(.leading, file.path.split(separator: "/").count > 1 ? 18 : 0)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6.5)
-                                .background(checked ? palette.elevated : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
+                                .rowButton(outset: 0, radius: LGRadius.xs)
+                                .disabled(!file.isDir && !file.isSelectable)
+                                .accessibilityAddTraits(checked ? .isSelected : [])
                             }
                         }
                     }
@@ -298,7 +286,7 @@ struct CloudBtTgView: View {
                                     .background(checked ? palette.elevated : Color.clear)
                                     .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .rowButton(outset: 0, radius: LGRadius.xs)
                             }
                         }
 
@@ -407,7 +395,7 @@ struct CloudBtTgView: View {
                                     .background(checked ? palette.elevated : Color.clear)
                                     .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .rowButton(outset: 0, radius: LGRadius.xs)
                             }
                         }
                     }

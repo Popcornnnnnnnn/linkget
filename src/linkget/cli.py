@@ -200,7 +200,7 @@ def account_command(args, parser):
                     "ok": True,
                     "command": "auth",
                     "site": "weixin",
-                    "ready": bool(onboarding_guide.load_weixin_yuanbao_token()),
+                    "ready": commands_wave2.collect_auth_status()["platforms"]["weixin"]["ready"],
                     "next_command": "linkget auth weixin --browser-login",
                     "message": msg,
                 })
@@ -1067,21 +1067,18 @@ def _run_sniff_command(args, parser):
 
 def _download_weixin_channels(url, media_dir, args):
     stored_cookies = onboarding_guide.load_weixin_yuanbao_cookies() or {}
-    yuanbao_cookies = dict(stored_cookies)
-    for env_key, cookie_key in (
-        ("LINKGET_YUANBAO_HY_TOKEN", "hy_token"),
-        ("LINKGET_YUANBAO_HY_USER", "hy_user"),
-        ("LINKGET_YUANBAO_HY_SOURCE", "hy_source"),
-    ):
-        env_val = (os.environ.get(env_key) or "").strip()
-        if env_val:
-            yuanbao_cookies[cookie_key] = env_val
+    yuanbao_cookies = {**stored_cookies, **onboarding_guide.weixin_env_cookies()}
     hy_token = yuanbao_cookies.get("hy_token")
-    feed = weixin_channels.extract_channels_feed(
-        url,
-        hy_token=hy_token,
-        cookies=yuanbao_cookies or None,
-    )
+    try:
+        feed = weixin_channels.extract_channels_feed(
+            url,
+            hy_token=hy_token,
+            cookies=yuanbao_cookies or None,
+        )
+    except weixin_channels.ChannelsAuthRequiredError:
+        if yuanbao_cookies == stored_cookies:
+            commands_wave2.recheck_weixin_session()
+        raise
     connections = getattr(args, "connections", None) or fastdl.DEFAULT_CONNECTIONS
     safe_feed_id = naming.sanitize_path_component(feed.feed_id or feed.dedup_id or "feed")
     metadata = {

@@ -167,6 +167,7 @@ class WeixinYuanbaoBrowserLoginTests(unittest.TestCase):
                 read_cookies_fn=fake_read_cookies,
                 sleep_fn=fake_sleep,
                 monotonic_fn=lambda: ticks[0],
+                account_check_fn=lambda cookies: "valid",
                 poll_interval=0.5,
                 timeout_seconds=10.0,
                 lang="en",
@@ -292,6 +293,7 @@ class WeixinYuanbaoBrowserLoginTests(unittest.TestCase):
                 read_cookies_fn=fail_post_close_read,
                 sleep_fn=fake_sleep,
                 monotonic_fn=lambda: ticks[0],
+                account_check_fn=lambda cookies: "valid",
                 poll_interval=1.2,
                 timeout_seconds=60.0,
                 lang="en",
@@ -317,6 +319,58 @@ class WeixinYuanbaoBrowserLoginTests(unittest.TestCase):
             self.assertEqual(raw_record["cookie_header"], "hy_token=tok_live_99; hy_user=user_live_88; hy_source=web")
             self.assertEqual(raw_record["cookies"], bundle)
 
+    def _yuanbao_cookies(self, token):
+        return [
+            isolated_browser.BrowserCookie(name=name, value=value, domain=".yuanbao.tencent.com")
+            for name, value in (("hy_token", token), ("hy_user", "u1"), ("hy_source", "web"))
+        ]
+
+    def test_guest_identity_with_all_three_cookies_is_not_a_sign_in(self):
+        for account in ("guest", "invalid", "unverified"):
+            with self.subTest(account=account), tempfile.TemporaryDirectory() as tmp:
+                session = _FakeBrowserSession(running_ticks=3)
+                arguments = dict(
+                    secret_store_root=Path(tmp) / "secrets",
+                    key_provider=secure_store.MemoryKeyProvider(),
+                    read_cookies_fn=lambda domains, **kw: self._yuanbao_cookies("guest-token"),
+                    account_check_fn=lambda cookies: account,
+                    lang="en",
+                )
+                opened = og.login_weixin_yuanbao_browser(
+                    launch_fn=lambda url, **kw: session, sleep_fn=lambda _s: None, **arguments,
+                )
+                imported = og.import_weixin_yuanbao_from_profile(**arguments)
+                for result in (opened, imported):
+                    self.assertFalse(result.ok)
+                    self.assertEqual(result.account_state, account)
+                    self.assertIsNone(result.stored_path)
+                self.assertTrue(session.closed)
+                self.assertFalse((Path(tmp) / "secrets").exists())
+
+    def test_window_stays_open_until_the_guest_becomes_a_member(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store_dir, kp = Path(tmp) / "secrets", secure_store.MemoryKeyProvider()
+            tokens = iter(["guest-token"] * 4 + ["member-token"] * 4)
+            checked = []
+
+            def check(cookies):
+                checked.append(cookies["hy_token"])
+                return "valid" if cookies["hy_token"] == "member-token" else "guest"
+
+            result = og.login_weixin_yuanbao_browser(
+                secret_store_root=store_dir,
+                key_provider=kp,
+                launch_fn=lambda url, **kw: _FakeBrowserSession(running_ticks=50),
+                live_read_cookies_fn=lambda domains, **kw: self._yuanbao_cookies(next(tokens)),
+                read_cookies_fn=lambda *a, **kw: self.fail("the confirmed live session is enough"),
+                sleep_fn=lambda _s: None,
+                account_check_fn=check,
+                lang="en",
+            )
+            self.assertTrue(result.ok)
+            self.assertEqual(checked, ["guest-token", "member-token"])
+            self.assertEqual(og.load_weixin_yuanbao_token(secret_store_root=store_dir, key_provider=kp), "member-token")
+
     def test_import_weixin_yuanbao_from_profile_without_reopening_window(self):
         with tempfile.TemporaryDirectory() as tmp:
             store_dir = Path(tmp) / "secrets"
@@ -331,6 +385,7 @@ class WeixinYuanbaoBrowserLoginTests(unittest.TestCase):
                     isolated_browser.BrowserCookie(name="hy_user", value="imp_user_2", domain="yuanbao.tencent.com"),
                     isolated_browser.BrowserCookie(name="hy_source", value="web", domain="yuanbao.tencent.com"),
                 ],
+                account_check_fn=lambda cookies: "valid",
                 lang="en",
             )
             self.assertTrue(ok_res.ok)
@@ -653,6 +708,9 @@ class NonInteractiveWizardTests(unittest.TestCase):
 
             # Weixin feature wizard with injected browser mocks
             session = _FakeBrowserSession(browser="chrome", running_ticks=0)
+            account = mock.patch.object(weixin_channels, "check_yuanbao_account", return_value="valid")
+            account.start()
+            self.addCleanup(account.stop)
             wx_out = og.run_feature_wizard(
                 "weixin",
                 lang="zh",

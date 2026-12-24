@@ -37,11 +37,13 @@ __all__ = [
     "cookies_to_netscape_txt",
     "filter_cookies_by_domains",
     "find_browser_executable",
+    "has_open_page",
     "isolated_profile_dir",
     "launch_login_window",
     "needs_refresh",
     "read_cookies_from_cdp_port",
     "read_cookies_via_cdp",
+    "wait_for_account",
 ]
 
 SUPPORTED_BROWSERS = ("chrome", "edge", "brave")
@@ -690,6 +692,72 @@ def read_cookies_via_cdp(
         terminate_fn = getattr(group, "terminate", None)
         if callable(terminate_fn):
             terminate_fn()
+
+
+def has_open_page(cdp_port: int, *, timeout: float = 1.0) -> bool | None:
+    """Whether the browser still shows a page, or None if it cannot tell.
+
+    On macOS the browser keeps running after its last window is closed.
+    """
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://127.0.0.1:{cdp_port}/json/list", timeout=timeout) as response:
+            targets = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    if not isinstance(targets, list):
+        return None
+    return any(isinstance(item, dict) and item.get("type") == "page" for item in targets)
+
+
+def wait_for_account(
+    session: BrowserSession,
+    read_cookies: Callable[[], list[BrowserCookie]],
+    login_values: Callable[[list[BrowserCookie]], object],
+    check: Callable[[list[BrowserCookie]], str],
+    *,
+    poll_interval: float = 1.5,
+    timeout: float = 180.0,
+    recheck_polls: int = 5,
+    page_open: Callable[[], bool | None] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[list[BrowserCookie], str]:
+    """Poll a sign-in window until the site itself confirms an account.
+
+    Sites give visitors cookies with the same names as a login, so `check` must ask
+    the site. It runs when `login_values` change, and every few polls in case the
+    site upgrades the same cookie. Returns the last cookies and state, "valid" only
+    if confirmed. Ends early when the window is closed.
+    """
+    cookies: list[BrowserCookie] = []
+    state = "missing"
+    checked: object = None
+    polls_since_check = 0
+    page_seen = False
+    polls_without_page = 0
+    deadline = clock() + max(0.0, float(timeout))
+    while session.is_running() and clock() < deadline:
+        shown = page_open() if page_open is not None else None
+        if shown:
+            page_seen = True
+        polls_without_page = polls_without_page + 1 if shown is False else 0
+        try:
+            current = read_cookies()
+        except (CdpError, OSError, ValueError):
+            current = []
+        values = login_values(current)
+        polls_since_check += 1
+        if values and (values != checked or polls_since_check >= recheck_polls):
+            cookies, checked, polls_since_check = current, values, 0
+            state = check(current)
+            if state == "valid":
+                break
+        # Before the first page appears, allow the browser a few polls to open it.
+        if polls_without_page and (page_seen or polls_without_page >= 5):
+            break
+        sleep(max(0.0, float(poll_interval)))
+    return cookies, state
 
 
 def needs_refresh(

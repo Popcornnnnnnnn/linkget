@@ -20,7 +20,7 @@ struct WorkspaceView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     // Room for the window buttons.
-                    Color.clear.frame(width: 62, height: 42)
+                    Color.clear.frame(width: 70, height: 42)
                     if showsSettings { settingsHeader } else { homeHeader }
                 }
                 .padding(.horizontal, 14).padding(.top, 5)

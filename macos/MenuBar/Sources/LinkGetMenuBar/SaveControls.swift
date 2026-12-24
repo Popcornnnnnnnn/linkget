@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 // Controls shared by the menu bar panel and the main window.
 
-/// Raised group header. With an action it opens and closes its group.
+/// Header row of a group card. With an action it opens and closes its group.
 struct GroupBar<Trailing: View>: View {
     @Environment(\.lgPalette) private var palette
     let symbol: String
@@ -20,24 +20,25 @@ struct GroupBar<Trailing: View>: View {
                 Image(systemName: symbol).font(.system(size: 15, weight: .medium)).frame(width: 20)
                 Text(title).font(.system(size: 14, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 8)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { action?() }
+            }.allowsHitTesting(false).accessibilityHidden(action != nil)
             trailing.font(.system(size: 13)).foregroundStyle(palette.textSecondary)
             if let expanded {
-                Button { action?() } label: {
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .frame(width: 18, height: 28).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).foregroundStyle(palette.textSecondary)
-                .accessibilityLabel(title).accessibilityAddTraits(expanded ? .isSelected : [])
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                    .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 18)
+                    .foregroundStyle(palette.textSecondary).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .foregroundStyle(palette.textPrimary)
-        .padding(.leading, 14).padding(.trailing, 14)
+        .padding(.horizontal, 14)
         .frame(height: 42)
-        .raised(17)
+        // Behind the content, so a button in `trailing` still gets its own clicks.
+        .background {
+            if let action {
+                Button(action: action) { Color.clear }
+                    .rowButton(outset: 0, radius: 14, inset: 4)
+                    .accessibilityLabel(title).accessibilityAddTraits(expanded == true ? .isSelected : [])
+            }
+        }
     }
 }
 
@@ -47,38 +48,60 @@ struct MenuRow<Options: View>: View {
     let symbol: String
     let title: String
     let value: String
-    var height: CGFloat = 28
+    /// Shows a green check instead of the value, which VoiceOver still reads.
+    var ready = false
+    var height: CGFloat = 32
     @ViewBuilder let options: Options
 
     var body: some View {
         Menu { options } label: {
             HStack(spacing: 11) {
-                Image(systemName: symbol).font(.system(size: 13)).frame(width: 20)
+                Image(systemName: symbol).font(.system(size: 13)).symbolRenderingMode(.monochrome).frame(width: 20)
                 Text(title).fixedSize()
                 Spacer(minLength: 12)
-                Text(value).foregroundStyle(palette.textSecondary).lineLimit(1).truncationMode(.middle)
+                if ready { ReadyMark() } else {
+                    Text(value).foregroundStyle(palette.textSecondary).lineLimit(1).truncationMode(.middle)
+                }
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(palette.textTertiary)
             }
             .font(.system(size: 13)).foregroundStyle(palette.textPrimary)
-            .frame(maxWidth: .infinity, minHeight: height).contentShape(Rectangle())
+            .frame(maxWidth: .infinity, minHeight: height).menuArea(outset: 8)
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .accessibilityLabel(title).accessibilityValue(value)
+        .menuButton(title, value: value, shape: RoundedRectangle(cornerRadius: 10, style: .continuous), outset: 8)
     }
 }
 
-/// Quiet capsule button next to a row.
-struct RowButtonStyle: ButtonStyle {
+/// Green check for an account that works.
+struct ReadyMark: View {
     @Environment(\.lgPalette) private var palette
 
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(palette.green).accessibilityHidden(true)
+    }
+}
+
+/// Quiet capsule next to a row.
+struct RowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        configuration.label.modifier(RowCapsule())
+            .feedback(Capsule(), pressed: configuration.isPressed)
+            .pressScale(configuration.isPressed)
+            .contentShape(Rectangle())
+    }
+}
+
+/// Looks like a button. In a row that is one button, it names what a click does.
+struct RowCapsule: ViewModifier {
+    @Environment(\.lgPalette) private var palette
+    var minWidth: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
             .font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
             .foregroundStyle(palette.textPrimary)
-            .padding(.horizontal, 11).frame(height: 24)
-            .background(configuration.isPressed ? palette.hover : palette.elevated, in: Capsule())
-            .contentShape(Capsule())
+            .padding(.horizontal, 12).frame(minWidth: minWidth, minHeight: 26, maxHeight: 26)
+            .background(palette.elevated, in: Capsule())
     }
 }
 
@@ -96,8 +119,9 @@ struct PrimaryButtonStyle: ButtonStyle {
             .padding(.horizontal, 13)
             .frame(maxWidth: wide ? .infinity : nil).frame(height: height)
             .background(isEnabled ? AnyShapeStyle(palette.accent.gradient) : AnyShapeStyle(palette.elevated), in: Capsule())
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .contentShape(Capsule())
+            .feedback(Capsule(), pressed: configuration.isPressed, onColor: true)
+            .pressScale(configuration.isPressed)
+            .contentShape(Rectangle())
     }
 }
 
@@ -143,7 +167,7 @@ struct LinkInput: View {
                     model.urlInput = ""
                     focused.wrappedValue = true
                 } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 13)) }
-                    .buttonStyle(.plain).foregroundStyle(palette.textTertiary)
+                    .iconButton().foregroundStyle(palette.textTertiary)
                     .accessibilityLabel(model.t(.clearAction))
             }
             if inWindow && model.isInboxBusy { ProgressView().controlSize(.small) }
@@ -156,6 +180,8 @@ struct LinkInput: View {
         }
         .padding(.leading, 14).padding(.trailing, 6)
         .frame(height: inWindow ? 42 : 44)
+        // The icon and the space around the text also start typing.
+        .contentShape(Rectangle()).onTapGesture { focused.wrappedValue = true }
         .raised(inWindow ? 21 : 18)
         .overlay {
             if model.isDropTargeted {
@@ -180,10 +206,9 @@ struct LinkInput: View {
         } label: {
             Image(systemName: model.isSearching ? "magnifyingglass" : model.hasLink ? "link" : "plus")
                 .font(.system(size: 14, weight: .medium)).foregroundStyle(palette.textSecondary)
-                .frame(width: 18, height: 28).contentShape(Rectangle())
+                .frame(width: 32, height: 32).menuArea()
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel(model.t(.addSource)).help(model.t(.addSource))
+        .fixedSize().menuButton(model.t(.addSource), outset: 7).help(model.t(.addSource))
     }
 }
 
@@ -365,7 +390,7 @@ struct JobList: View {
         let active = model.state.activeTaskCount
         let failed = jobs.filter { $0.status == .failed }.count
         if !jobs.isEmpty {
-            VStack(spacing: 6) {
+            VStack(spacing: 0) {
                 GroupBar(symbol: active > 0 ? "arrow.down.circle" : failed > 0 ? "exclamationmark.circle" : "checkmark.circle",
                          title: active > 0 ? model.tr("正在保存", "Saving")
                              : failed > 0 ? model.tr("没有保存成功", "Not Saved") : model.tr("已保存", "Saved")) {
@@ -373,17 +398,18 @@ struct JobList: View {
                         Text(failed > 0 ? model.tr("\(active) 个进行中 · \(failed) 个没成功", "\(active) in progress · \(failed) failed")
                             : model.tr("\(active) 个", "\(active)")).monospacedDigit()
                     } else {
-                        Button(model.tr("清除", "Clear")) { model.dismissTasks() }.buttonStyle(.plain)
+                        Button(model.tr("清除", "Clear")) { model.dismissTasks() }.quietButton()
                     }
                 }
                 VStack(spacing: 0) {
                     ForEach(jobs.prefix(limit)) { JobRow(model: model, task: $0, large: inWindow) }
                     if jobs.count > limit {
                         Button(model.tr("还有 \(jobs.count - limit) 个", "\(jobs.count - limit) more")) { model.openWorkspace(section: .inbox) }
-                            .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.textSecondary).padding(.vertical, 6)
+                            .quietButton().font(.system(size: 12)).foregroundStyle(palette.textSecondary).padding(.vertical, 3)
                     }
-                }.padding(.horizontal, 14)
+                }.padding(.horizontal, 14).padding(.bottom, 6)
             }
+            .raised(18)
         }
     }
 }
@@ -437,14 +463,14 @@ struct JobRow: View {
         }
         .foregroundStyle(palette.textPrimary)
         .frame(height: large ? 58 : 50)
-        .contentShape(Rectangle())
 
         if task.status.isTerminal {
-            row.modifier(FileActions(model: model, path: path, original: task.url, preview: $preview, inPhotos: record?.isInPhotos ?? false,
+            let open: (() -> Void)? = failed ? { model.explainFailure(of: task, card: card) }
+                : record.map { record in { model.showInLibrary(record) } } ?? path.map { path in { model.revealInFinder(path: path) } }
+            Group { if let open { row.rowTap(perform: open) } else { row } }.modifier(FileActions(model: model, path: path, original: task.url, preview: $preview, inPhotos: record?.isInPhotos ?? false,
                                      retry: failed ? { model.retryTask(task) } : nil,
                                      diagnosis: failed ? { model.explainFailure(of: task, card: card) } : nil))
                 .quickLookPreview($preview)
-                .onTapGesture { if failed { model.explainFailure(of: task, card: card) } }
         } else { row }
     }
 
@@ -477,10 +503,9 @@ struct JobRow: View {
 
     private func closeButton(_ label: String, symbol: String = "xmark", action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold)).frame(width: 20, height: 24)
-                .contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
         }
-        .buttonStyle(.plain).foregroundStyle(palette.textSecondary).accessibilityLabel(label).help(label)
+        .iconButton().foregroundStyle(palette.textSecondary).accessibilityLabel(label).help(label)
     }
 }
 
@@ -494,14 +519,16 @@ struct NoticeRow: View {
     let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 11) {
-            Image(systemName: symbol).font(.system(size: 13)).frame(width: 20)
-            Text(text).font(.system(size: 13)).lineLimit(1)
-            Spacer(minLength: 8)
-            Button(button, action: action).buttonStyle(RowButtonStyle())
-        }
-        .foregroundStyle(warning ? palette.amberText : palette.textPrimary)
-        .frame(minHeight: 30)
+        Button(action: action) {
+            HStack(spacing: 11) {
+                Image(systemName: symbol).font(.system(size: 13)).frame(width: 20)
+                Text(text).font(.system(size: 13)).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(button).modifier(RowCapsule())
+            }
+            .foregroundStyle(warning ? palette.amberText : palette.textPrimary)
+            .frame(minHeight: 34)
+        }.rowButton()
     }
 }
 

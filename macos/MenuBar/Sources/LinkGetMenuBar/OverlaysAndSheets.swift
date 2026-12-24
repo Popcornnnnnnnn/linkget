@@ -31,10 +31,9 @@ struct ErrorDiagnosisCardView: View {
                 Spacer(minLength: 0)
                 if let onDismiss {
                     Button(action: onDismiss) {
-                        Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
+                        Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold))
                     }
-                    .buttonStyle(.plain).foregroundStyle(palette.textSecondary)
+                    .iconButton().padding(.vertical, -4).foregroundStyle(palette.textSecondary)
                     .accessibilityLabel(L10n.text(.dismissLater, lang: lang))
                 }
             }
@@ -44,12 +43,12 @@ struct ErrorDiagnosisCardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 18) {
                 if card.fixAction != .copySuggestedCommand {
                     Button(card.primaryActionLabel(lang: lang), action: onFix).buttonStyle(PrimaryButtonStyle(height: 28))
                 }
                 Button(L10n.text(.technicalDetails, lang: lang)) { showsDetails.toggle() }
-                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(palette.textSecondary)
+                    .quietButton().font(.system(size: 12)).foregroundStyle(palette.textSecondary)
             }
             if showsDetails {
                 HStack(spacing: 8) {
@@ -109,7 +108,7 @@ struct CommandPaletteCardView: View {
                 } label: {
                     LinearKeyCap(label: "ESC")
                 }
-                .buttonStyle(.plain)
+                .shapedButton(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -467,9 +466,9 @@ struct OnboardingOverlay: View {
                                     .foregroundStyle(palette.textSecondary)
                             }
                         }
-                        .contentShape(Rectangle())
+                        .frame(minHeight: 26)
                     }
-                    .buttonStyle(.plain)
+                    .rowButton()
 
                     if showComponentDetails {
                         componentGrid(doc.checks)
@@ -545,9 +544,9 @@ struct OnboardingOverlay: View {
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(palette.textSecondary)
                     }
-                    .contentShape(Rectangle())
+                    .frame(minHeight: 26)
                 }
-                .buttonStyle(.plain)
+                .rowButton()
 
                 if showProxySection {
                     HStack(spacing: 8) {
@@ -704,7 +703,7 @@ struct OnboardingOverlay: View {
                     .strokeBorder(selected ? palette.accentRing : palette.border, lineWidth: selected ? 1.5 : hairline)
             )
         }
-        .buttonStyle(.plain)
+        .shapedButton(RoundedRectangle(cornerRadius: LGRadius.md, style: .continuous))
     }
 
     private func isPlatformConnected(_ keys: [String]) -> Bool {
@@ -1152,9 +1151,9 @@ struct TelegramWizardSheetView: View {
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(palette.textSecondary)
                             }
-                            .contentShape(Rectangle())
+                            .frame(minHeight: 26)
                         }
-                        .buttonStyle(.plain)
+                        .rowButton()
 
                         if showGuideSteps {
                             VStack(alignment: .leading, spacing: 5) {
@@ -1386,9 +1385,9 @@ struct GDriveWizardSheetView: View {
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(palette.textSecondary)
                             }
-                            .contentShape(Rectangle())
+                            .frame(minHeight: 26)
                         }
-                        .buttonStyle(.plain)
+                        .rowButton()
 
                         if showCloudConsoleSteps {
                             VStack(alignment: .leading, spacing: 7) {

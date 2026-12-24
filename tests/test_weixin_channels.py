@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import threading
 import unittest
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 from linkget import accounts, failures, inspect_url, secure_store
 from linkget.weixin_channels import (
@@ -16,6 +17,7 @@ from linkget.weixin_channels import (
     ChannelsApiError,
     ChannelsAuthRequiredError,
     ChannelsNotFoundError,
+    check_yuanbao_account,
     compute_stable_dedup_id,
     extract_channels_feed,
     is_weixin_channels_url,
@@ -285,6 +287,38 @@ class AuthAndRedactionTests(unittest.TestCase):
                 hy_token="tok_secret",
                 yuanbao_base_url="https://channels.weixin.qq.com",
             )
+
+
+class YuanbaoAccountTests(unittest.TestCase):
+    COOKIES = {"hy_token": "t1", "hy_user": "u1", "hy_source": "web"}
+
+    def _check(self, body, status=200):
+        class Opener:
+            def open(self, request, timeout):
+                self.request = request
+                if status != 200:
+                    raise HTTPError(request.full_url, status, "rejected", {}, io.BytesIO(b"{}"))
+                if isinstance(body, Exception):
+                    raise body
+                return io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
+
+        opener = Opener()
+        state = check_yuanbao_account(self.COOKIES, opener=opener)
+        self.assertEqual(opener.request.full_url, "https://yuanbao.tencent.com/api/getuserinfo")
+        self.assertEqual(opener.request.get_header("Cookie"), "hy_token=t1; hy_user=u1; hy_source=web")
+        return state
+
+    def test_only_a_named_member_counts_as_signed_in(self):
+        self.assertEqual(self._check({"userId": "9", "userType": "external", "weixinName": "Reader"}), "valid")
+        self.assertEqual(self._check({"userId": "9", "userType": "anonUser"}), "guest")
+        self.assertEqual(self._check({"userId": "9", "userType": "x", "AnonUser": {"isAnon": True}}), "guest")
+        self.assertEqual(self._check({}, status=401), "invalid")
+        self.assertEqual(check_yuanbao_account({}), "invalid")
+
+    def test_an_unclear_answer_is_neither_signed_in_nor_rejected(self):
+        for body, status in (({}, 200), ([], 200), (b"<html>", 200), ({}, 403), ({}, 503), (URLError("offline"), 200)):
+            with self.subTest(body=body, status=status):
+                self.assertEqual(self._check(body, status), "unverified")
 
 
 class TwoStepExtractionTests(unittest.TestCase):

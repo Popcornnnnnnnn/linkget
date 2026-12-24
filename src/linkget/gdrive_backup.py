@@ -55,6 +55,7 @@ __all__ = [
     "DriveUploadResult",
     "GDRIVE_SCOPE",
     "GDriveAuthError",
+    "GDriveSignInRequired",
     "GDriveError",
     "GDriveUploadError",
     "GoogleDriveUploader",
@@ -79,6 +80,10 @@ class GDriveError(RuntimeError):
 
 class GDriveAuthError(GDriveError):
     """Raised on OAuth2 PKCE, token exchange, refresh, or 401/403 auth errors."""
+
+
+class GDriveSignInRequired(GDriveAuthError):
+    """The saved Google sign-in no longer works; only a new sign-in helps."""
 
 
 class GDriveUploadError(GDriveError):
@@ -427,10 +432,15 @@ def _token_request(
     except HTTPError as error:
         code = getattr(error, "code", 0)
         try:
+            reason = json.loads(error.read(MAX_JSON_RESPONSE_BYTES)).get("error")
+        except Exception:
+            reason = None
+        try:
             error.close()
         except Exception:
             pass
-        raise GDriveAuthError(
+        # Other codes are about the OAuth client file, which a new sign-in does not fix.
+        raise (GDriveSignInRequired if reason == "invalid_grant" else GDriveAuthError)(
             f"Google OAuth token request failed with HTTP {code} at {safe_url}."
         ) from None
     except (URLError, HTTPException, TimeoutError, OSError) as error:

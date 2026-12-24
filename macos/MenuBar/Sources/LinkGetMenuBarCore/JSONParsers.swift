@@ -645,17 +645,40 @@ public enum JSONParsers {
         return QrScanResult(payloads: payloads, message: message)
     }
 
+    public enum BrowserSignInOutcome: Equatable, Sendable {
+        case connected, notCompleted, unconfirmed
+        case failed(String)
+    }
+
+    /// Only a sign-in the site itself confirmed counts as connected.
+    public static func browserSignInOutcome(_ data: Data, exitCode: Int32) -> BrowserSignInOutcome {
+        let payload = (try? jsonObject(with: data)) as? [String: Any] ?? [:]
+        let state = stringValue(payload["account_state"])
+        if exitCode == 0, boolValue(payload["ok"]), state == "valid" { return .connected }
+        switch state {
+        case "": return .failed(stringValue((payload["error"] as? [String: Any])?["message"]))
+        case "unverified": return .unconfirmed
+        default: return .notCompleted
+        }
+    }
+
     public struct AuthPlatformSnapshot: Equatable, Sendable {
         public let ready: Bool
         public let state: String
         public let clientConfigured: Bool
         public let apiConfigured: Bool
+        /// Whether the site confirmed the sign-in just now, or nil if it was not asked.
+        public let verified: Bool?
+        public let accountLabel: String
 
-        public init(ready: Bool, state: String = "", clientConfigured: Bool = false, apiConfigured: Bool = false) {
+        public init(ready: Bool, state: String = "", clientConfigured: Bool = false, apiConfigured: Bool = false,
+                    verified: Bool? = nil, accountLabel: String = "") {
             self.ready = ready
             self.state = state
             self.clientConfigured = clientConfigured
             self.apiConfigured = apiConfigured
+            self.verified = verified
+            self.accountLabel = accountLabel
         }
     }
 
@@ -675,7 +698,9 @@ public enum JSONParsers {
                         ready: ready,
                         state: state,
                         clientConfigured: clientConfigured,
-                        apiConfigured: apiConfigured
+                        apiConfigured: apiConfigured,
+                        verified: sub["verified"].map { boolValue($0) },
+                        accountLabel: stringValue(sub["account_label"])
                     )
                 } else {
                     result[k.lowercased()] = AuthPlatformSnapshot(ready: boolValue(v))
@@ -693,7 +718,9 @@ public enum JSONParsers {
                         ready: ready,
                         state: state,
                         clientConfigured: clientConfigured,
-                        apiConfigured: apiConfigured
+                        apiConfigured: apiConfigured,
+                        verified: row["verified"].map { boolValue($0) },
+                        accountLabel: stringValue(row["account_label"])
                     )
                 }
             }
@@ -880,26 +907,6 @@ public enum JSONParsers {
             privateDMRefused: dmRefused,
             items: items
         )
-    }
-
-    public static func parseMCPConfigJSON(_ data: Data) throws -> (command: String, args: [String]) {
-        guard let dict = try jsonObject(with: data) as? [String: Any] else {
-            throw JSONParseError.unexpectedShape("mcp config payload must be an object")
-        }
-        if let servers = dict["mcpServers"] as? [String: Any],
-           let lg = servers["linkget"] as? [String: Any] {
-            let cmd = stringValue(lg["command"])
-            let args = (lg["args"] as? [String]) ?? []
-            return (cmd, args)
-        }
-        if let mcp = dict["mcp"] as? [String: Any],
-           let servers = mcp["servers"] as? [String: Any],
-           let lg = servers["linkget"] as? [String: Any] {
-            let cmd = stringValue(lg["command"])
-            let args = (lg["args"] as? [String]) ?? []
-            return (cmd, args)
-        }
-        throw JSONParseError.unexpectedShape("missing linkget MCP server entry")
     }
 
     /// A destination directory alone does not identify a file that can be opened or dragged.

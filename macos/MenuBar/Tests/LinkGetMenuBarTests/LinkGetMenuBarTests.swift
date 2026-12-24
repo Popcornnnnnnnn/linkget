@@ -360,17 +360,15 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(L10n.text(.readOnlyBadge, lang: .zh), "只读")
     }
 
-    func testMCPCatalogHasAll20ToolsAndValidClientConfigs() throws {
+    func testMCPCatalogHasAll20Tools() {
         XCTAssertEqual(MCPToolCatalog.tools.count, 20)
-        for target in MCPClientTarget.allCases {
-            let cfg = MCPToolCatalog.generateConfig(for: target, binaryPath: "/opt/homebrew/bin/linkget")
-            XCTAssertTrue(cfg.contains("/opt/homebrew/bin/linkget"))
-            XCTAssertTrue(cfg.contains("mcp"))
-            if target != .codex {
-                let parsed = try JSONParsers.parseMCPConfigJSON(cfg.data(using: .utf8)!)
-                XCTAssertEqual(parsed.command, "/opt/homebrew/bin/linkget")
-                XCTAssertEqual(parsed.args, ["mcp"])
-            }
+    }
+
+    func testReadmesCarryTheSamePromptAsTheApp() throws {
+        let repo = URL(fileURLWithPath: #filePath).pathComponents.dropLast(5).joined(separator: "/")
+        for (file, lang) in [("README.md", ResolvedLanguage.en), ("README.zh-CN.md", .zh)] {
+            let readme = try String(contentsOfFile: "\(repo)/\(file)", encoding: .utf8)
+            XCTAssertTrue(readme.contains(MCPToolCatalog.setupPrompt(binaryPath: "linkget", lang: lang)), file)
         }
     }
 
@@ -413,7 +411,6 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(authPlatformsMap["weixin"], true)
         XCTAssertEqual(authPlatformsMap["telegram"], false)
         XCTAssertEqual(CommandBuilder.buildAuthStatusArguments(), ["auth", "status", "--json"])
-        XCTAssertEqual(try CommandBuilder.buildMCPConfigArguments(client: "claude"), ["mcp-config", "--client", "claude", "--json"])
 
         let diagJSON = """
         {"diagnosis": {"code": "bilibili_vip_or_4k_login", "title": "Need QR", "plain_reason": "4K requires sign-in", "steps": ["Scan QR"], "suggested_command": "linkget auth bilibili --qr", "retryable": true}}
@@ -1082,5 +1079,26 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(parsed["bilibili"]?.ready, true)
         XCTAssertEqual(L10n.text(.accountExpired, lang: .zh), "登录已过期")
         XCTAssertEqual(L10n.text(.accountExpired, lang: .en), "Expired")
+    }
+
+    func testAuthStatusCarriesTheSiteAnswerAndAccountName() throws {
+        let json = #"{"platforms": {"bilibili": {"ready": true, "state": "saved", "verified": true, "account_label": "Reader"}, "weixin": {"ready": true, "verified": false}, "telegram": {"ready": true}}}"#
+        let parsed = try JSONParsers.parseAuthStatusDetailJSON(Data(json.utf8))
+        XCTAssertEqual(parsed["bilibili"]?.verified, true)
+        XCTAssertEqual(parsed["bilibili"]?.accountLabel, "Reader")
+        XCTAssertEqual(parsed["weixin"]?.verified, false)
+        XCTAssertEqual(parsed["telegram"].map { $0.verified == nil }, true)
+    }
+
+    func testBrowserSignInCountsOnlyWhenTheSiteConfirmsIt() {
+        func outcome(_ json: String, _ code: Int32) -> JSONParsers.BrowserSignInOutcome {
+            JSONParsers.browserSignInOutcome(Data(json.utf8), exitCode: code)
+        }
+        XCTAssertEqual(outcome(#"{"ok": true, "account_state": "valid"}"#, 0), .connected)
+        XCTAssertEqual(outcome(#"{"ok": false, "account_state": "guest", "has_hy_token": true}"#, 1), .notCompleted)
+        XCTAssertEqual(outcome(#"{"ok": false, "account_state": "missing"}"#, 1), .notCompleted)
+        XCTAssertEqual(outcome(#"{"ok": false, "account_state": "unverified"}"#, 1), .unconfirmed)
+        XCTAssertEqual(outcome(#"{"ok": false, "error": {"message": "No supported browser"}}"#, 1), .failed("No supported browser"))
+        XCTAssertEqual(outcome("", 1), .failed(""))
     }
 }

@@ -7,17 +7,19 @@ struct SettingsView: View {
     @ObservedObject var model: AppModel
     @State private var open: Set<SettingsGroup> = [.accounts, .saving, .general]
     @State private var showsTools = false
+    @FocusState private var focusedField: String?
 
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    DiagnosisSlot(model: model)
                     group(.accounts, "person.crop.circle", model.t(.navAccounts), status: { accountStatus }) { accounts }
                     group(.saving, "square.and.arrow.down", model.tr("保存", "Saving"), status: { EmptyView() }) { saving }
                     group(.general, "gearshape", model.t(.general), status: { EmptyView() }) { general }
                     group(.ai, "sparkles", model.tr("AI 工具", "AI Tools"),
-                          status: { Text(model.tr("让 Claude 等直接调用", "Use from Claude and others")) }) { aiTools }
-                    group(.doctor, "wrench.and.screwdriver", model.tr("运行检查", "Health Check"), status: { doctorStatus }) { doctor }
+                          status: { Text(model.tr("让 AI 帮你存链接", "Let your AI save links")).allowsHitTesting(false) }) { aiTools }
+                    group(.doctor, "wrench.and.screwdriver", model.tr("运行检查", "Health Check"), status: { doctorStatus.allowsHitTesting(false) }) { doctor }
                     group(.help, "questionmark.circle", model.t(.helpCenterTitle), status: { EmptyView() }) { help }
                 }
                 .frame(maxWidth: 660)
@@ -45,25 +47,27 @@ struct SettingsView: View {
         @ViewBuilder status: () -> Status, @ViewBuilder content: () -> Content
     ) -> some View {
         let isOpen = open.contains(id)
-        return VStack(spacing: 4) {
+        return VStack(spacing: 0) {
             GroupBar(symbol: symbol, title: title, expanded: isOpen, action: {
                 withAnimation(.easeOut(duration: 0.16)) { if isOpen { open.remove(id) } else { open.insert(id) } }
             }, trailing: status)
             if isOpen { VStack(spacing: 0) { content() }.padding(.horizontal, 14).padding(.bottom, 8) }
-        }.id(id)
+        }
+        .raised(18)
+        .id(id)
     }
 
     private func row<Control: View>(_ symbol: String, _ title: String, @ViewBuilder control: () -> Control) -> some View {
         HStack(spacing: 11) {
-            Image(systemName: symbol).frame(width: 20)
+            Image(systemName: symbol).symbolRenderingMode(.monochrome).frame(width: 20)
             Text(title).lineLimit(1)
             Spacer(minLength: 12)
             control()
         }.frame(minHeight: 34)
     }
 
-    private func toggle(_ symbol: String, _ title: String, _ path: WritableKeyPath<MenuBarSettings, Bool>) -> some View {
-        row(symbol, title) { Toggle(title, isOn: setting(path)).labelsHidden() }
+    private func toggle(_ symbol: String, _ title: String, _ isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) { row(symbol, title) { EmptyView() } }.toggleStyle(RowSwitchStyle()).accessibilityLabel(title)
     }
 
     private func setting<Value>(_ path: WritableKeyPath<MenuBarSettings, Value>) -> Binding<Value> {
@@ -71,10 +75,13 @@ struct SettingsView: View {
                 set: { model.state.settings[keyPath: path] = $0; model.saveSettings() })
     }
 
-    private func field(_ placeholder: String, _ path: WritableKeyPath<MenuBarSettings, String>) -> some View {
-        LinearTextField(placeholder: placeholder, text: setting(path), font: .system(size: 12.5))
-            .padding(.horizontal, 11).frame(width: 260, height: 26)
-            .background(palette.elevated, in: Capsule())
+    private func field(_ symbol: String, _ title: String, _ placeholder: String, _ path: WritableKeyPath<MenuBarSettings, String>) -> some View {
+        row(symbol, title) {
+            LinearTextField(placeholder: placeholder, text: setting(path), font: .system(size: 12.5))
+                .focused($focusedField, equals: title)
+                .padding(.horizontal, 11).frame(width: 260, height: 26)
+                .background(palette.elevated, in: Capsule())
+        }.rowTap { focusedField = title }
     }
 
     // MARK: - Accounts
@@ -83,14 +90,14 @@ struct SettingsView: View {
         let expired = model.accounts.filter { $0.state == .expired }.count
         if expired > 0 {
             Text(model.tr("\(expired) 个需要重新登录", "\(expired) to sign in again")).foregroundStyle(palette.amberText)
+                .allowsHitTesting(false)
         }
         Button { Task { await model.refreshAccountsStatus(verify: true) } } label: {
-            Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium)).frame(width: 20, height: 28).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(model.t(.accountRefreshAll)).accessibilityLabel(model.t(.accountRefreshAll))
+            Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium))
+        }.iconButton().help(model.t(.accountRefreshAll)).accessibilityLabel(model.t(.accountRefreshAll))
     }
 
     @ViewBuilder private var accounts: some View {
-        DiagnosisSlot(model: model).padding(.vertical, 6)
         if let banner = model.authActivityBanner {
             HStack(spacing: 11) {
                 ProgressView().controlSize(.small).frame(width: 20)
@@ -98,38 +105,58 @@ struct SettingsView: View {
                 Spacer(minLength: 0)
             }.padding(.vertical, 6)
         }
-        // Problems first.
-        ForEach(model.accounts.filter { $0.state == .expired } + model.accounts.filter { $0.state != .expired }) { account in
-            row(account.symbolName, account.displayName(lang: model.lang)) { accountControl(account) }
+        // Problems first, then what works, then what can be added.
+        let rank = { (account: PlatformAccountStatus) in
+            account.state == .expired ? 0 : account.authKind == .noLoginNeeded ? 2 : account.state == .connected ? 1 : 3
+        }
+        ForEach((0...3).flatMap { group in model.accounts.filter { rank($0) == group } }) { account in
+            accountRow(account)
                 .help(account.detail(lang: model.lang))
         }
     }
 
-    @ViewBuilder private func accountControl(_ account: PlatformAccountStatus) -> some View {
+    @ViewBuilder private func accountRow(_ account: PlatformAccountStatus) -> some View {
+        let name = account.displayName(lang: model.lang)
         if account.authKind == .noLoginNeeded {
-            Text(model.t(.accountNoSignInNeeded)).foregroundStyle(palette.textSecondary)
-        } else {
-            switch account.state {
-            case .connected:
-                Menu {
-                    Button(model.t(.reloginAction)) { signIn(account) }
-                    Button(model.t(.disconnectAction), role: .destructive) { model.disconnectAccount(key: account.key) }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text([account.accountLabel, model.tr("已登录", "Signed In")].filter { !$0.isEmpty }.joined(separator: " · "))
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
-                    }.foregroundStyle(palette.textSecondary).frame(height: 28).contentShape(Rectangle())
-                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            case .expired:
-                Text(model.tr("登录已过期", "Session expired")).foregroundStyle(palette.amberText)
-                Button(model.t(.reloginAction)) { signIn(account) }.buttonStyle(RowButtonStyle())
-            case .disconnected:
-                Text(model.tr("未登录", "Not signed in")).foregroundStyle(palette.textSecondary)
-                Button(signInLabel(account)) { signIn(account) }.buttonStyle(RowButtonStyle())
-            case .needsSetup:
-                Text(account.accountLabel.isEmpty ? model.t(.accountNeedsSetup) : account.accountLabel).foregroundStyle(palette.textSecondary)
-                Button(signInLabel(account)) { signIn(account) }.buttonStyle(RowButtonStyle())
+            row(account.symbolName, name) {
+                ReadyMark()
+                // Keeps the check in line with the rows that have a menu.
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).hidden()
             }
+            .accessibilityElement(children: .combine).accessibilityValue(model.t(.accountNoSignInNeeded))
+        } else if account.state == .connected {
+            MenuRow(symbol: account.symbolName, title: name,
+                    value: [account.accountLabel, model.tr("已登录", "Signed In")].filter { !$0.isEmpty }.joined(separator: " · "), ready: true, height: 34) {
+                // Details stay in here; the row itself only shows the check.
+                let details = [account.accountLabel, checkText(account)].filter { !$0.isEmpty }
+                ForEach(details, id: \.self) { Text($0) }
+                if !details.isEmpty { Divider() }
+                Button(model.t(.reloginAction)) { signIn(account) }
+                Button(model.t(.disconnectAction), role: .destructive) { model.disconnectAccount(key: account.key) }
+            }
+        } else {
+            Button { signIn(account) } label: {
+                row(account.symbolName, name) {
+                    switch account.state {
+                    case .expired: Text(model.tr("登录已过期", "Session expired")).foregroundStyle(palette.amberText)
+                    case .needsSetup where !account.accountLabel.isEmpty: Text(account.accountLabel).foregroundStyle(palette.textSecondary)
+                    default: EmptyView() // The button says it.
+                    }
+                    Text(account.state == .expired ? model.t(.reloginAction) : signInLabel(account))
+                        .modifier(RowCapsule(minWidth: model.lang.isChinese ? 76 : 114))
+                }
+            }.rowButton()
+        }
+    }
+
+    private func checkText(_ account: PlatformAccountStatus) -> String {
+        switch account.check {
+        case .confirmed(let date):
+            let style = Date.FormatStyle(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened)
+                .locale(Locale(identifier: model.lang.isChinese ? "zh_CN" : "en_US"))
+            return model.tr("网站已确认登录 · \(date.formatted(style))", "Confirmed by the site · \(date.formatted(style))")
+        case .unconfirmed: return model.tr("这次没能向网站确认，显示的是上次的状态", "Could not confirm with the site. Showing the last known state")
+        case nil: return ""
         }
     }
 
@@ -171,9 +198,9 @@ struct SettingsView: View {
                 ForEach(VideoQuality.allCases) { Text(L10n.qualityLabel($0, lang: model.lang)).tag($0) }
             }.pickerStyle(.inline).labelsHidden()
         }
-        toggle("doc.on.clipboard", model.t(.settingsClipboardWatch), \.clipboardWatchEnabled)
-        toggle("bell", model.t(.settingsNotifications), \.notificationsEnabled)
-        toggle("speaker.wave.2", model.t(.settingsCompletionSound), \.completionSoundEnabled)
+        toggle("doc.on.clipboard", model.t(.settingsClipboardWatch), setting(\.clipboardWatchEnabled))
+        toggle("bell", model.t(.settingsNotifications), setting(\.notificationsEnabled))
+        toggle("speaker.wave.2", model.t(.settingsCompletionSound), setting(\.completionSoundEnabled))
     }
 
     private func pickerRow<Value: Hashable>(_ symbol: String, _ title: String, _ selection: Binding<Value>,
@@ -190,10 +217,7 @@ struct SettingsView: View {
                   [(.system, model.t(.langSystem)), (.zh, model.t(.langZh)), (.en, model.t(.langEn))])
         pickerRow("circle.lefthalf.filled", model.t(.settingsTheme), setting(\.theme),
                   [(.system, model.t(.themeSystem)), (.light, model.t(.themeLight)), (.dark, model.t(.themeDark))])
-        row("power", model.t(.settingsLaunchAtLogin)) {
-            Toggle(model.t(.settingsLaunchAtLogin), isOn: Binding(get: { model.state.settings.launchAtLogin }, set: model.setLaunchAtLogin))
-                .labelsHidden()
-        }
+        toggle("power", model.t(.settingsLaunchAtLogin), Binding(get: { model.state.settings.launchAtLogin }, set: model.setLaunchAtLogin))
         pickerRow("command", model.t(.settingsGlobalHotkey), Binding<HotkeyConfig?>(
             get: { model.state.settings.hotkeyEnabled ? model.state.settings.hotkey : nil },
             set: {
@@ -201,31 +225,23 @@ struct SettingsView: View {
                 if let hotkey = $0 { model.state.settings.hotkey = hotkey }
                 model.saveSettings()
             }), HotkeyConfig.presets.map { (Optional($0), $0.displayLabel) } + [(nil, model.tr("关闭", "Off"))])
-        row("network", model.t(.settingsProxy)) { field(model.tr("留空则跟随系统", "Empty follows the system"), \.proxyOverride) }
+        field("network", model.t(.settingsProxy), model.tr("留空则跟随系统", "Empty follows the system"), \.proxyOverride)
     }
 
     // MARK: - AI tools
 
     @ViewBuilder private var aiTools: some View {
-        let config = MCPToolCatalog.generateConfig(for: model.selectedMCPClient, binaryPath: model.effectiveMCPBinaryPath)
-        let path = MCPToolCatalog.configPathHint(for: model.selectedMCPClient)
-        pickerRow("app.connected.to.app.below.fill", model.tr("用在", "Use In"), $model.selectedMCPClient,
-                  MCPClientTarget.allCases.map { ($0, $0.rawValue) })
-        row("doc.text", model.tr("配置文件", "Config File")) {
-            Text(path).foregroundStyle(palette.textSecondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-        }
-        Text(config).font(.system(size: 12, design: .monospaced)).foregroundStyle(palette.textSecondary).textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-            .background(palette.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .padding(.vertical, 6)
-        HStack {
-            Button(model.tr(showsTools ? "收起工具列表" : "查看 \(MCPToolCatalog.tools.count) 个工具",
-                            showsTools ? "Hide Tools" : "Show \(MCPToolCatalog.tools.count) Tools")) { showsTools.toggle() }
-                .buttonStyle(RowButtonStyle())
-            Spacer()
-            Button(model.t(model.mcpCopiedFlash ? .mcpConfigCopied : .mcpCopyConfig)) { model.copyMCPConfig() }
-                .buttonStyle(PrimaryButtonStyle())
-        }.padding(.vertical, 4)
+        Button { model.copyAgentPrompt() } label: {
+            row("text.bubble", model.tr("发给你的 AI，它会自己装好", "Send this to your AI and it sets itself up")) {
+                Text(model.agentPromptCopied ? model.tr("已复制", "Copied") : model.tr("复制 Prompt", "Copy Prompt")).modifier(RowCapsule())
+            }
+        }.rowButton()
+        Button { showsTools.toggle() } label: {
+            row("hammer", model.tr("它能做什么", "What It Can Do")) {
+                Text(model.tr("\(MCPToolCatalog.tools.count) 个工具", "\(MCPToolCatalog.tools.count) tools")).foregroundStyle(palette.textSecondary)
+                Image(systemName: showsTools ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .semibold)).frame(width: 12)
+            }
+        }.rowButton()
         if showsTools {
             ForEach(MCPToolCatalog.tools) { tool in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -268,7 +284,7 @@ struct SettingsView: View {
                 Text(check.detail).foregroundStyle(palette.textSecondary).lineLimit(1).truncationMode(.middle)
             }.frame(minHeight: 30).help(check.detail)
         }
-        row("terminal", model.t(.settingsCLIPath)) { field(model.t(.settingsCLIPathPlaceholder), \.cliPathOverride) }
+        field("terminal", model.t(.settingsCLIPath), model.t(.settingsCLIPathPlaceholder), \.cliPathOverride)
         HStack(spacing: 8) {
             Button(model.t(.doctorBuildPanEngine)) { Task { await model.buildPanEngine() } }.buttonStyle(RowButtonStyle())
             Spacer()
@@ -285,16 +301,17 @@ struct SettingsView: View {
             Button(model.t(.settingsReopenWelcome)) { model.reopenOnboarding() }.buttonStyle(RowButtonStyle())
         }.padding(.vertical, 6)
         ForEach(HelpCatalog.search(model.helpSearchQuery, lang: model.lang)) { topic in
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(topic.title(lang: model.lang))
-                    Text(topic.summary(lang: model.lang)).font(.system(size: 12)).foregroundStyle(palette.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Button(model.t(.diagnosisCopyCommand)) { model.copyToClipboard(topic.commandExample) }.buttonStyle(RowButtonStyle())
-                    .help(topic.commandExample)
-            }.padding(.vertical, 7)
+            Button { model.copyToClipboard(topic.commandExample) } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(topic.title(lang: model.lang))
+                        Text(topic.summary(lang: model.lang)).font(.system(size: 12)).foregroundStyle(palette.textSecondary)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Text(model.t(.diagnosisCopyCommand)).modifier(RowCapsule())
+                }.padding(.vertical, 7)
+            }.rowButton().help(topic.commandExample)
         }
     }
 }

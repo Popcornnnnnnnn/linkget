@@ -68,20 +68,20 @@ extension View {
 
 extension LinkGetPalette {
     /// Keeps text readable when a light panel sits over a dark window, or the other way round.
-    var glassBase: Color { isDark ? .black.opacity(0.42) : .white.opacity(0.5) }
+    var glassBase: Color { isDark ? .black.opacity(0.42) : .white.opacity(0.7) }
 
     /// Opaque fills would look like cut-outs on glass, so every surface becomes a tint.
     var onGlass: LinkGetPalette {
         var glass = self
         let ink = isDark ? Color.white : Color.black
         glass.canvas = .clear
-        glass.surface = isDark ? .white.opacity(0.09) : .white.opacity(0.72)
+        glass.surface = isDark ? .white.opacity(0.09) : .white.opacity(0.1)
         glass.elevated = ink.opacity(0.065)
         glass.hover = ink.opacity(0.1)
         glass.secondaryControlFill = ink.opacity(0.07)
         glass.secondaryControlBorder = .clear
-        glass.textSecondary = ink.opacity(isDark ? 0.66 : 0.62)
-        glass.textTertiary = ink.opacity(isDark ? 0.58 : 0.56)
+        glass.textSecondary = ink.opacity(0.7)
+        glass.textTertiary = ink.opacity(isDark ? 0.6 : 0.62)
         return glass
     }
 }
@@ -122,7 +122,7 @@ struct GlassIconButton: View {
 
     var body: some View {
         Button(action: action) { GlassIcon(symbol: symbol, size: size, showsDot: showsDot) }
-            .buttonStyle(.plain)
+            .shapedButton(Circle())
             .help(label)
             .accessibilityLabel(label)
     }
@@ -139,7 +139,6 @@ struct GlassIcon: View {
             .font(.system(size: size * 0.42, weight: .medium))
             .foregroundStyle(palette.textPrimary)
             .frame(width: size, height: size)
-            .contentShape(Circle())
             .raised(size / 2, interactive: true)
             .overlay(alignment: .topTrailing) {
                 if showsDot { Circle().fill(palette.amber).frame(width: 8, height: 8) }

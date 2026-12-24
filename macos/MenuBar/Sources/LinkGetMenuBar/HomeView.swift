@@ -47,7 +47,7 @@ struct HomeView: View {
                         }
                         if model.inboxPicker == nil { library(sections, columns: columns) }
                     }
-                    .padding(.top, 10).padding(.bottom, 20)
+                    .padding(.top, 10).padding(.bottom, 20).padding(.horizontal, 14)
                     .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
                     .background {
                         Color.clear.contentShape(Rectangle()).onTapGesture {
@@ -58,6 +58,7 @@ struct HomeView: View {
                 }
                 .scrollIndicators(.never)
                 .mask { ScrollEdgeFade() }
+                .padding(.horizontal, -14) // Room for the shadows of the cards.
                 .mediaKeys(model: model, sections: sections.map { $0.items.map(\.id) },
                            selection: $model.selectedHistoryID,
                            columns: columns, path: model.selectedHistoryEntry?.outputPath, preview: $preview, scroll: scroll)
@@ -102,9 +103,8 @@ struct HomeView: View {
                     filterMenu
                     Button { model.libraryGridMode.toggle() } label: {
                         Image(systemName: model.libraryGridMode ? "list.bullet" : "square.grid.2x2").font(.system(size: 13))
-                            .frame(width: 22, height: 22).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .iconButton(layout: 22)
                     .help(model.t(model.libraryGridMode ? .libraryViewList : .libraryViewGrid))
                     .accessibilityLabel(model.t(model.libraryGridMode ? .libraryViewList : .libraryViewGrid))
                 }.foregroundStyle(palette.textSecondary).padding(.horizontal, 6)
@@ -148,9 +148,9 @@ struct HomeView: View {
             HStack(spacing: 5) {
                 Text(filter.isEmpty ? model.tr("全部来源", "All Sources") : site(filter)).font(.system(size: 13)).lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
-            }.frame(height: 22).contentShape(Rectangle())
+            }.frame(height: 26).menuArea(outset: 9)
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .fixedSize().menuButton(model.tr("筛选和排序", "Filter and Sort"), value: filter.isEmpty ? "" : site(filter), shape: Capsule(), outset: 9)
     }
 
     private func site(_ name: String) -> String { LinkDetector.localizedSiteName(name, lang: model.lang) }
@@ -187,13 +187,16 @@ struct HomeView: View {
         .foregroundStyle(palette.textPrimary)
         .padding(grid ? 0 : 7)
         .background(selected && !grid ? palette.elevated : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(grid ? 4 : 0)
         .contentShape(Rectangle())
+        .feedback(RoundedRectangle(cornerRadius: grid ? 18 : 12, style: .continuous))
         .help(item.title)
         .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil); model.selectedHistoryID = item.id }
         .simultaneousGesture(TapGesture(count: 2).onEnded { open(item) })
         .accessibilityElement(children: .combine).accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { model.selectedHistoryID = item.id }
         .modifier(FileActions(model: model, path: item.outputPath, original: item.url, preview: $preview, inPhotos: item.isInPhotos))
+        .padding(grid ? -4 : 0)
     }
 
     private func open(_ item: HistoryEntry) {

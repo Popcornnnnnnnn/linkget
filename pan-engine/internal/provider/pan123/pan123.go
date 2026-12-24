@@ -23,7 +23,7 @@ import (
 
 const (
 	ProviderName     = "123pan"
-	DefaultBaseURL   = "https://www.123pan.com"
+	DefaultBaseURL   = "https://yun.123pan.com" // www.123pan.com answers API paths with its home page
 	DefaultLoginURL  = "https://login.123pan.com"
 	DefaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 	maxJSONResponse  = 8 << 20
@@ -94,6 +94,11 @@ type StageResult struct {
 	Receipt    staging.StagingReceipt `json:"receipt"`
 	Note       string                 `json:"note"`
 }
+
+// codeNotSignedIn is the body code 123Pan uses next to 401 for a missing or rejected token.
+const codeNotSignedIn = 20101
+
+func isAuthCode(code int) bool { return code == 401 || code == codeNotSignedIn }
 
 // QRStatus represents 123Pan QR login poll status.
 type QRStatus string
@@ -367,7 +372,7 @@ func (p *Provider) GetShareInfo(ctx context.Context, shareKey, passcode string) 
 		return ShareSession{}, ErrShareExpired
 	case 5104:
 		return ShareSession{}, ErrPasscodeInvalid
-	case 401:
+	case 401, codeNotSignedIn:
 		return ShareSession{}, ErrAuthRequired
 	case 429:
 		return ShareSession{}, ErrRateLimited
@@ -553,7 +558,7 @@ func (p *Provider) ResolveDirectDownload(ctx context.Context, sess ShareSession,
 		return DownloadSpec{}, ErrSharerTrafficExhausted
 	case 5103, 5113:
 		return DownloadSpec{}, ErrShareExpired
-	case 401:
+	case 401, codeNotSignedIn:
 		return DownloadSpec{}, ErrAuthRequired
 	case 429:
 		return DownloadSpec{}, ErrRateLimited
@@ -656,7 +661,7 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 		return StageResult{}, err
 	}
 	if resp.Code != 0 {
-		if resp.Code == 401 {
+		if isAuthCode(resp.Code) {
 			return StageResult{}, ErrAuthRequired
 		}
 		if resp.Code == 5103 || resp.Code == 5113 {
@@ -940,7 +945,7 @@ func (p *Provider) CheckAccount(ctx context.Context) (AccountInfo, error) {
 	if err := p.doJSON(ctx, http.MethodGet, endpoint, nil, &resp); err != nil {
 		return AccountInfo{}, err
 	}
-	if resp.Code == 401 {
+	if isAuthCode(resp.Code) {
 		return AccountInfo{}, ErrAuthRequired
 	}
 	if resp.Code != 0 {

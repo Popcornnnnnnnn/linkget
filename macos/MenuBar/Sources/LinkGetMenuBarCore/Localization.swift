@@ -162,7 +162,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case accountsSubtitle
     case accountConnected
     case accountExpired
-    case accountNeedsSetup
     case accountRefreshAll
     case weixinZeroF12Action
     case qrLoginAction
@@ -183,8 +182,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case gdriveWizardScopeNote
 
     // MCP Hub (U19)
-    case mcpCopyConfig
-    case mcpConfigCopied
     case mcpGroupMedia
     case mcpGroupArticles
     case mcpGroupAIRead
@@ -459,7 +456,6 @@ public enum L10n {
         .accountsSubtitle: "平台登录与云端备份",
         .accountConnected: "已连接",
         .accountExpired: "登录已过期",
-        .accountNeedsSetup: "待配置",
         .accountRefreshAll: "刷新状态",
         .weixinZeroF12Action: "微信扫码登录",
         .qrLoginAction: "扫码登录",
@@ -478,15 +474,13 @@ public enum L10n {
         .gdriveWizardSelectFile: "或点击选择 JSON 文件",
         .gdriveWizardInvalidBadge: "JSON 格式不合法（缺少客户端凭据）",
         .gdriveWizardScopeNote: "仅限 LinkGet 专属目录，最小权限授权",
-        .mcpCopyConfig: "复制配置",
-        .mcpConfigCopied: "已复制配置",
         .mcpGroupMedia: "音视频与嗅探",
         .mcpGroupArticles: "文章与评论",
         .mcpGroupAIRead: "AI 内容阅读",
         .mcpGroupCloud: "网盘与磁力",
         .mcpGroupDiagnostics: "体检与排障",
 
-        .settingsLanguage: "界面语言",
+        .settingsLanguage: "语言 / Language",
         .langSystem: "跟随系统",
         .langZh: "简体中文",
         .langEn: "English",
@@ -678,7 +672,6 @@ public enum L10n {
         .accountsSubtitle: "Platform sign-ins & cloud backup",
         .accountConnected: "Connected",
         .accountExpired: "Expired",
-        .accountNeedsSetup: "Setup Needed",
         .accountRefreshAll: "Refresh",
         .weixinZeroF12Action: "WeChat QR",
         .qrLoginAction: "QR Sign-In",
@@ -697,15 +690,13 @@ public enum L10n {
         .gdriveWizardSelectFile: "Or choose JSON file",
         .gdriveWizardInvalidBadge: "Invalid JSON (missing client credentials)",
         .gdriveWizardScopeNote: "Minimal permission: dedicated LinkGet folder only",
-        .mcpCopyConfig: "Copy Configuration",
-        .mcpConfigCopied: "Copied",
         .mcpGroupMedia: "Media & Sniffing",
         .mcpGroupArticles: "Articles & Comments",
         .mcpGroupAIRead: "AI Content Reading",
         .mcpGroupCloud: "Cloud & Magnet",
         .mcpGroupDiagnostics: "Diagnostics & Setup",
 
-        .settingsLanguage: "Language",
+        .settingsLanguage: "Language / 语言",
         .langSystem: "System",
         .langZh: "简体中文",
         .langEn: "English",

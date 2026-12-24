@@ -358,6 +358,7 @@ class SecretStore:
         self.key_provider = key_provider or MacOSKeychainProvider()
         self.force_stdlib_crypto = force_stdlib_crypto
         self._cached_key: bytes | None = None
+        self._key_error: KeychainError | None = None
 
     def _ensure_root(self) -> Path:
         if self.root_dir.is_symlink():
@@ -378,7 +379,14 @@ class SecretStore:
 
     def _get_key(self) -> bytes:
         if self._cached_key is None:
-            self._cached_key = _validate_master_key(self.key_provider.get_or_create_key())
+            if self._key_error is not None:
+                raise self._key_error
+            try:
+                self._cached_key = _validate_master_key(self.key_provider.get_or_create_key())
+            except KeychainError as error:
+                # A denied Keychain request must not come back for every secret.
+                self._key_error = error
+                raise
         return self._cached_key
 
     def save_secret(self, name: str, data: bytes) -> Path:

@@ -177,8 +177,7 @@ final class AppModel: ObservableObject {
     @Published var authActivityBanner: String? = nil
 
     // U19 MCP
-    @Published var selectedMCPClient: MCPClientTarget = .claudeDesktop
-    @Published var mcpCopiedFlash: Bool = false
+    @Published var agentPromptCopied = false
 
     // U09, U10, U17 Settings, Doctor, Help
     @Published var doctorStatus: DoctorStatus?
@@ -240,14 +239,6 @@ final class AppModel: ObservableObject {
         async let acc: Void = refreshAccountsStatus()
         async let hist: Void = refreshHistory()
         _ = await (doc, acc, hist)
-    }
-
-    /// Single source of truth for MCP preview snippet AND Copy Configuration clipboard output.
-    var effectiveMCPBinaryPath: String {
-        if let path = resolvedCLIPath, !path.isEmpty {
-            return path
-        }
-        return "linkget"
     }
 
     private func invalidateCloudAndTorrentResults() {
@@ -1321,6 +1312,8 @@ final class AppModel: ObservableObject {
                         if accounts[idx].accountLabel == "登录态已失效，请重新登录" || accounts[idx].accountLabel == "Session expired · Re-sign in" {
                             accounts[idx].accountLabel = ""
                         }
+                        if !snap.accountLabel.isEmpty { accounts[idx].accountLabel = snap.accountLabel }
+                        if let verified = snap.verified { accounts[idx].check = verified ? .confirmed(Date()) : .unconfirmed }
                     } else if snap.state == "expired" || snap.state == "invalid" {
                         accounts[idx].state = .expired
                         accounts[idx].accountLabel = lang.isChinese ? "登录态已失效，请重新登录" : "Session expired · Re-sign in"
@@ -1346,21 +1339,26 @@ final class AppModel: ObservableObject {
         }
         isBusy = true
         authActivityBanner = lang.isChinese
-            ? "正在打开腾讯元宝登录窗口：请用微信扫码，登录成功后 LinkGet 会自动捕获并关闭浏览器…"
-            : "Opening Tencent Yuanbao sign-in window: scan with WeChat and LinkGet will auto-capture and close it…"
+            ? "请在打开的窗口里用微信扫码。没看到二维码就点右上角「登录」，登录成功后窗口会自动关闭…"
+            : "Scan the QR code with WeChat in the window that opens. No QR code? Click Log In at the top right. The window closes on its own after you sign in…"
         defer {
             isBusy = false
             authActivityBanner = nil
         }
         do {
             let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildWeixinBrowserLoginArguments())
-            if result.exitCode == 0 {
-                updateAccount(key: "weixin", state: .connected, label: lang.isChinese ? "视频号 · 已授权" : "WeChat · Active")
+            await refreshAccountsStatus()
+            switch JSONParsers.browserSignInOutcome(result.stdout, exitCode: result.exitCode) {
+            case .connected:
+                updateAccount(key: "weixin", state: .connected)
                 statusBanner = t(.accountConnected)
-                await refreshAccountsStatus()
                 retryPendingAuthTaskIfAny()
-            } else {
-                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: result.stderr, url: "https://yuanbao.tencent.com", lang: lang)
+            case .notCompleted:
+                statusBanner = lang.isChinese ? "没有完成微信扫码，视频号未登录" : "Not signed in: the WeChat scan was not completed"
+            case .unconfirmed:
+                statusBanner = lang.isChinese ? "暂时无法确认登录状态，请检查网络后重试" : "Could not confirm the sign-in. Check your network and try again"
+            case .failed(let message):
+                activeDiagnosis = ErrorDiagnoser.diagnose(rawError: message.isEmpty ? result.stderr : message, url: "https://yuanbao.tencent.com", lang: lang)
             }
         } catch {
             statusBanner = LinkDetector.redactSensitive(error.localizedDescription)
@@ -1909,6 +1907,7 @@ final class AppModel: ObservableObject {
     func updateAccount(key: String, state newState: AccountConnectionState, label: String = "") {
         if let idx = accounts.firstIndex(where: { $0.key == key }) {
             accounts[idx].state = newState
+            accounts[idx].check = newState == .connected ? .confirmed(Date()) : nil
             if !label.isEmpty {
                 accounts[idx].accountLabel = label
             }
@@ -1979,16 +1978,12 @@ final class AppModel: ObservableObject {
         statusBanner = t(.copiedToast)
     }
 
-    func copyMCPConfig() {
-        let snippet = MCPToolCatalog.generateConfig(
-            for: selectedMCPClient,
-            binaryPath: effectiveMCPBinaryPath
-        )
-        copyToClipboard(snippet)
-        mcpCopiedFlash = true
+    func copyAgentPrompt() {
+        copyToClipboard(MCPToolCatalog.setupPrompt(binaryPath: resolvedCLIPath ?? "linkget", lang: lang))
+        agentPromptCopied = true
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            self?.mcpCopiedFlash = false
+            self?.agentPromptCopied = false
         }
     }
 

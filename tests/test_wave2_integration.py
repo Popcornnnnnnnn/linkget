@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 from subprocess import CompletedProcess
 import tempfile
@@ -1299,12 +1300,229 @@ class Wave2IntegrationTests(unittest.TestCase):
             self.assertEqual(status_fresh["platforms"]["baidu"]["state"], "saved")
 
             # `--verify` marks expired when live check reports expired
-            with patch.object(commands_wave2, "_verify_pan_provider_live", return_value=(True, "")):
+            with patch.object(commands_wave2, "_verify_pan_provider_live", return_value=(True, "", False)):
                 code, out, err = self.run_cli("auth", "status", "--verify", "--json")
             self.assertEqual(code, 0, out + err)
             verified = json.loads(out)
             self.assertFalse(verified["platforms"]["baidu"]["ready"])
             self.assertEqual(verified["platforms"]["baidu"]["state"], "expired")
+
+    def _state(self, platform, **kwargs):
+        item = commands_wave2.collect_auth_status(**kwargs)["platforms"][platform]
+        return item["ready"], item["state"]
+
+    def test_verify_downgrades_a_saved_guest_session_until_the_next_sign_in(self):
+        name = commands_wave2.onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME
+        channels = commands_wave2.onboarding_guide.weixin_channels
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        with patch.object(secure_store, "SecretStore", return_value=store), \
+                patch.object(channels, "check_yuanbao_account") as check:
+            store.save_secret(name, b'{"hy_token": "guest"}')
+            self.assertEqual(self._state("weixin"), (True, "saved"))
+            check.assert_not_called()
+
+            for answer, expected in (("unverified", (True, "saved")), ("guest", (False, "missing")),
+                                     ("unverified", (False, "missing")), ("invalid", (False, "expired")),
+                                     ("valid", (True, "saved")), ("guest", (False, "missing"))):
+                with self.subTest(answer=answer):
+                    check.return_value = answer
+                    self.assertEqual(self._state("weixin", verify=True), expected)
+                    self.assertEqual(self._state("weixin"), expected)
+            self.assertFalse(commands_wave2.onboarding_guide.detect_environment(
+                secret_store=store, env={}, pan_binary_path=self.root / "none")["accounts"]["weixin"]["ready"])
+
+            store.save_secret(name, b'{"hy_token": "member"}')
+            self.assertEqual(self._state("weixin"), (True, "saved"))
+
+    def test_a_rejected_channels_download_marks_the_saved_session(self):
+        name = commands_wave2.onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME
+        channels = commands_wave2.onboarding_guide.weixin_channels
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        store.save_secret(name, b'{"hy_token": "old"}')
+        with patch.object(secure_store, "SecretStore", return_value=store), \
+                patch.object(channels, "extract_channels_feed", side_effect=channels.ChannelsAuthRequiredError("no")), \
+                patch.object(channels, "check_yuanbao_account", return_value="invalid"):
+            with self.assertRaises(channels.ChannelsAuthRequiredError):
+                cli._download_weixin_channels("https://weixin.qq.com/sph/abcd", self.root, None)
+            self.assertEqual(self._state("weixin"), (False, "expired"))
+
+    def test_verify_checks_cookie_sites_and_google_drive(self):
+        cookies = accounts.path_for("bilibili.com")
+        cookies.parent.mkdir(parents=True)
+        cookies.write_text("# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tx\n")
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        with patch.object(secure_store, "SecretStore", return_value=store), \
+                patch.object(accounts, "check_session", return_value=accounts.Session("invalid", "Session rejected")):
+            self.assertEqual(self._state("bilibili"), (True, "saved"))
+            self._state("bilibili", verify=True)
+            self.assertEqual(self._state("bilibili"), (False, "expired"))
+
+    def test_verify_says_which_accounts_the_site_confirmed(self):
+        cookies = accounts.path_for("bilibili.com")
+        cookies.parent.mkdir(parents=True)
+        cookies.write_text("# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tx\n")
+        with patch.object(accounts, "check_session") as check:
+            item = commands_wave2.collect_auth_status()["platforms"]["bilibili"]
+            self.assertNotIn("verified", item)
+            for answer, verified, label in ((accounts.Session("valid", "Valid", "Reader"), True, "Reader"),
+                                            (accounts.Session("unverified", "Network check failed"), False, None)):
+                check.return_value = answer
+                item = commands_wave2.collect_auth_status(verify=True)["platforms"]["bilibili"]
+                self.assertEqual((item["ready"], item["verified"], item.get("account_label")), (True, verified, label))
+            check.return_value = accounts.Session("invalid", "Session rejected")
+            self.assertNotIn("verified", commands_wave2.collect_auth_status(verify=True)["platforms"]["bilibili"])
+
+    def test_verify_asks_google_even_for_an_unexpired_token_and_saves_nothing(self):
+        token = commands_wave2._gdrive_token_path()
+        token.parent.mkdir(parents=True)
+        token.write_text('{"access_token": "a", "refresh_token": "r", "expires_at": 4102444800}')
+        client = self.root / "client.json"
+        client.write_text(json.dumps({"installed": {
+            "client_id": "cid", "client_secret": "cs", "token_uri": "https://oauth2.googleapis.com/token",
+            "auth_uri": "https://accounts.google.com/o/oauth2/v2/auth", "redirect_uris": ["http://127.0.0.1"]}}))
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        saved = token.read_bytes()
+        with patch.object(secure_store, "SecretStore", return_value=store), \
+                patch.object(gdrive_backup, "refresh_access_token") as google:
+            # A missing client file is a local problem, not a rejected sign-in.
+            self.assertEqual(self._state("gdrive", verify=True), (True, "saved"))
+            google.assert_not_called()
+            accounts.set_preferences(gdrive_client_secret=str(client))
+            for answer, expected in ((gdrive_backup.GDriveAuthError("offline"), (True, "saved")),
+                                     (gdrive_backup.GDriveSignInRequired("revoked"), (False, "expired")),
+                                     (None, (True, "saved"))):
+                google.side_effect = answer
+                self.assertEqual(self._state("gdrive", verify=True), expected)
+                self.assertEqual(self._state("gdrive"), expected)
+            self.assertEqual(google.call_count, 3)
+        self.assertEqual(token.read_bytes(), saved)
+        self.assertEqual(store.list_secrets(), [])
+
+    def test_verify_checks_the_environment_session_a_download_would_use(self):
+        channels = commands_wave2.onboarding_guide.weixin_channels
+        with patch.dict("os.environ", {"LINKGET_YUANBAO_HY_TOKEN": "env-token"}), \
+                patch.object(channels, "check_yuanbao_account", return_value="guest") as check:
+            self.assertEqual(self._state("weixin"), (True, "saved"))
+            self.assertEqual(self._state("weixin", verify=True), (False, "missing"))
+            check.assert_called_once_with({"hy_token": "env-token"})
+
+    def test_a_late_answer_about_an_earlier_session_is_ignored(self):
+        path = self.root / "x.com.txt"
+        path.write_text("old")
+        earlier = path.stat().st_mtime_ns
+        path.write_text("new")
+        os.utime(path, ns=(earlier + 10, earlier + 10))
+        accounts.record_check(path, earlier, "expired")
+        self.assertIsNone(accounts.rejected_state(path))
+        accounts.record_check(path, earlier + 10, "expired")
+        accounts.record_check(path, earlier, None)
+        self.assertEqual(accounts.rejected_state(path), "expired")
+
+    def test_signing_in_or_out_during_a_check_wins(self):
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        name = commands_wave2.onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME
+        channels = commands_wave2.onboarding_guide.weixin_channels
+        with patch.object(secure_store, "SecretStore", return_value=store):
+            commands_pan._save_provider_creds("pan123", {"access_token": "new"})
+            self.assertFalse(commands_pan._mark_provider_session_expired("pan123", "late", checked={"access_token": "old"}))
+            self.assertEqual(self._state("pan123"), (True, "saved"))
+            self.assertTrue(commands_pan._mark_provider_session_expired("pan123", "now", checked={"access_token": "new"}))
+            self.assertEqual(self._state("pan123"), (False, "expired"))
+
+            store.save_secret(name, b'{"hy_token": "member"}')
+            def sign_out(_cookies):
+                store.delete_secret(name)
+                return "valid"
+            with patch.object(channels, "check_yuanbao_account", side_effect=sign_out):
+                self.assertEqual(self._state("weixin", verify=True), (False, "missing"))
+
+            store.save_secret("weibo_cookies", b"x")
+            commands_wave2.logout_auth_platform("weibo")
+            self.assertEqual(self._state("weibo"), (False, "missing"))
+
+    def test_setup_reports_the_copy_that_downloads_use(self):
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        plain = accounts.path_for("bilibili.com")
+        plain.parent.mkdir(parents=True)
+        plain.write_text("x")
+        def ready():
+            return commands_wave2.onboarding_guide.detect_environment(
+                secret_store=store, env={}, pan_binary_path=self.root / "none")["accounts"]["bilibili"]["ready"]
+        self.assertTrue(ready())
+        secret = store.save_secret("bilibili.com", b"x")
+        self.assertTrue(ready())
+        accounts.record_check(secret, secret.stat().st_mtime_ns, "expired")
+        self.assertFalse(ready())
+
+    def test_a_denied_keychain_is_asked_once(self):
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        for name in ("pan_baidu", "pan_quark", "weixin_yuanbao_hy_token", "bilibili.com"):
+            store.save_secret(name, b"{}")
+
+        class Denied:
+            calls = 0
+
+            def get_or_create_key(self):
+                self.calls += 1
+                raise secure_store.KeychainError("denied")
+
+        denied = Denied()
+        locked = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=denied)
+        with patch.object(secure_store, "SecretStore", return_value=locked):
+            commands_wave2.collect_auth_status(verify=True)
+        self.assertEqual(denied.calls, 1)
+
+    def _site_login(self, answers, ticks=20):
+        class Session:
+            browser, cdp_port, closed = "chrome", 9222, False
+
+            def is_running(self):
+                nonlocal ticks
+                ticks -= 1
+                return ticks > 0
+
+            def close(self):
+                self.closed = True
+
+        visits = iter(range(100))
+        def read(port, domains, timeout):
+            return [isolated_browser.BrowserCookie("SUB", f"v{next(visits)}", ".weibo.com")]
+
+        session = Session()
+        with patch.object(isolated_browser, "launch_login_window", return_value=session) as launch, \
+                patch.object(isolated_browser, "read_cookies_from_cdp_port", side_effect=read), \
+                patch.object(isolated_browser, "has_open_page", return_value=None), \
+                patch.object(isolated_browser.wait_for_account, "__kwdefaults__",
+                             {**isolated_browser.wait_for_account.__kwdefaults__, "sleep": lambda _s: None}), \
+                patch.object(accounts, "check_session", side_effect=[accounts.Session(a, "") for a in answers]):
+            code, out, err = self.run_cli("auth", "weibo", "--browser-login", "--json")
+        launch.assert_called_once_with(commands_wave2.LOGIN_URLS["weibo.com"], browser="auto")
+        self.assertTrue(session.closed, err)
+        return code, json.loads(out)
+
+    def test_browser_login_reports_a_visitor_cookie_as_not_signed_in(self):
+        code, payload = self._site_login(["invalid", "invalid", "unverified"], ticks=4)
+        self.assertEqual((code, payload["ok"], payload["saved"]), (1, False, False))
+        self.assertEqual(payload["account_state"], "unverified")
+        self.assertFalse(accounts.path_for("weibo.com").exists())
+
+    def test_browser_login_replaces_an_encrypted_session_and_unblocks_the_site(self):
+        store = secure_store.SecretStore(commands_wave2.secure_store_root(), key_provider=secure_store.MemoryKeyProvider())
+        for name in ("weibo.com", "weibo"):
+            store.save_secret(name, b"old")
+        accounts.set_preferences(blocked=["weibo.com", "x.com"])
+        with patch.object(secure_store, "SecretStore", return_value=store):
+            code, _ = self._site_login(["valid"])
+            self.assertEqual(self._state("weibo"), (True, "saved"))
+        self.assertEqual(code, 0)
+        self.assertEqual(store.list_secrets(), ["weibo.com"])
+        self.assertIn(b"v0", store.load_secret("weibo.com"))
+        self.assertEqual(accounts.preferences()["blocked"], ["x.com"])
+
+    def test_browser_login_saves_once_the_site_confirms_the_account(self):
+        code, payload = self._site_login(["invalid", "valid"])
+        self.assertEqual((code, payload["ok"], payload["saved"]), (0, True, True))
+        self.assertIn("v1", accounts.path_for("weibo.com").read_text())
 
 
 if __name__ == "__main__":

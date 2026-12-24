@@ -17,7 +17,9 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
-        NSApplication.shared.mainMenu = MainMenu.make(lang: model.lang)
+        model.$state.map { $0.settings.language.resolved() }.removeDuplicates()
+            .sink { NSApplication.shared.mainMenu = MainMenu.make(lang: $0) }
+            .store(in: &cancellables)
 
         let controller = WorkspaceWindowController(model: model)
         self.workspaceController = controller

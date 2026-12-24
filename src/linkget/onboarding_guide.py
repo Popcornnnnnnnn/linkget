@@ -947,6 +947,7 @@ class WeixinYuanbaoLoginResult:
     diagnosis: dict[str, Any] | None = None
     has_hy_user: bool = False
     has_hy_source: bool = False
+    account_state: str = "missing"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -958,6 +959,7 @@ class WeixinYuanbaoLoginResult:
             "has_hy_token": self.has_hy_token,
             "has_hy_user": self.has_hy_user,
             "has_hy_source": self.has_hy_source,
+            "account_state": self.account_state,
             "message": self.message,
             "diagnosis": self.diagnosis,
         }
@@ -1006,6 +1008,53 @@ def _extract_yuanbao_cookie_bundle(
         "cookies": cookie_map,
         "cookie_header": cookie_header,
     }
+
+
+def _yuanbao_account_state(
+    bundle: Mapping[str, Any],
+    account_check_fn: Callable[[Mapping[str, Any]], str] | None,
+) -> str:
+    if not bundle["hy_token"]:
+        return "missing"
+    return (account_check_fn or weixin_channels.check_yuanbao_account)(bundle["cookies"])
+
+
+def _yuanbao_not_signed_in(
+    bundle: Mapping[str, Any],
+    account: str,
+    *,
+    cookies: Sequence[isolated_browser.BrowserCookie],
+    browser_name: str,
+    secret_name: str,
+    chosen: str,
+) -> WeixinYuanbaoLoginResult:
+    """Nothing was saved: explain whether the scan is missing or could not be confirmed."""
+    if account == "unverified":
+        message = (
+            "暂时无法向腾讯元宝确认登录状态，没有保存。请检查网络后重试。"
+            if chosen == "zh"
+            else "Could not confirm the sign-in with Tencent Yuanbao, so nothing was saved. Check the network and try again."
+        )
+    else:
+        message = (
+            "没有完成微信扫码，视频号仍未登录。请运行 `linkget setup weixin`，扫码成功后窗口会自动关闭。"
+            if chosen == "zh"
+            else "The WeChat QR sign-in was not completed, so WeChat Channels is still signed out. Run `linkget setup weixin`; the window closes on its own after the scan."
+        )
+    diagnosis = explain_error_for_human("weixin_hy_token_missing", url=YUANBAO_LOGIN_URL, lang=chosen)
+    return WeixinYuanbaoLoginResult(
+        ok=False,
+        browser=browser_name,
+        secret_name=secret_name,
+        stored_path=None,
+        cookie_count=len(cookies),
+        has_hy_token=bool(bundle["hy_token"]),
+        message=message,
+        diagnosis=diagnosis.to_dict(),
+        has_hy_user=bool(bundle["hy_user"]),
+        has_hy_source=bool(bundle["hy_source"]),
+        account_state=account,
+    )
 
 
 def _save_yuanbao_bundle(
@@ -1064,6 +1113,7 @@ def _save_yuanbao_bundle(
         diagnosis=None,
         has_hy_user=bool(hy_user),
         has_hy_source=bool(hy_source),
+        account_state="valid",
     )
 
 
@@ -1078,6 +1128,7 @@ def import_weixin_yuanbao_from_profile(
     domains: Sequence[str] = ("yuanbao.tencent.com",),
     lang: str = "zh",
     read_cookies_fn: Callable[..., list[isolated_browser.BrowserCookie]] | None = None,
+    account_check_fn: Callable[[Mapping[str, Any]], str] | None = None,
     on_status: Callable[[str], None] | None = None,
 ) -> WeixinYuanbaoLoginResult:
     """Import and encrypt existing Yuanbao cookies from the isolated browser profile without opening a window."""
@@ -1092,24 +1143,10 @@ def import_weixin_yuanbao_from_profile(
     )
     cookies = isolated_browser.filter_cookies_by_domains(raw_cookies, tuple(domains))
     bundle = _extract_yuanbao_cookie_bundle(cookies)
-    if not bundle["hy_token"]:
-        diag = explain_error_for_human("weixin_hy_token_missing", url=YUANBAO_LOGIN_URL, lang=chosen)
-        msg = (
-            "隔离浏览器配置中尚未找到腾讯元宝登录态（hy_token），请运行 `linkget setup weixin` 扫码登录。"
-            if chosen == "zh"
-            else "No Tencent Yuanbao session (hy_token) found in the isolated browser profile. Run `linkget setup weixin` to sign in."
-        )
-        return WeixinYuanbaoLoginResult(
-            ok=False,
-            browser=browser,
-            secret_name=secret_name,
-            stored_path=None,
-            cookie_count=len(cookies),
-            has_hy_token=False,
-            message=msg,
-            diagnosis=diag.to_dict(),
-            has_hy_user=bool(bundle["hy_user"]),
-            has_hy_source=bool(bundle["hy_source"]),
+    account = _yuanbao_account_state(bundle, account_check_fn)
+    if account != "valid":
+        return _yuanbao_not_signed_in(
+            bundle, account, cookies=cookies, browser_name=browser, secret_name=secret_name, chosen=chosen,
         )
     return _save_yuanbao_bundle(
         bundle,
@@ -1144,26 +1181,25 @@ def login_weixin_yuanbao_browser(
     live_read_cookies_fn: Callable[..., list[isolated_browser.BrowserCookie]] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
     monotonic_fn: Callable[[], float] | None = None,
+    account_check_fn: Callable[[Mapping[str, Any]], str] | None = None,
     on_status: Callable[[str], None] | None = None,
 ) -> WeixinYuanbaoLoginResult:
-    """Open an isolated Yuanbao browser window, poll live CDP cookies, save encrypted bundle, and auto-close.
+    """Open an isolated Yuanbao window and save the session once Yuanbao confirms the account.
 
-    Zero F12 required: polls the running isolated browser over loopback CDP every ~1.2s so
-    login succeeds and closes Chrome cleanly on macOS even if the user never presses Cmd+Q.
+    Polls the running browser over loopback CDP, so nobody has to copy cookies or quit
+    the browser. A guest identity is never saved.
     """
     chosen = normalize_lang(lang)
     launcher = launch_fn or isolated_browser.launch_login_window
     cookie_reader = read_cookies_fn or isolated_browser.read_cookies_via_cdp
-    sleeper = sleep_fn or time.sleep
-    clock = monotonic_fn or time.monotonic
 
     def _notify(zh_msg: str, en_msg: str) -> None:
         if on_status is not None:
             on_status(en_msg if chosen == "en" else zh_msg)
 
     _notify(
-        "正在打开腾讯元宝隔离登录窗口，请用微信扫码登录；检测到登录态后将自动加密保存并关闭窗口...",
-        "Opening isolated Tencent Yuanbao window — scan the WeChat QR code; LinkGet will save and close it automatically...",
+        "正在打开腾讯元宝隔离登录窗口，请用微信扫码登录；没看到二维码就点右上角「登录」。确认登录后会自动加密保存并关闭窗口...",
+        "Opening isolated Tencent Yuanbao window — scan the WeChat QR code, or click Log In at the top right if you do not see one. LinkGet saves and closes the window after the sign-in...",
     )
     session = launcher(
         login_url,
@@ -1172,91 +1208,44 @@ def login_weixin_yuanbao_browser(
     )
     browser_name = getattr(session, "browser", browser)
     cdp_port = getattr(session, "cdp_port", None)
-    live_cookies: list[isolated_browser.BrowserCookie] = []
-    live_bundle: dict[str, Any] | None = None
-    token_only_polls = 0
+    cookies: list[isolated_browser.BrowserCookie] = []
+    account = "missing"
 
+    def _read_live() -> list[isolated_browser.BrowserCookie]:
+        if live_read_cookies_fn is not None:
+            raw = live_read_cookies_fn(tuple(domains), cdp_port=cdp_port, browser=browser_name)
+        elif read_cookies_fn is not None:
+            raw = read_cookies_fn(tuple(domains), browser=browser_name, profile_base_dir=profile_base_dir)
+        else:
+            raw = isolated_browser.read_cookies_from_cdp_port(cdp_port, tuple(domains), timeout=2.0)
+        return isolated_browser.filter_cookies_by_domains(raw, tuple(domains))
+
+    live_browser = live_read_cookies_fn is None and read_cookies_fn is None
     try:
         if wait_for_close:
-            deadline = clock() + max(0.0, float(timeout_seconds))
-            while session.is_running() and clock() < deadline:
-                polled_raw: list[isolated_browser.BrowserCookie] | None = None
-                try:
-                    if live_read_cookies_fn is not None:
-                        polled_raw = list(
-                            live_read_cookies_fn(
-                                tuple(domains),
-                                cdp_port=cdp_port,
-                                browser=browser_name,
-                            )
-                        )
-                    elif read_cookies_fn is None and isinstance(cdp_port, int) and not isinstance(cdp_port, bool) and cdp_port > 0:
-                        polled_raw = list(
-                            isolated_browser.read_cookies_from_cdp_port(
-                                cdp_port,
-                                tuple(domains),
-                                timeout=2.0,
-                            )
-                        )
-                    elif read_cookies_fn is not None:
-                        polled_raw = list(
-                            read_cookies_fn(
-                                tuple(domains),
-                                browser=browser_name,
-                                profile_base_dir=profile_base_dir,
-                            )
-                        )
-                except (isolated_browser.CdpError, OSError, ValueError):
-                    polled_raw = None
-
-                if polled_raw:
-                    filtered = isolated_browser.filter_cookies_by_domains(polled_raw, tuple(domains))
-                    candidate_bundle = _extract_yuanbao_cookie_bundle(filtered)
-                    if candidate_bundle["hy_token"]:
-                        live_cookies = filtered
-                        live_bundle = candidate_bundle
-                        if candidate_bundle["hy_user"] and candidate_bundle["hy_source"]:
-                            break
-                        token_only_polls += 1
-                        if token_only_polls >= 2:
-                            break
-
-                sleeper(max(0.0, float(poll_interval)))
+            cookies, account = isolated_browser.wait_for_account(
+                session,
+                _read_live,
+                lambda found: _extract_yuanbao_cookie_bundle(found)["cookies"],
+                lambda found: _yuanbao_account_state(_extract_yuanbao_cookie_bundle(found), account_check_fn),
+                poll_interval=poll_interval,
+                timeout=timeout_seconds,
+                page_open=(lambda: isolated_browser.has_open_page(cdp_port)) if live_browser else None,
+                sleep=sleep_fn or time.sleep,
+                clock=monotonic_fn or time.monotonic,
+            )
     finally:
         session.close()
 
-    if live_bundle is not None and live_bundle.get("hy_token"):
-        cookies = live_cookies
-        bundle = live_bundle
-    else:
-        raw_cookies = list(
-            cookie_reader(
-                tuple(domains),
-                browser=browser_name,
-                profile_base_dir=profile_base_dir,
-            )
-        )
+    if account != "valid":
+        # The scan may have finished just before the window closed.
+        raw_cookies = cookie_reader(tuple(domains), browser=browser_name, profile_base_dir=profile_base_dir)
         cookies = isolated_browser.filter_cookies_by_domains(raw_cookies, tuple(domains))
-        bundle = _extract_yuanbao_cookie_bundle(cookies)
-
-    if not bundle["hy_token"]:
-        diag = explain_error_for_human("weixin_hy_token_missing", url=login_url, lang=chosen)
-        msg = (
-            "未在元宝浏览器会话中检测到 hy_token，请确认已用微信完成扫码并进入主界面后再关闭窗口。"
-            if chosen == "zh"
-            else "No hy_token cookie found after closing the Yuanbao window. Make sure WeChat QR sign-in finished before closing."
-        )
-        return WeixinYuanbaoLoginResult(
-            ok=False,
-            browser=browser_name,
-            secret_name=secret_name,
-            stored_path=None,
-            cookie_count=len(cookies),
-            has_hy_token=False,
-            message=msg,
-            diagnosis=diag.to_dict(),
-            has_hy_user=bool(bundle["hy_user"]),
-            has_hy_source=bool(bundle["hy_source"]),
+        account = _yuanbao_account_state(_extract_yuanbao_cookie_bundle(cookies), account_check_fn)
+    bundle = _extract_yuanbao_cookie_bundle(cookies)
+    if account != "valid":
+        return _yuanbao_not_signed_in(
+            bundle, account, cookies=cookies, browser_name=browser_name, secret_name=secret_name, chosen=chosen,
         )
 
     return _save_yuanbao_bundle(
@@ -1308,6 +1297,18 @@ def load_weixin_yuanbao_cookies(
     if not result.get("hy_token"):
         return None
     return result
+
+
+def weixin_env_cookies(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Yuanbao cookies from the environment. They override the saved ones."""
+    source = os.environ if env is None else env
+    names = {
+        "hy_token": "LINKGET_YUANBAO_HY_TOKEN",
+        "hy_user": "LINKGET_YUANBAO_HY_USER",
+        "hy_source": "LINKGET_YUANBAO_HY_SOURCE",
+    }
+    values = {cookie: (source.get(name) or "").strip() for cookie, name in names.items()}
+    return {cookie: value for cookie, value in values.items() if value}
 
 
 def load_weixin_yuanbao_token(
@@ -1783,16 +1784,19 @@ def detect_environment(
     # list_secrets() inspects .lgk filenames only and never triggers a Keychain dialog.
     stored_secrets = set(store.list_secrets())
 
+    def usable_secret(name: str) -> bool:
+        return name in stored_secrets and accounts.rejected_state(store.root_dir / f"{name}.lgk") is None
+
     tg_builtin = detect_pan_engine_telegram_builtin(
         binary_path=pan_binary_path,
         probe_fn=pan_builtin_probe_fn,
         env=env_map,
     )
-    bili_cookie_exists = False
-    try:
-        bili_cookie_exists = accounts.path_for("bilibili.com").is_file()
-    except Exception:
-        bili_cookie_exists = False
+    # The first saved copy is the one downloads use, so only that one counts.
+    bili_session = next(
+        (store.root_dir / f"{name}.lgk" for name in accounts._secret_candidates("bilibili.com") if name in stored_secrets),
+        accounts.path_for("bilibili.com"),
+    )
 
     menubar_target = Path(menubar_app_path) if menubar_app_path is not None else _installed_app()
     gdrive_token_file = accounts.directory().parent / "gdrive" / "token.json"
@@ -1800,13 +1804,13 @@ def detect_environment(
     readiness: dict[str, dict[str, Any]] = {
         "weixin": {
             "ready": (
-                WEIXIN_YUANBAO_SECRET_NAME in stored_secrets
+                usable_secret(WEIXIN_YUANBAO_SECRET_NAME)
                 or bool(str(env_map.get("LINKGET_YUANBAO_HY_TOKEN") or "").strip())
             ),
             "quick_command": SETUP_GUIDES["weixin"].quick_command,
         },
         "bilibili": {
-            "ready": ("bilibili" in stored_secrets or "bilibili.com" in stored_secrets or bili_cookie_exists),
+            "ready": bili_session.is_file() and accounts.rejected_state(bili_session) is None,
             "quick_command": SETUP_GUIDES["bilibili"].quick_command,
         },
         "telegram": {
@@ -1817,8 +1821,8 @@ def detect_environment(
         },
         "gdrive": {
             "ready": (
-                GDRIVE_TOKEN_SECRET_NAME in stored_secrets
-                or gdrive_token_file.is_file()
+                (usable_secret(GDRIVE_TOKEN_SECRET_NAME) if GDRIVE_TOKEN_SECRET_NAME in stored_secrets
+                 else gdrive_token_file.is_file() and accounts.rejected_state(gdrive_token_file) is None)
                 or bool(str(env_map.get("LINKGET_GDRIVE_ACCESS_TOKEN") or "").strip())
             ),
             "client_configured": bool(prefs.get("gdrive_client_secret")),

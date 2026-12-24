@@ -81,75 +81,35 @@ public enum MCPToolCatalog {
         tools.filter { $0.group == group }
     }
 
-    public static func generateConfig(for client: MCPClientTarget, binaryPath: String) -> String {
-        let resolvedBinary = binaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "/opt/homebrew/bin/linkget"
-            : binaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// A message for any AI agent. It connects LinkGet to itself, so nobody has to edit a config file.
+    public static func setupPrompt(binaryPath: String, lang: ResolvedLanguage) -> String {
+        lang.isChinese ? """
+        请把 LinkGet 接到你自己身上。装好以后，我发链接给你，你就能直接下载、阅读和搜索。
 
-        let escaped = resolvedBinary
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+        LinkGet 是这台 Mac 上的命令行工具，自带 MCP server（stdio）：
+        - 命令：\(binaryPath)
+        - 参数：mcp
 
-        switch client {
-        case .claudeDesktop:
-            return """
-            {
-              "mcpServers": {
-                "linkget": {
-                  "command": "\(escaped)",
-                  "args": ["mcp"]
-                }
-              }
-            }
-            """
-        case .cursor:
-            return """
-            {
-              "mcpServers": {
-                "linkget": {
-                  "command": "\(escaped)",
-                  "args": ["mcp"],
-                  "env": {
-                    "LINKGET_NON_INTERACTIVE": "1"
-                  }
-                }
-              }
-            }
-            """
-        case .codex:
-            return """
-            [mcp_servers.linkget]
-            command = "\(escaped)"
-            args = ["mcp"]
-            """
-        case .t3Code:
-            return """
-            {
-              "mcp": {
-                "servers": {
-                  "linkget": {
-                    "transport": "stdio",
-                    "command": "\(escaped)",
-                    "args": ["mcp"]
-                  }
-                }
-              }
-            }
-            """
-        }
-    }
+        请你自己完成，不要让我手动改文件：
+        1. 确认命令能运行。如果找不到，先执行 brew install Popcornnnnnnnn/tap/linkget，再用装好的路径。如果你运行不了这台 Mac 上的命令，直接告诉我，到此为止。
+        2. 判断你自己是哪个 AI 工具（只装给你自己，不管电脑上的其他工具），用它自己的方式添加这个 MCP server：名字叫 linkget，对所有项目生效。先看它有没有添加命令（例如 claude mcp add --scope user、codex mcp add、opencode mcp add）；没有就改它的配置文件，改之前先备份，只动 linkget 这一项。已经添加过就更新，不要重复。需要权限就向我申请，不要直接放弃。
+        3. 如果这个工具不支持 MCP，就在它的全局说明文件里加一小段：处理链接时运行 linkget，每次带上 --non-interactive --json，用法看 linkget --help。
+        4. 检查结果：确认配置已生效，并且这个 MCP server 能启动、能列出工具。先不要下载任何东西。
+        5. 最后简单告诉我：装好了没有，改了哪个文件，要不要重启或新开对话。
+        """ : """
+        Connect LinkGet to yourself. After that I can send you a link and you can download, read or search it for me.
 
-    public static func configPathHint(for client: MCPClientTarget) -> String {
-        switch client {
-        case .claudeDesktop:
-            return "~/Library/Application Support/Claude/claude_desktop_config.json"
-        case .cursor:
-            return "~/.cursor/mcp.json"
-        case .codex:
-            return "~/.codex/config.toml"
-        case .t3Code:
-            return "~/.t3/mcp.json"
-        }
+        LinkGet is a command-line tool on this Mac with a built-in MCP server (stdio):
+        - Command: \(binaryPath)
+        - Arguments: mcp
+
+        Do this yourself. Don't ask me to edit files:
+        1. Check that the command runs. If it is missing, run brew install Popcornnnnnnnn/tap/linkget and use the installed path. If you can't run commands on this Mac, tell me and stop.
+        2. Work out which AI tool you are (set up only yourself, not other tools on this Mac), and add this MCP server the way that tool expects: name it linkget and make it available in every project. Look for an add command first (for example claude mcp add --scope user, codex mcp add or opencode mcp add). Otherwise edit its config file: back it up first and change only the linkget entry. If linkget is already there, update it instead of adding a second one. If you need permission, ask me for it rather than giving up.
+        3. If the tool doesn't support MCP, add a short note to its global instructions file: for links, run linkget with --non-interactive --json, and see linkget --help for usage.
+        4. Check the result: the configuration is in effect, and the MCP server starts and lists its tools. Don't download anything yet.
+        5. Then tell me briefly whether it worked, which file changed, and whether I need to restart or open a new chat.
+        """
     }
 }
 
@@ -216,8 +176,8 @@ public enum HelpCatalog {
             categoryEN: "AI Read",
             titleZH: "离线文章归档、语音转写与 MCP 集成",
             titleEN: "Offline Articles, Whisper ASR & MCP Server",
-            summaryZH: "粘贴链接后，在「保存什么」里选 AI 阅读。在「设置 → AI 工具」复制客户端配置，查看 20 个工具。",
-            summaryEN: "Paste a link and choose AI Read under What to Save. Open Settings → AI Tools to copy a client configuration and browse all 20 tools.",
+            summaryZH: "粘贴链接后，在「保存什么」里选 AI 阅读。在「设置 → AI 工具」复制 Prompt 发给你的 AI，它会自己接好 LinkGet。",
+            summaryEN: "Paste a link and choose AI Read under What to Save. Open Settings → AI Tools to copy a prompt that lets your AI connect LinkGet on its own.",
             commandExample: "linkget read --json -- <url>"
         ),
         HelpTopic(
