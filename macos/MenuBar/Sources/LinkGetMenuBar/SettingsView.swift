@@ -32,7 +32,8 @@ struct SettingsView: View {
             .onChange(of: model.settingsJump) { _ in jump(scroll) }
         }
         .font(.system(size: 13)).foregroundStyle(palette.textPrimary)
-        .toggleStyle(.switch).controlSize(.small).tint(palette.accent)
+        // No toggle style here: a menu item that inherits one is disabled.
+        .controlSize(.small).tint(palette.accent)
         .task { if !model.isHeadlessCapture { await model.refreshAccountsStatus(verify: true) } }
     }
 
@@ -191,13 +192,11 @@ struct SettingsView: View {
                     : folder.isEmpty ? model.tr("下载文件夹", "Downloads") : folder, height: 34) { DestinationOptions(model: model) }
         MenuRow(symbol: "sparkles.tv", title: model.tr("默认画质", "Quality"),
                 value: L10n.qualityLabel(model.state.settings.defaultQuality, lang: model.lang), height: 34) {
-            Picker("", selection: Binding(get: { model.state.settings.defaultQuality }, set: {
+            MenuChoices(selection: Binding(get: { model.state.settings.defaultQuality }, set: {
                 model.state.settings.defaultQuality = $0
                 model.options.quality = $0
                 model.saveSettings()
-            })) {
-                ForEach(VideoQuality.allCases) { Text(L10n.qualityLabel($0, lang: model.lang)).tag($0) }
-            }.pickerStyle(.inline).labelsHidden()
+            }), options: VideoQuality.allCases.map { ($0, L10n.qualityLabel($0, lang: model.lang)) })
         }
         toggle("doc.on.clipboard", model.t(.settingsClipboardWatch), setting(\.clipboardWatchEnabled))
         toggle("bell", model.t(.settingsNotifications), setting(\.notificationsEnabled))
@@ -207,9 +206,7 @@ struct SettingsView: View {
     private func pickerRow<Value: Hashable>(_ symbol: String, _ title: String, _ selection: Binding<Value>,
                                             _ options: [(Value, String)]) -> some View {
         MenuRow(symbol: symbol, title: title, value: options.first { $0.0 == selection.wrappedValue }?.1 ?? "", height: 34) {
-            Picker("", selection: selection) {
-                ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
-            }.pickerStyle(.inline).labelsHidden()
+            MenuChoices(selection: selection, options: options)
         }
     }
 

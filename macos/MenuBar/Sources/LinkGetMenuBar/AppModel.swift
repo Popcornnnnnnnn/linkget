@@ -503,6 +503,7 @@ final class AppModel: ObservableObject {
 
     func setLaunchAtLogin(_ enabled: Bool) {
         state.settings.launchAtLogin = enabled
+        guard !isHeadlessCapture else { return }
         _ = LaunchAtLoginService.setEnabled(enabled)
         saveSettings()
     }

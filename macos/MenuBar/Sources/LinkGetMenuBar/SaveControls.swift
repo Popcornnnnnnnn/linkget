@@ -72,6 +72,18 @@ struct MenuRow<Options: View>: View {
     }
 }
 
+/// Menu items of which one is checked. An inline picker with a hidden label would hide every item.
+struct MenuChoices<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [(Value, String)]
+
+    var body: some View {
+        ForEach(options, id: \.0) { value, name in
+            Toggle(name, isOn: Binding(get: { selection == value }, set: { _ in selection = value }))
+        }
+    }
+}
+
 /// Green check for an account that works.
 struct ReadyMark: View {
     @Environment(\.lgPalette) private var palette
