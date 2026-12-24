@@ -527,7 +527,7 @@ struct WorkspaceField: View {
                 .accessibilityLabel(placeholder)
             if let clearLabel, !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).accessibilityLabel(clearLabel)
+                    .iconButton(layout: 16, size: 24).padding(.vertical, -6).accessibilityLabel(clearLabel)
             }
         }
         .font(.system(size: 11)).foregroundStyle(palette.textSecondary)
@@ -606,7 +606,7 @@ struct LinearSegmentedControl<Value: Hashable>: View {
                         y: 1
                     )
                 }
-                .buttonStyle(.plain)
+                .rowButton(outset: 0, radius: LGRadius.segThumb)
                 .accessibilityAddTraits(active ? [.isButton, .isSelected] : [.isButton])
             }
         }
@@ -666,7 +666,9 @@ struct LinearPrimaryButtonStyle: ButtonStyle {
             )
             .clipShape(RoundedRectangle(cornerRadius: LGRadius.pill, style: .continuous))
             .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+            .feedback(Capsule(), pressed: configuration.isPressed, onColor: true)
+            .pressScale(configuration.isPressed)
+            .contentShape(Rectangle())
     }
 }
 
@@ -705,7 +707,9 @@ struct LinearGhostButtonStyle: ButtonStyle {
                 y: 1
             )
             .opacity(isEnabled ? 1.0 : 0.5)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+            .feedback(Capsule(), pressed: configuration.isPressed)
+            .pressScale(configuration.isPressed)
+            .contentShape(Rectangle())
     }
 }
 
@@ -735,7 +739,9 @@ struct LinearSoftAccentButtonStyle: ButtonStyle {
                     .strokeBorder(palette.accent.opacity(palette.isDark ? 0.34 : 0.32), lineWidth: palette.isDark ? hairline : 1.0)
             )
             .opacity(isEnabled ? 1.0 : 0.5)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+            .feedback(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous), pressed: configuration.isPressed)
+            .pressScale(configuration.isPressed)
+            .contentShape(Rectangle())
     }
 }
 

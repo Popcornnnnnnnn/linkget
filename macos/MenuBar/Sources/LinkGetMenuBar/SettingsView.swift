@@ -7,6 +7,7 @@ struct SettingsView: View {
     @ObservedObject var model: AppModel
     @State private var open: Set<SettingsGroup> = [.accounts, .saving, .general]
     @State private var showsTools = false
+    @FocusState private var focusedField: String?
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -17,8 +18,8 @@ struct SettingsView: View {
                     group(.saving, "square.and.arrow.down", model.tr("保存", "Saving"), status: { EmptyView() }) { saving }
                     group(.general, "gearshape", model.t(.general), status: { EmptyView() }) { general }
                     group(.ai, "sparkles", model.tr("AI 工具", "AI Tools"),
-                          status: { Text(model.tr("让 Claude 等直接调用", "Use from Claude and others")) }) { aiTools }
-                    group(.doctor, "wrench.and.screwdriver", model.tr("运行检查", "Health Check"), status: { doctorStatus }) { doctor }
+                          status: { Text(model.tr("让 Claude 等直接调用", "Use from Claude and others")).allowsHitTesting(false) }) { aiTools }
+                    group(.doctor, "wrench.and.screwdriver", model.tr("运行检查", "Health Check"), status: { doctorStatus.allowsHitTesting(false) }) { doctor }
                     group(.help, "questionmark.circle", model.t(.helpCenterTitle), status: { EmptyView() }) { help }
                 }
                 .frame(maxWidth: 660)
@@ -65,8 +66,8 @@ struct SettingsView: View {
         }.frame(minHeight: 34)
     }
 
-    private func toggle(_ symbol: String, _ title: String, _ path: WritableKeyPath<MenuBarSettings, Bool>) -> some View {
-        row(symbol, title) { Toggle(title, isOn: setting(path)).labelsHidden() }
+    private func toggle(_ symbol: String, _ title: String, _ isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) { row(symbol, title) { EmptyView() } }.toggleStyle(RowSwitchStyle()).accessibilityLabel(title)
     }
 
     private func setting<Value>(_ path: WritableKeyPath<MenuBarSettings, Value>) -> Binding<Value> {
@@ -74,10 +75,13 @@ struct SettingsView: View {
                 set: { model.state.settings[keyPath: path] = $0; model.saveSettings() })
     }
 
-    private func field(_ placeholder: String, _ path: WritableKeyPath<MenuBarSettings, String>) -> some View {
-        LinearTextField(placeholder: placeholder, text: setting(path), font: .system(size: 12.5))
-            .padding(.horizontal, 11).frame(width: 260, height: 26)
-            .background(palette.elevated, in: Capsule())
+    private func field(_ symbol: String, _ title: String, _ placeholder: String, _ path: WritableKeyPath<MenuBarSettings, String>) -> some View {
+        row(symbol, title) {
+            LinearTextField(placeholder: placeholder, text: setting(path), font: .system(size: 12.5))
+                .focused($focusedField, equals: title)
+                .padding(.horizontal, 11).frame(width: 260, height: 26)
+                .background(palette.elevated, in: Capsule())
+        }.rowTap { focusedField = title }
     }
 
     // MARK: - Accounts
@@ -86,10 +90,11 @@ struct SettingsView: View {
         let expired = model.accounts.filter { $0.state == .expired }.count
         if expired > 0 {
             Text(model.tr("\(expired) 个需要重新登录", "\(expired) to sign in again")).foregroundStyle(palette.amberText)
+                .allowsHitTesting(false)
         }
         Button { Task { await model.refreshAccountsStatus(verify: true) } } label: {
-            Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium)).frame(width: 20, height: 28).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(model.t(.accountRefreshAll)).accessibilityLabel(model.t(.accountRefreshAll))
+            Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium))
+        }.iconButton().help(model.t(.accountRefreshAll)).accessibilityLabel(model.t(.accountRefreshAll))
     }
 
     @ViewBuilder private var accounts: some View {
@@ -102,36 +107,33 @@ struct SettingsView: View {
         }
         // Problems first.
         ForEach(model.accounts.filter { $0.state == .expired } + model.accounts.filter { $0.state != .expired }) { account in
-            row(account.symbolName, account.displayName(lang: model.lang)) { accountControl(account) }
+            accountRow(account)
                 .help(account.detail(lang: model.lang))
         }
     }
 
-    @ViewBuilder private func accountControl(_ account: PlatformAccountStatus) -> some View {
+    @ViewBuilder private func accountRow(_ account: PlatformAccountStatus) -> some View {
+        let name = account.displayName(lang: model.lang)
         if account.authKind == .noLoginNeeded {
-            Text(model.t(.accountNoSignInNeeded)).foregroundStyle(palette.textSecondary)
-        } else {
-            switch account.state {
-            case .connected:
-                Menu {
-                    Button(model.t(.reloginAction)) { signIn(account) }
-                    Button(model.t(.disconnectAction), role: .destructive) { model.disconnectAccount(key: account.key) }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text([account.accountLabel, model.tr("已登录", "Signed In")].filter { !$0.isEmpty }.joined(separator: " · "))
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
-                    }.foregroundStyle(palette.textSecondary).frame(height: 28).contentShape(Rectangle())
-                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            case .expired:
-                Text(model.tr("登录已过期", "Session expired")).foregroundStyle(palette.amberText)
-                Button(model.t(.reloginAction)) { signIn(account) }.buttonStyle(RowButtonStyle())
-            case .disconnected:
-                Text(model.tr("未登录", "Not signed in")).foregroundStyle(palette.textSecondary)
-                Button(signInLabel(account)) { signIn(account) }.buttonStyle(RowButtonStyle())
-            case .needsSetup:
-                Text(account.accountLabel.isEmpty ? model.t(.accountNeedsSetup) : account.accountLabel).foregroundStyle(palette.textSecondary)
-                Button(signInLabel(account)) { signIn(account) }.buttonStyle(RowButtonStyle())
+            row(account.symbolName, name) { Text(model.t(.accountNoSignInNeeded)).foregroundStyle(palette.textSecondary) }
+        } else if account.state == .connected {
+            MenuRow(symbol: account.symbolName, title: name,
+                    value: [account.accountLabel, model.tr("已登录", "Signed In")].filter { !$0.isEmpty }.joined(separator: " · "), height: 34) {
+                Button(model.t(.reloginAction)) { signIn(account) }
+                Button(model.t(.disconnectAction), role: .destructive) { model.disconnectAccount(key: account.key) }
             }
+        } else {
+            Button { signIn(account) } label: {
+                row(account.symbolName, name) {
+                    switch account.state {
+                    case .expired: Text(model.tr("登录已过期", "Session expired")).foregroundStyle(palette.amberText)
+                    case .needsSetup where !account.accountLabel.isEmpty: Text(account.accountLabel).foregroundStyle(palette.textSecondary)
+                    case .needsSetup: Text(model.t(.accountNeedsSetup)).foregroundStyle(palette.textSecondary)
+                    default: Text(model.tr("未登录", "Not signed in")).foregroundStyle(palette.textSecondary)
+                    }
+                    Text(account.state == .expired ? model.t(.reloginAction) : signInLabel(account)).modifier(RowCapsule())
+                }
+            }.rowButton()
         }
     }
 
@@ -173,9 +175,9 @@ struct SettingsView: View {
                 ForEach(VideoQuality.allCases) { Text(L10n.qualityLabel($0, lang: model.lang)).tag($0) }
             }.pickerStyle(.inline).labelsHidden()
         }
-        toggle("doc.on.clipboard", model.t(.settingsClipboardWatch), \.clipboardWatchEnabled)
-        toggle("bell", model.t(.settingsNotifications), \.notificationsEnabled)
-        toggle("speaker.wave.2", model.t(.settingsCompletionSound), \.completionSoundEnabled)
+        toggle("doc.on.clipboard", model.t(.settingsClipboardWatch), setting(\.clipboardWatchEnabled))
+        toggle("bell", model.t(.settingsNotifications), setting(\.notificationsEnabled))
+        toggle("speaker.wave.2", model.t(.settingsCompletionSound), setting(\.completionSoundEnabled))
     }
 
     private func pickerRow<Value: Hashable>(_ symbol: String, _ title: String, _ selection: Binding<Value>,
@@ -192,10 +194,7 @@ struct SettingsView: View {
                   [(.system, model.t(.langSystem)), (.zh, model.t(.langZh)), (.en, model.t(.langEn))])
         pickerRow("circle.lefthalf.filled", model.t(.settingsTheme), setting(\.theme),
                   [(.system, model.t(.themeSystem)), (.light, model.t(.themeLight)), (.dark, model.t(.themeDark))])
-        row("power", model.t(.settingsLaunchAtLogin)) {
-            Toggle(model.t(.settingsLaunchAtLogin), isOn: Binding(get: { model.state.settings.launchAtLogin }, set: model.setLaunchAtLogin))
-                .labelsHidden()
-        }
+        toggle("power", model.t(.settingsLaunchAtLogin), Binding(get: { model.state.settings.launchAtLogin }, set: model.setLaunchAtLogin))
         pickerRow("command", model.t(.settingsGlobalHotkey), Binding<HotkeyConfig?>(
             get: { model.state.settings.hotkeyEnabled ? model.state.settings.hotkey : nil },
             set: {
@@ -203,7 +202,7 @@ struct SettingsView: View {
                 if let hotkey = $0 { model.state.settings.hotkey = hotkey }
                 model.saveSettings()
             }), HotkeyConfig.presets.map { (Optional($0), $0.displayLabel) } + [(nil, model.tr("关闭", "Off"))])
-        row("network", model.t(.settingsProxy)) { field(model.tr("留空则跟随系统", "Empty follows the system"), \.proxyOverride) }
+        field("network", model.t(.settingsProxy), model.tr("留空则跟随系统", "Empty follows the system"), \.proxyOverride)
     }
 
     // MARK: - AI tools
@@ -270,7 +269,7 @@ struct SettingsView: View {
                 Text(check.detail).foregroundStyle(palette.textSecondary).lineLimit(1).truncationMode(.middle)
             }.frame(minHeight: 30).help(check.detail)
         }
-        row("terminal", model.t(.settingsCLIPath)) { field(model.t(.settingsCLIPathPlaceholder), \.cliPathOverride) }
+        field("terminal", model.t(.settingsCLIPath), model.t(.settingsCLIPathPlaceholder), \.cliPathOverride)
         HStack(spacing: 8) {
             Button(model.t(.doctorBuildPanEngine)) { Task { await model.buildPanEngine() } }.buttonStyle(RowButtonStyle())
             Spacer()
@@ -287,16 +286,17 @@ struct SettingsView: View {
             Button(model.t(.settingsReopenWelcome)) { model.reopenOnboarding() }.buttonStyle(RowButtonStyle())
         }.padding(.vertical, 6)
         ForEach(HelpCatalog.search(model.helpSearchQuery, lang: model.lang)) { topic in
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(topic.title(lang: model.lang))
-                    Text(topic.summary(lang: model.lang)).font(.system(size: 12)).foregroundStyle(palette.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Button(model.t(.diagnosisCopyCommand)) { model.copyToClipboard(topic.commandExample) }.buttonStyle(RowButtonStyle())
-                    .help(topic.commandExample)
-            }.padding(.vertical, 7)
+            Button { model.copyToClipboard(topic.commandExample) } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(topic.title(lang: model.lang))
+                        Text(topic.summary(lang: model.lang)).font(.system(size: 12)).foregroundStyle(palette.textSecondary)
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Text(model.t(.diagnosisCopyCommand)).modifier(RowCapsule())
+                }.padding(.vertical, 7)
+            }.rowButton().help(topic.commandExample)
         }
     }
 }

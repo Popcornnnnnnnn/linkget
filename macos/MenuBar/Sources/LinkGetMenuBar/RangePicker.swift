@@ -100,7 +100,7 @@ struct RangePicker: View {
                                 )
                         )
                     }
-                    .buttonStyle(.plain)
+                    .shapedButton(RoundedRectangle(cornerRadius: LGRadius.sm, style: .continuous))
                 }
             }
         }
@@ -199,7 +199,7 @@ struct RangePicker: View {
                         .background(checked ? palette.elevated : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: LGRadius.xs, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .rowButton(outset: 0, radius: LGRadius.xs)
                 }
             }
         }

@@ -46,7 +46,7 @@ struct LibraryDetailView: View {
         }
         .foregroundStyle(palette.textPrimary)
         .overlay(alignment: .topTrailing) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if hasText {
                     cornerButton(reading ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                                  reading ? model.tr("收起", "Shrink") : model.tr("读全文", "Read")) { reading.toggle() }
@@ -77,9 +77,8 @@ struct LibraryDetailView: View {
                 if let file { Button(model.t(.quickLook)) { preview = file } }
                 Button(model.t(.libraryOpenOriginal)) { model.openExternalURL(entry.url) }
                 Button(model.t(.copyLink)) { model.copyToClipboard(entry.url) }
-            } label: { roundIcon("ellipsis") }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel(model.tr("更多", "More"))
+            } label: { roundIcon("ellipsis").menuArea() }
+                .fixedSize().menuButton(model.tr("更多", "More"))
         }
         if file == nil, !entry.isInPhotos, entry.outputPath != nil {
             Text(model.t(.fileUnavailable)).font(.system(size: 12)).foregroundStyle(palette.textSecondary)
@@ -88,18 +87,18 @@ struct LibraryDetailView: View {
 
     private func roundIcon(_ symbol: String) -> some View {
         Image(systemName: symbol).font(.system(size: 13.5, weight: .medium)).foregroundStyle(palette.textPrimary)
-            .frame(width: 34, height: 34).background(palette.elevated, in: Circle()).contentShape(Circle())
+            .frame(width: 34, height: 34).background(palette.elevated, in: Circle())
     }
 
     private func roundButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { roundIcon(symbol) }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+        Button(action: action) { roundIcon(symbol) }.shapedButton(Circle()).help(label).accessibilityLabel(label)
     }
 
     private func cornerButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 24, height: 24).background(.black.opacity(0.45), in: Circle()).contentShape(Circle())
-        }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+                .frame(width: 26, height: 26).background(.black.opacity(0.45), in: Circle())
+        }.shapedButton(Circle(), onColor: true).help(label).accessibilityLabel(label)
     }
 }
 // MARK: - Rich Markdown Renderer (Headings, Bullet Lists, Inline Styling, Zero Raw `#` / Backticks)

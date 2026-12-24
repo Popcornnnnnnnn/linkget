@@ -122,7 +122,7 @@ struct GlassIconButton: View {
 
     var body: some View {
         Button(action: action) { GlassIcon(symbol: symbol, size: size, showsDot: showsDot) }
-            .buttonStyle(.plain)
+            .shapedButton(Circle())
             .help(label)
             .accessibilityLabel(label)
     }
@@ -139,7 +139,6 @@ struct GlassIcon: View {
             .font(.system(size: size * 0.42, weight: .medium))
             .foregroundStyle(palette.textPrimary)
             .frame(width: size, height: size)
-            .contentShape(Circle())
             .raised(size / 2, interactive: true)
             .overlay(alignment: .topTrailing) {
                 if showsDot { Circle().fill(palette.amber).frame(width: 8, height: 8) }
