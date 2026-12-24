@@ -816,6 +816,12 @@ public enum AccountConnectionState: String, Codable, Sendable, Equatable {
     case needsSetup
 }
 
+/// What the site said when LinkGet last asked about a saved sign-in.
+public enum AccountCheck: Equatable, Codable, Sendable {
+    case confirmed(Date)
+    case unconfirmed
+}
+
 public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public let key: String
@@ -826,6 +832,7 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
     public let authKind: PlatformAuthKind
     public var state: AccountConnectionState
     public var accountLabel: String
+    public var check: AccountCheck?
     public var detailZH: String
     public var detailEN: String
     public var encryptedAtRest: Bool

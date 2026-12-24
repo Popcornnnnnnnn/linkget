@@ -1670,10 +1670,10 @@ def _inspect_pan_secret(store: secure_store.SecretStore, secret_key: str) -> tup
     return (not has_cred), data
 
 
-def _verify_pan_provider_live(prov_id: str, creds: dict) -> tuple[bool, str]:
+def _verify_pan_provider_live(prov_id: str, creds: dict) -> tuple[bool, str, bool]:
     """Verify a saved cloud drive session via linkget-pan `pan_account_check`.
 
-    Returns (is_expired, account_label). Pure network timeouts return (False, "")
+    Returns (is_expired, account_label, confirmed). Pure network timeouts return (False, "", False)
     so transient offline states never falsely mark a healthy session expired.
     """
     try:
@@ -1682,11 +1682,11 @@ def _verify_pan_provider_live(prov_id: str, creds: dict) -> tuple[bool, str]:
         else:
             import commands_pan, pan_client
     except Exception:
-        return False, ""
+        return False, "", False
 
     binary = commands_pan._find_ready_binary()
     if binary is None:
-        return False, ""
+        return False, "", False
     try:
         with pan_client.PanClient(binary_path=binary, state_dir=commands_pan._pan_state_dir()) as client:
             res = client.pan_account_check(
@@ -1702,15 +1702,15 @@ def _verify_pan_provider_live(prov_id: str, creds: dict) -> tuple[bool, str]:
         label = str(acct.get("username") or acct.get("nickname") or acct.get("account_id") or "").strip()
         if res.get("authenticated") is False:
             commands_pan._mark_provider_session_expired(prov_id, "session rejected by provider", checked=creds)
-            return True, ""
-        return False, label
+            return True, "", False
+        return False, label, True
     except pan_client.PanEngineError as exc:
         if commands_pan._is_auth_expired_error(exc):
             commands_pan._mark_provider_session_expired(prov_id, str(exc), checked=creds)
-            return True, ""
-        return False, ""
+            return True, "", False
+        return False, "", False
     except (OSError, RuntimeError, ValueError):
-        return False, ""
+        return False, "", False
 
 
 def _verify_weixin_live(store: secure_store.SecretStore) -> str:
@@ -1729,7 +1729,7 @@ def recheck_weixin_session() -> None:
     store = secure_store.SecretStore(secure_store_root())
     path = store.root_dir / f"{onboarding_guide.WEIXIN_YUANBAO_SECRET_NAME}.lgk"
     if path.is_file():
-        _verify_sessions(store, {path: lambda: _verify_weixin_live(store)})
+        _verify_sessions(store, {path: lambda: accounts.Session(_verify_weixin_live(store), "")})
 
 
 def _verify_gdrive_live(store: secure_store.SecretStore) -> str:
@@ -1751,8 +1751,12 @@ def _verify_gdrive_live(store: secure_store.SecretStore) -> str:
         return "unverified"
 
 
-def _verify_sessions(store: secure_store.SecretStore, checks: dict) -> None:
-    """Ask each site about its saved session and remember only decisive answers."""
+def _verify_sessions(store: secure_store.SecretStore, checks: dict) -> dict:
+    """Ask each site about its saved session and remember only decisive answers.
+
+    Returns the answers by session file. A site that could not be asked is "unverified".
+    """
+    answers = {path: accounts.Session("unverified", "") for path in checks}
     encrypted = [path for path in checks if path.suffix == ".lgk"]
     if encrypted:
         # Read the Keychain once here, not from every worker.
@@ -1763,9 +1767,9 @@ def _verify_sessions(store: secure_store.SecretStore, checks: dict) -> None:
         except (secure_store.SecretStoreError, OSError):
             pass
     if not checks:
-        return
+        return answers
 
-    def ask(path: Path, check) -> tuple[Path, int, str]:
+    def ask(path: Path, check) -> tuple[Path, int, accounts.Session]:
         modified = path.stat().st_mtime_ns
         return path, modified, check()
 
@@ -1773,7 +1777,8 @@ def _verify_sessions(store: secure_store.SecretStore, checks: dict) -> None:
         futures = [executor.submit(ask, path, check) for path, check in checks.items()]
     for future in futures:
         try:
-            path, modified, state = future.result()
+            path, modified, answer = future.result()
+            answers[path], state = answer, answer.state
             if state == "valid":
                 accounts.record_check(path, modified, None)
             elif state in {"guest", "missing"}:
@@ -1782,6 +1787,7 @@ def _verify_sessions(store: secure_store.SecretStore, checks: dict) -> None:
                 accounts.record_check(path, modified, "expired")
         except (OSError, ValueError):
             continue
+    return answers
 
 
 def collect_auth_status(*, verify: bool = False) -> dict:
@@ -1810,19 +1816,20 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         gdrive_file = _gdrive_token_path()
     weixin_env = onboarding_guide.weixin_env_cookies()
     weixin_env_state = "unverified"
+    answers: dict[Path, accounts.Session] = {}
     if verify:
         checks: dict[Path, object] = {}
         if weixin_env:
             weixin_env_state = _verify_weixin_live(store)
         if weixin_file.is_file() and not weixin_env:
-            checks[weixin_file] = lambda: _verify_weixin_live(store)
+            checks[weixin_file] = lambda: accounts.Session(_verify_weixin_live(store), "")
         if gdrive_file.is_file() and not os.environ.get("LINKGET_GDRIVE_ACCESS_TOKEN"):
-            checks[gdrive_file] = lambda: _verify_gdrive_live(store)
+            checks[gdrive_file] = lambda: accounts.Session(_verify_gdrive_live(store), "")
         for _, _, domain, _, _ in _SOCIAL_PLATFORM_META:
             path = accounts.saved_session_file(domain, stored_secrets)
             if path is not None and domain not in blocked:
-                checks[path] = lambda domain=domain: accounts.status(domain, secret_store=store).state
-        _verify_sessions(store, checks)
+                checks[path] = lambda domain=domain: accounts.status(domain, secret_store=store)
+        answers = _verify_sessions(store, checks)
         try:
             # Someone may have signed out while the sites were asked.
             stored_secrets = set(store.list_secrets())
@@ -1902,6 +1909,7 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         prov_state = "missing"
         prov_source = "none"
         prov_label = ""
+        prov_verified = None
         if has_secret:
             prov_source = "secret_store"
             marked_expired, creds_dict = _inspect_pan_secret(store, secret_key)
@@ -1909,7 +1917,7 @@ def collect_auth_status(*, verify: bool = False) -> dict:
                 prov_ready = False
                 prov_state = "expired"
             elif verify and creds_dict:
-                is_expired, live_label = _verify_pan_provider_live(prov_id, creds_dict)
+                is_expired, live_label, prov_verified = _verify_pan_provider_live(prov_id, creds_dict)
                 if is_expired:
                     prov_ready = False
                     prov_state = "expired"
@@ -1934,6 +1942,9 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         }
         if prov_label:
             entry["account_label"] = prov_label
+        # The engine cannot ask PikPak yet.
+        if prov_verified is not None and prov_ready and prov_id != "pikpak":
+            entry["verified"] = prov_verified
         platforms[prov_id] = entry
 
     # 14. Mega.nz (zero login required)
@@ -2011,6 +2022,14 @@ def collect_auth_status(*, verify: bool = False) -> dict:
         "source": gd_source,
         "setup_command": "linkget cloud login" if gd_client_configured else "linkget setup gdrive",
     }
+
+    asked = {"weixin": weixin_file, "gdrive": gdrive_file}
+    asked.update((site_id, accounts.saved_session_file(domain, stored_secrets)) for site_id, _, domain, _, _ in _SOCIAL_PLATFORM_META)
+    for platform_id, path in asked.items():
+        if path in answers and platforms[platform_id]["ready"]:
+            platforms[platform_id]["verified"] = answers[path].state == "valid"
+            if answers[path].account:
+                platforms[platform_id]["account_label"] = answers[path].account
 
     ordered_items = [platforms[pid] for pid in AUTH_STATUS_PLATFORMS]
     return {

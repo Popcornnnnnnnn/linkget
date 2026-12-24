@@ -1312,6 +1312,8 @@ final class AppModel: ObservableObject {
                         if accounts[idx].accountLabel == "登录态已失效，请重新登录" || accounts[idx].accountLabel == "Session expired · Re-sign in" {
                             accounts[idx].accountLabel = ""
                         }
+                        if !snap.accountLabel.isEmpty { accounts[idx].accountLabel = snap.accountLabel }
+                        if let verified = snap.verified { accounts[idx].check = verified ? .confirmed(Date()) : .unconfirmed }
                     } else if snap.state == "expired" || snap.state == "invalid" {
                         accounts[idx].state = .expired
                         accounts[idx].accountLabel = lang.isChinese ? "登录态已失效，请重新登录" : "Session expired · Re-sign in"
@@ -1348,6 +1350,7 @@ final class AppModel: ObservableObject {
             await refreshAccountsStatus()
             switch JSONParsers.browserSignInOutcome(result.stdout, exitCode: result.exitCode) {
             case .connected:
+                updateAccount(key: "weixin", state: .connected)
                 statusBanner = t(.accountConnected)
                 retryPendingAuthTaskIfAny()
             case .notCompleted:
@@ -1904,6 +1907,7 @@ final class AppModel: ObservableObject {
     func updateAccount(key: String, state newState: AccountConnectionState, label: String = "") {
         if let idx = accounts.firstIndex(where: { $0.key == key }) {
             accounts[idx].state = newState
+            accounts[idx].check = newState == .connected ? .confirmed(Date()) : nil
             if !label.isEmpty {
                 accounts[idx].accountLabel = label
             }

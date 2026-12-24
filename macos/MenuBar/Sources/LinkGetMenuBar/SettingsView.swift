@@ -119,14 +119,18 @@ struct SettingsView: View {
         let name = account.displayName(lang: model.lang)
         if account.authKind == .noLoginNeeded {
             row(account.symbolName, name) {
-                Text(model.t(.accountNoSignInNeeded)).foregroundStyle(palette.textSecondary)
                 ReadyMark()
                 // Keeps the check in line with the rows that have a menu.
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).hidden()
             }
+            .accessibilityElement(children: .combine).accessibilityValue(model.t(.accountNoSignInNeeded))
         } else if account.state == .connected {
             MenuRow(symbol: account.symbolName, title: name,
                     value: [account.accountLabel, model.tr("已登录", "Signed In")].filter { !$0.isEmpty }.joined(separator: " · "), ready: true, height: 34) {
+                // Details stay in here; the row itself only shows the check.
+                let details = [account.accountLabel, checkText(account)].filter { !$0.isEmpty }
+                ForEach(details, id: \.self) { Text($0) }
+                if !details.isEmpty { Divider() }
                 Button(model.t(.reloginAction)) { signIn(account) }
                 Button(model.t(.disconnectAction), role: .destructive) { model.disconnectAccount(key: account.key) }
             }
@@ -142,6 +146,17 @@ struct SettingsView: View {
                         .modifier(RowCapsule(minWidth: model.lang.isChinese ? 76 : 114))
                 }
             }.rowButton()
+        }
+    }
+
+    private func checkText(_ account: PlatformAccountStatus) -> String {
+        switch account.check {
+        case .confirmed(let date):
+            let style = Date.FormatStyle(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened)
+                .locale(Locale(identifier: model.lang.isChinese ? "zh_CN" : "en_US"))
+            return model.tr("网站已确认登录 · \(date.formatted(style))", "Confirmed by the site · \(date.formatted(style))")
+        case .unconfirmed: return model.tr("这次没能向网站确认，显示的是上次的状态", "Could not confirm with the site. Showing the last known state")
+        case nil: return ""
         }
     }
 

@@ -1300,7 +1300,7 @@ class Wave2IntegrationTests(unittest.TestCase):
             self.assertEqual(status_fresh["platforms"]["baidu"]["state"], "saved")
 
             # `--verify` marks expired when live check reports expired
-            with patch.object(commands_wave2, "_verify_pan_provider_live", return_value=(True, "")):
+            with patch.object(commands_wave2, "_verify_pan_provider_live", return_value=(True, "", False)):
                 code, out, err = self.run_cli("auth", "status", "--verify", "--json")
             self.assertEqual(code, 0, out + err)
             verified = json.loads(out)
@@ -1356,6 +1356,21 @@ class Wave2IntegrationTests(unittest.TestCase):
             self.assertEqual(self._state("bilibili"), (True, "saved"))
             self._state("bilibili", verify=True)
             self.assertEqual(self._state("bilibili"), (False, "expired"))
+
+    def test_verify_says_which_accounts_the_site_confirmed(self):
+        cookies = accounts.path_for("bilibili.com")
+        cookies.parent.mkdir(parents=True)
+        cookies.write_text("# Netscape HTTP Cookie File\n.bilibili.com\tTRUE\t/\tTRUE\t4102444800\tSESSDATA\tx\n")
+        with patch.object(accounts, "check_session") as check:
+            item = commands_wave2.collect_auth_status()["platforms"]["bilibili"]
+            self.assertNotIn("verified", item)
+            for answer, verified, label in ((accounts.Session("valid", "Valid", "Reader"), True, "Reader"),
+                                            (accounts.Session("unverified", "Network check failed"), False, None)):
+                check.return_value = answer
+                item = commands_wave2.collect_auth_status(verify=True)["platforms"]["bilibili"]
+                self.assertEqual((item["ready"], item["verified"], item.get("account_label")), (True, verified, label))
+            check.return_value = accounts.Session("invalid", "Session rejected")
+            self.assertNotIn("verified", commands_wave2.collect_auth_status(verify=True)["platforms"]["bilibili"])
 
     def test_verify_asks_google_even_for_an_unexpired_token_and_saves_nothing(self):
         token = commands_wave2._gdrive_token_path()

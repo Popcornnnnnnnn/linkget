@@ -1081,6 +1081,15 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(L10n.text(.accountExpired, lang: .en), "Expired")
     }
 
+    func testAuthStatusCarriesTheSiteAnswerAndAccountName() throws {
+        let json = #"{"platforms": {"bilibili": {"ready": true, "state": "saved", "verified": true, "account_label": "Reader"}, "weixin": {"ready": true, "verified": false}, "telegram": {"ready": true}}}"#
+        let parsed = try JSONParsers.parseAuthStatusDetailJSON(Data(json.utf8))
+        XCTAssertEqual(parsed["bilibili"]?.verified, true)
+        XCTAssertEqual(parsed["bilibili"]?.accountLabel, "Reader")
+        XCTAssertEqual(parsed["weixin"]?.verified, false)
+        XCTAssertEqual(parsed["telegram"].map { $0.verified == nil }, true)
+    }
+
     func testBrowserSignInCountsOnlyWhenTheSiteConfirmsIt() {
         func outcome(_ json: String, _ code: Int32) -> JSONParsers.BrowserSignInOutcome {
             JSONParsers.browserSignInOutcome(Data(json.utf8), exitCode: code)

@@ -667,12 +667,18 @@ public enum JSONParsers {
         public let state: String
         public let clientConfigured: Bool
         public let apiConfigured: Bool
+        /// Whether the site confirmed the sign-in just now, or nil if it was not asked.
+        public let verified: Bool?
+        public let accountLabel: String
 
-        public init(ready: Bool, state: String = "", clientConfigured: Bool = false, apiConfigured: Bool = false) {
+        public init(ready: Bool, state: String = "", clientConfigured: Bool = false, apiConfigured: Bool = false,
+                    verified: Bool? = nil, accountLabel: String = "") {
             self.ready = ready
             self.state = state
             self.clientConfigured = clientConfigured
             self.apiConfigured = apiConfigured
+            self.verified = verified
+            self.accountLabel = accountLabel
         }
     }
 
@@ -692,7 +698,9 @@ public enum JSONParsers {
                         ready: ready,
                         state: state,
                         clientConfigured: clientConfigured,
-                        apiConfigured: apiConfigured
+                        apiConfigured: apiConfigured,
+                        verified: sub["verified"].map { boolValue($0) },
+                        accountLabel: stringValue(sub["account_label"])
                     )
                 } else {
                     result[k.lowercased()] = AuthPlatformSnapshot(ready: boolValue(v))
@@ -710,7 +718,9 @@ public enum JSONParsers {
                         ready: ready,
                         state: state,
                         clientConfigured: clientConfigured,
-                        apiConfigured: apiConfigured
+                        apiConfigured: apiConfigured,
+                        verified: row["verified"].map { boolValue($0) },
+                        accountLabel: stringValue(row["account_label"])
                     )
                 }
             }

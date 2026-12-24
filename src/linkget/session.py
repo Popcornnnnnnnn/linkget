@@ -134,6 +134,7 @@ def webpage_login(domain, html):
 class Session:
     state: str
     detail: str
+    account: str = ""
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -175,7 +176,7 @@ def classify_response(domain, code, data):
         account = data.get("data")
         account = account if isinstance(account, dict) else {}
         if code == 200 and data.get("code") == 0 and account.get("isLogin") is True and account.get("mid"):
-            return Session("valid", "Valid")
+            return Session("valid", "Valid", str(account.get("uname") or ""))
         if data.get("code") == -101 or (data.get("code") == 0 and account.get("isLogin") is False):
             return Session("invalid", "Session rejected")
     elif domain in {"tiktok.com", "douyin.com"}:

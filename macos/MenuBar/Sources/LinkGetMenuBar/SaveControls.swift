@@ -48,6 +48,7 @@ struct MenuRow<Options: View>: View {
     let symbol: String
     let title: String
     let value: String
+    /// Shows a green check instead of the value, which VoiceOver still reads.
     var ready = false
     var height: CGFloat = 32
     @ViewBuilder let options: Options
@@ -58,8 +59,9 @@ struct MenuRow<Options: View>: View {
                 Image(systemName: symbol).font(.system(size: 13)).symbolRenderingMode(.monochrome).frame(width: 20)
                 Text(title).fixedSize()
                 Spacer(minLength: 12)
-                Text(value).foregroundStyle(palette.textSecondary).lineLimit(1).truncationMode(.middle)
-                if ready { ReadyMark() }
+                if ready { ReadyMark() } else {
+                    Text(value).foregroundStyle(palette.textSecondary).lineLimit(1).truncationMode(.middle)
+                }
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(palette.textTertiary)
             }
