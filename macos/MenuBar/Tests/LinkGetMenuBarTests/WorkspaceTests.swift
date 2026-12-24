@@ -273,14 +273,17 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(JSONParsers.completedFilePath(Data(#"{"ok":true,"report":{"written_files":["a","b"]}}"#.utf8)))
     }
 
-    func testAccountsPageListsMainlandServicesFirst() {
+    func testAccountsPageListsWellKnownServicesFirst() {
         var accounts = PlatformAccountStatus.defaultCatalog()
-        for (key, state) in [("x", AccountConnectionState.connected), ("bilibili", .connected), ("gdrive", .expired), ("quark", .expired)] {
-            accounts[accounts.firstIndex { $0.key == key }!].state = state
-        }
-        let page = PlatformAccountStatus.accountsPage(accounts)
-        XCTAssertEqual(page.rows.map(\.key),
-                       ["quark", "bilibili", "weixin", "baidu", "pan123", "gdrive", "x", "mega", "telegram", "pikpak"])
-        XCTAssertEqual(page.others.map(\.key), ["xiaohongshu", "douyin", "weibo", "instagram", "youtube", "tiktok", "pixiv"])
+        let common = ["douyin", "weixin", "bilibili", "xiaohongshu", "weibo", "baidu", "quark", "pan123",
+                      "youtube", "instagram", "x", "tiktok", "telegram", "gdrive"]
+        var page = PlatformAccountStatus.accountsPage(accounts)
+        XCTAssertEqual(page.rows.map(\.key), common)
+        XCTAssertEqual(page.others.map(\.key), ["pixiv", "pikpak", "mega"])
+
+        accounts[accounts.firstIndex { $0.key == "pikpak" }!].state = .connected
+        page = PlatformAccountStatus.accountsPage(accounts)
+        XCTAssertEqual(page.rows.map(\.key), common + ["pikpak"])
+        XCTAssertEqual(page.others.map(\.key), ["pixiv", "mega"])
     }
 }

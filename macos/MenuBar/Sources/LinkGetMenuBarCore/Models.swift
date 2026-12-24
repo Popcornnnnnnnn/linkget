@@ -898,22 +898,22 @@ public struct PlatformAccountStatus: Identifiable, Equatable, Codable, Sendable 
         return hosts.first { $0.value.contains { host == $0 || host.hasSuffix("." + $0) } }?.key
     }
 
-    private static let mainlandKeys: Set = ["weixin", "bilibili", "baidu", "quark", "pan123", "xiaohongshu", "douyin", "weibo"]
+    /// Best-known first: mainland China, then the rest of the world.
+    private static let pageOrder = [
+        "douyin", "weixin", "bilibili", "xiaohongshu", "weibo", "baidu", "quark", "pan123",
+        "youtube", "instagram", "x", "tiktok", "telegram", "gdrive",
+    ]
 
-    /// The accounts page: services from mainland China first. In each half, sign-ins to renew, then what works,
-    /// then what can be added. `others` are sites that stay in the menu until used.
+    /// The accounts page. `others` are the less common services, which stay in a menu until used.
     public static func accountsPage(_ accounts: [PlatformAccountStatus]) -> (rows: [PlatformAccountStatus], others: [PlatformAccountStatus]) {
-        let rank = { (account: PlatformAccountStatus) in
-            account.state == .expired ? 0 : account.authKind == .noLoginNeeded ? 2 : account.state == .connected ? 1
-                : account.authKind == .browserSignIn ? 4 : 3
+        let common = pageOrder.compactMap { key in accounts.first { $0.key == key } }
+        let rest = accounts.filter { !pageOrder.contains($0.key) }
+        let isUsed = { (account: PlatformAccountStatus) in
+            account.authKind != .noLoginNeeded && (account.state == .connected || account.state == .expired)
         }
-        let sorted = [true, false].flatMap { mainland in
-            (0...4).flatMap { group in accounts.filter { mainlandKeys.contains($0.key) == mainland && rank($0) == group } }
-        }
-        return (sorted.filter { rank($0) < 4 }, sorted.filter { rank($0) == 4 })
+        return (common + rest.filter(isUsed), rest.filter { !isUsed($0) })
     }
 
-    /// Most links on these sites work without an account, so they stay out of the list until used.
     private static let browserSites: [PlatformAccountStatus] = [
         ("instagram", "Instagram", "Instagram", "camera"), ("x", "X", "X", "at"),
         ("youtube", "YouTube", "YouTube", "play.rectangle"), ("xiaohongshu", "小红书", "Xiaohongshu", "book.closed"),

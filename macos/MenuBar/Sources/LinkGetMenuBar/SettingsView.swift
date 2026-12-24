@@ -119,7 +119,11 @@ struct SettingsView: View {
             MenuRow(symbol: "plus.circle", title: model.tr("登录其他网站", "Sign In to Another Site"),
                     value: model.tr(names.joined(separator: "、") + "等", names.joined(separator: ", ") + " and more"), height: 34) {
                 ForEach(page.others) { account in
-                    Button(account.displayName(lang: model.lang)) { model.signIn(account) }
+                    if account.authKind == .noLoginNeeded {
+                        Text(account.displayName(lang: model.lang) + " · " + model.t(.accountNoSignInNeeded))
+                    } else {
+                        Button(account.displayName(lang: model.lang)) { model.signIn(account) }
+                    }
                 }
             }
         }
@@ -127,14 +131,7 @@ struct SettingsView: View {
 
     @ViewBuilder private func accountRow(_ account: PlatformAccountStatus) -> some View {
         let name = account.displayName(lang: model.lang)
-        if account.authKind == .noLoginNeeded {
-            row(account.symbolName, name) {
-                ReadyMark()
-                // Keeps the check in line with the rows that have a menu.
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).hidden()
-            }
-            .accessibilityElement(children: .combine).accessibilityValue(model.t(.accountNoSignInNeeded))
-        } else if account.state == .connected {
+        if account.state == .connected {
             MenuRow(symbol: account.symbolName, title: name,
                     value: [account.accountLabel, model.tr("已登录", "Signed In")].filter { !$0.isEmpty }.joined(separator: " · "), ready: true, height: 34) {
                 // Details stay in here; the row itself only shows the check.
