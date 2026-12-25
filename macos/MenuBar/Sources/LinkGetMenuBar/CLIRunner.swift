@@ -322,6 +322,7 @@ final class CLIRunner: @unchecked Sendable {
         proxyOverride: String = "",
         otherFolder: String = "",
         interruptOnCancel: Bool = false,
+        stdinText: String? = nil,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> CLIExecutionResult {
         try await execute(
@@ -331,6 +332,7 @@ final class CLIRunner: @unchecked Sendable {
             proxyOverride: proxyOverride,
             otherFolder: otherFolder,
             interruptOnCancel: interruptOnCancel,
+            stdinText: stdinText,
             onLine: onLine,
             onStdoutLine: nil
         )
@@ -443,6 +445,7 @@ final class CLIRunner: @unchecked Sendable {
         proxyOverride: String,
         otherFolder: String = "",
         interruptOnCancel: Bool = false,
+        stdinText: String? = nil,
         onLine: (@Sendable (String) -> Void)?,
         onStdoutLine: (@Sendable (String) -> Void)?
     ) async throws -> CLIExecutionResult {
@@ -491,6 +494,12 @@ final class CLIRunner: @unchecked Sendable {
                 let stderrPipe = Pipe()
                 process.standardOutput = stdoutPipe
                 process.standardError = stderrPipe
+                var stdinPipe: Pipe?
+                if stdinText != nil {
+                    let pipe = Pipe()
+                    process.standardInput = pipe
+                    stdinPipe = pipe
+                }
 
                 let accumulator = OutputAccumulator(onLine: onLine, onStdoutLine: onStdoutLine)
 
@@ -533,6 +542,12 @@ final class CLIRunner: @unchecked Sendable {
 
                 do {
                     try process.run()
+                    if let stdinText, let stdinPipe {
+                        if let data = stdinText.data(using: .utf8) {
+                            stdinPipe.fileHandleForWriting.write(data)
+                        }
+                        try? stdinPipe.fileHandleForWriting.close()
+                    }
                     if let taskID {
                         let cancelledDuringLaunch = self.registerOrDetectCancel(process, for: taskID)
                         if cancelledDuringLaunch {

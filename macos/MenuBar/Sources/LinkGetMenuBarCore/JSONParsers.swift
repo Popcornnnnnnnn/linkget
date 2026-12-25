@@ -996,4 +996,73 @@ public enum JSONParsers {
         }
         return String(text[range])
     }
+
+    // MARK: - Cloud Sync & Upgrade Check
+
+    public static func parseCloudSyncStatusJSON(_ raw: String) throws -> CloudSyncStatus {
+        guard let data = raw.data(using: .utf8) else { throw JSONParseError.invalidJSON }
+        return try parseCloudSyncStatusJSON(data)
+    }
+
+    public static func parseCloudSyncStatusJSON(_ data: Data) throws -> CloudSyncStatus {
+        guard let dict = try jsonObject(with: data) as? [String: Any] else {
+            throw JSONParseError.invalidJSON
+        }
+        let target: [String: Any]
+        if let nested = dict["status"] as? [String: Any] {
+            target = nested
+        } else {
+            target = dict
+        }
+        let rawDevices = (target["devices"] as? [[String: Any]]) ?? (dict["devices"] as? [[String: Any]]) ?? []
+        let devices = rawDevices.compactMap { item -> CloudSyncDevice? in
+            guard let id = item["device_id"] as? String, !id.isEmpty else { return nil }
+            return CloudSyncDevice(
+                deviceID: id,
+                deviceName: (item["device_name"] as? String) ?? String(id.prefix(8)),
+                updatedAt: item["updated_at"] as? String,
+                cliVersion: item["cli_version"] as? String
+            )
+        }
+        let warnings = (dict["warnings"] as? [String]) ?? []
+        return CloudSyncStatus(
+            enabled: boolValue(target["enabled"], default: false),
+            syncDir: (target["sync_dir"] as? String) ?? "",
+            icloudDriveAvailable: boolValue(target["icloud_drive_available"], default: false),
+            deviceName: (target["device_name"] as? String) ?? "",
+            syncLibrary: boolValue(target["sync_library"], default: true),
+            syncPreferences: boolValue(target["sync_preferences"], default: true),
+            syncAccounts: boolValue(target["sync_accounts"], default: true),
+            accountKeyConfigured: boolValue(target["account_key_configured"], default: false),
+            vaultInitialized: boolValue(target["vault_initialized"], default: false),
+            lastSyncAt: (target["last_sync_at"] as? String) ?? (dict["synced_at"] as? String),
+            devicesCount: intValue(target["devices_count"]) ?? devices.count,
+            devices: devices,
+            warnings: warnings
+        )
+    }
+
+    public static func parseUpgradeCheckJSON(_ raw: String) throws -> UpgradeCheckStatus {
+        guard let data = raw.data(using: .utf8) else { throw JSONParseError.invalidJSON }
+        return try parseUpgradeCheckJSON(data)
+    }
+
+    public static func parseUpgradeCheckJSON(_ data: Data) throws -> UpgradeCheckStatus {
+        guard let dict = try jsonObject(with: data) as? [String: Any] else {
+            throw JSONParseError.invalidJSON
+        }
+        return UpgradeCheckStatus(
+            currentCLI: (dict["current"] as? String) ?? "",
+            latestVersion: (dict["latest"] as? String) ?? "",
+            updateAvailable: boolValue(dict["update_available"], default: false),
+            appInstalled: boolValue(dict["app_installed"], default: false),
+            appVersion: dict["app_version"] as? String,
+            appCommit: dict["app_commit"] as? String,
+            appUpdateAvailable: boolValue(dict["app_update_available"], default: false),
+            appVersionDrift: boolValue(dict["app_version_drift"], default: false),
+            installDrift: boolValue(dict["install_drift"], default: false),
+            installMethod: (dict["install_method"] as? String) ?? "unknown",
+            releaseURL: (dict["release_url"] as? String) ?? ""
+        )
+    }
 }

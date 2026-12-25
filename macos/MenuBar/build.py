@@ -111,6 +111,23 @@ USAGE_DESCRIPTIONS = {
 }
 
 
+def _git_short_commit() -> str:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "--short=12", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            sha = proc.stdout.strip()
+            if sha:
+                return sha
+    except OSError:
+        pass
+    return "unknown"
+
+
 def _codesign(path: Path, identity: str | None, *, entitlements: Path | None = None) -> None:
     command = ["/usr/bin/codesign", "--force", "--sign", identity or "-"]
     if identity:
@@ -295,6 +312,8 @@ def build_bundle(
         "CFBundlePackageType": "APPL",
         "CFBundleShortVersionString": VERSION,
         "CFBundleVersion": str(sum(int(part) * scale for part, scale in zip(VERSION.split("."), (10000, 100, 1)))),
+        "LinkGetGitCommit": _git_short_commit(),
+        "LinkGetBuildChannel": "release" if (identity and notary_profile) else "dev",
         "LSMinimumSystemVersion": MINIMUM_MACOS,
         "LSUIElement": True,
         "NSHighResolutionCapable": True,

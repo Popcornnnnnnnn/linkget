@@ -1300,6 +1300,111 @@ public struct MenuBarSettings: Equatable, Codable, Sendable {
     }
 }
 
+public struct CloudSyncDevice: Identifiable, Equatable, Sendable {
+    public let deviceID: String
+    public let deviceName: String
+    public let updatedAt: String?
+    public let cliVersion: String?
+    public var id: String { deviceID }
+
+    public init(deviceID: String, deviceName: String, updatedAt: String? = nil, cliVersion: String? = nil) {
+        self.deviceID = deviceID
+        self.deviceName = deviceName
+        self.updatedAt = updatedAt
+        self.cliVersion = cliVersion
+    }
+}
+
+public struct CloudSyncStatus: Equatable, Sendable {
+    public let enabled: Bool
+    public let syncDir: String
+    public let icloudDriveAvailable: Bool
+    public let deviceName: String
+    public let syncLibrary: Bool
+    public let syncPreferences: Bool
+    public let syncAccounts: Bool
+    public let accountKeyConfigured: Bool
+    public let vaultInitialized: Bool
+    public let lastSyncAt: String?
+    public let devicesCount: Int
+    public let devices: [CloudSyncDevice]
+    public let warnings: [String]
+
+    public init(
+        enabled: Bool,
+        syncDir: String,
+        icloudDriveAvailable: Bool,
+        deviceName: String,
+        syncLibrary: Bool,
+        syncPreferences: Bool,
+        syncAccounts: Bool,
+        accountKeyConfigured: Bool,
+        vaultInitialized: Bool,
+        lastSyncAt: String?,
+        devicesCount: Int,
+        devices: [CloudSyncDevice] = [],
+        warnings: [String] = []
+    ) {
+        self.enabled = enabled
+        self.syncDir = syncDir
+        self.icloudDriveAvailable = icloudDriveAvailable
+        self.deviceName = deviceName
+        self.syncLibrary = syncLibrary
+        self.syncPreferences = syncPreferences
+        self.syncAccounts = syncAccounts
+        self.accountKeyConfigured = accountKeyConfigured
+        self.vaultInitialized = vaultInitialized
+        self.lastSyncAt = lastSyncAt
+        self.devicesCount = devicesCount
+        self.devices = devices
+        self.warnings = warnings
+    }
+}
+
+public struct UpgradeCheckStatus: Equatable, Sendable {
+    public let currentCLI: String
+    public let latestVersion: String
+    public let updateAvailable: Bool
+    public let appInstalled: Bool
+    public let appVersion: String?
+    public let appCommit: String?
+    public let appUpdateAvailable: Bool
+    public let appVersionDrift: Bool
+    public let installDrift: Bool
+    public let installMethod: String
+    public let releaseURL: String
+
+    public init(
+        currentCLI: String,
+        latestVersion: String,
+        updateAvailable: Bool,
+        appInstalled: Bool,
+        appVersion: String?,
+        appCommit: String?,
+        appUpdateAvailable: Bool,
+        appVersionDrift: Bool,
+        installDrift: Bool,
+        installMethod: String,
+        releaseURL: String
+    ) {
+        self.currentCLI = currentCLI
+        self.latestVersion = latestVersion
+        self.updateAvailable = updateAvailable
+        self.appInstalled = appInstalled
+        self.appVersion = appVersion
+        self.appCommit = appCommit
+        self.appUpdateAvailable = appUpdateAvailable
+        self.appVersionDrift = appVersionDrift
+        self.installDrift = installDrift
+        self.installMethod = installMethod
+        self.releaseURL = releaseURL
+    }
+
+    public var needsAttention: Bool {
+        updateAvailable || appUpdateAvailable || appVersionDrift || installDrift
+    }
+}
+
 public enum ByteFormatting {
     public static func formatBytes(_ bytes: Int64) -> String {
         guard bytes > 0 else { return "0 B" }

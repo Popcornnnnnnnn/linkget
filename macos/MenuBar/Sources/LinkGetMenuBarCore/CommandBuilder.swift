@@ -522,4 +522,44 @@ public enum CommandBuilder {
         }
         return true
     }
+
+    // MARK: - Cloud Sync & Version Parity
+
+    public static func buildSyncStatusArguments() -> [String] {
+        ["sync", "status", "--json"]
+    }
+
+    public static func buildSyncEnableArguments(
+        syncDir: String? = nil,
+        syncAccounts: Bool = true
+    ) -> [String] {
+        var args = ["sync", "enable", "--json", "--non-interactive"]
+        if let dir = syncDir?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty {
+            args.append(contentsOf: ["--dir", dir])
+        }
+        if !syncAccounts {
+            args.append("--no-accounts")
+        }
+        return args
+    }
+
+    public static func buildSyncDisableArguments() -> [String] {
+        ["sync", "disable", "--json"]
+    }
+
+    public static func buildSyncNowArguments() -> [String] {
+        ["sync", "now", "--json", "--non-interactive"]
+    }
+
+    public static func buildSyncPassphraseArguments() -> [String] {
+        ["sync", "set-passphrase", "--passphrase-stdin", "--json", "--non-interactive"]
+    }
+
+    public static func buildUpgradeCheckArguments() -> [String] {
+        ["upgrade", "--check", "--json"]
+    }
+
+    public static func buildUpgradeRunArguments(appOnly: Bool = false) -> [String] {
+        appOnly ? ["upgrade", "--app-only"] : ["upgrade"]
+    }
 }

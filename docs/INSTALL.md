@@ -18,15 +18,25 @@ linkget install-menubar
 open ~/Applications/LinkGet.app
 ```
 
-This downloads the app of the same version from the GitHub release and checks its SHA-256 and signature. It never replaces an existing app: after an upgrade, move the old `LinkGet.app` to the Trash and run the command again. The app is signed with a Developer ID certificate and notarized by Apple, so you can also download the DMG from the [GitHub release](https://github.com/Popcornnnnnnnn/linkget/releases/latest). The app uses the `linkget` command, so install that first.
+This downloads the app of the same version from the GitHub release and checks its SHA-256 and signature. By default it never replaces an existing app; pass `--upgrade` to verify and atomically replace `~/Applications/LinkGet.app` (and relaunch it if running). The app is signed with a Developer ID certificate and notarized by Apple, so you can also download the DMG from the [GitHub release](https://github.com/Popcornnnnnnnn/linkget/releases/latest). The app uses the `linkget` command, so install that first.
 
-To update linkget and its download engines:
+To update both the CLI and `LinkGet.app` in lockstep (keeping versions aligned across Macs):
 
 ```sh
-linkget upgrade
+linkget upgrade               # upgrades CLI and atomically upgrades ~/Applications/LinkGet.app
+linkget upgrade --check       # inspect CLI, App, and latest GitHub release versions
+linkget upgrade --app-only    # align LinkGet.app to the installed CLI version
 # or manually via Homebrew:
 brew update
 brew upgrade linkget gallery-dl yt-dlp ffmpeg deno
+```
+
+To sync library history, portable preferences, and E2E-encrypted account logins across your Macs via iCloud Drive:
+
+```sh
+linkget sync enable
+linkget sync set-passphrase   # optional: encrypts cookies/tokens locally with AES-256-GCM before iCloud Drive sync
+linkget sync status
 ```
 
 Interactive terminal runs automatically check for a newer GitHub release at most once every 24 hours without delaying command execution. Set `LINKGET_NO_UPDATE_CHECK=1` to disable update notifications.

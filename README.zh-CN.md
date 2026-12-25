@@ -181,7 +181,8 @@ linkget cloud status
 
 | 命令 | 用途 |
 | --- | --- |
-| `linkget install-menubar` | 安装原生 macOS 菜单栏应用（`LinkGet.app`） |
+| `linkget install-menubar` | 安装或原子升级（`--upgrade`）原生 macOS 菜单栏应用（`LinkGet.app`） |
+| `linkget sync [status\|enable\|now\|set-passphrase]` | 通过 iCloud Drive 在多台 Mac 间同步资料库、跨机偏好设置与端到端加密账号登录态 |
 | `linkget tui` | 启动交互式暗色终端界面（Dark TUI） |
 | `linkget mcp` | 运行 20 工具标准库 JSON-RPC 2.0 stdio MCP 服务 |
 | `linkget setup [TOPIC]` / `linkget guide [TOPIC]` | 首次向导（`--lang zh\|en`）与分场景操作指南 |
