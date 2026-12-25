@@ -41,7 +41,12 @@ struct SettingsView: View {
         .font(.system(size: 13)).foregroundStyle(palette.textPrimary)
         // No toggle style here: a menu item that inherits one is disabled.
         .controlSize(.small).tint(palette.accent)
-        .task { if !model.isHeadlessCapture { await model.refreshAccountsStatus(verify: true) } }
+        .task {
+            guard !model.isHeadlessCapture else { return }
+            async let acc: Void = model.refreshAccountsStatus(verify: true)
+            async let sync: Void = model.refreshCloudSyncStatus()
+            _ = await (acc, sync)
+        }
     }
 
     private func jump(_ scroll: ScrollViewProxy) {
