@@ -5,9 +5,14 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.lgPalette) private var palette
     @ObservedObject var model: AppModel
-    @State private var open: Set<SettingsGroup> = [.accounts, .saving, .general]
+    @State private var open: Set<SettingsGroup>
     @State private var showsTools = false
     @FocusState private var focusedField: String?
+
+    init(model: AppModel, initialOpenGroups: Set<SettingsGroup> = [.accounts, .saving, .sync, .general, .updates]) {
+        self.model = model
+        _open = State(initialValue: initialOpenGroups)
+    }
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -16,7 +21,9 @@ struct SettingsView: View {
                     DiagnosisSlot(model: model)
                     group(.accounts, "person.crop.circle", model.t(.navAccounts), status: { accountStatus }) { accounts }
                     group(.saving, "square.and.arrow.down", model.tr("保存", "Saving"), status: { EmptyView() }) { saving }
+                    group(.sync, "icloud", model.tr("iCloud 云同步", "iCloud Sync"), status: { syncStatusBadge.allowsHitTesting(false) }) { cloudSync }
                     group(.general, "gearshape", model.t(.general), status: { EmptyView() }) { general }
+                    group(.updates, "arrow.triangle.2.circlepath", model.tr("版本与更新", "Version & Updates"), status: { updateStatusBadge.allowsHitTesting(false) }) { updates }
                     group(.ai, "sparkles", model.tr("AI 工具", "AI Tools"),
                           status: { Text(model.tr("让 AI 帮你存链接", "Let your AI save links")).allowsHitTesting(false) }) { aiTools }
                     group(.doctor, "wrench.and.screwdriver", model.tr("运行检查", "Health Check"), status: { doctorStatus.allowsHitTesting(false) }) { doctor }
@@ -217,6 +224,171 @@ struct SettingsView: View {
                 model.saveSettings()
             }), HotkeyConfig.presets.map { (Optional($0), $0.displayLabel) } + [(nil, model.tr("关闭", "Off"))])
         field("network", model.t(.settingsProxy), model.tr("留空则跟随系统", "Empty follows the system"), \.proxyOverride)
+    }
+
+    // MARK: - iCloud Sync
+
+    @ViewBuilder private var syncStatusBadge: some View {
+        if model.isSyncing {
+            Text(model.tr("正在同步…", "Syncing…"))
+        } else if let sync = model.cloudSyncStatus {
+            if sync.enabled {
+                Text(model.tr("已开启 · \(max(1, sync.devicesCount)) 台 Mac", "On · \(max(1, sync.devicesCount)) Mac(s)"))
+            } else {
+                Text(model.tr("未开启", "Off"))
+            }
+        }
+    }
+
+    @ViewBuilder private var cloudSync: some View {
+        let sync = model.cloudSyncStatus
+        let isEnabled = sync?.enabled ?? false
+        toggle("icloud", model.tr("通过 iCloud Drive 同步多台 Mac", "Sync across Macs via iCloud Drive"), Binding(
+            get: { isEnabled },
+            set: { model.toggleCloudSync($0) }
+        )).disabled(model.isSyncing)
+        Text(model.tr(
+            "同步资料库（历史、文件夹、标签、笔记、封面）、跨机偏好设置，以及端到端加密的账号登录态。本机路径与密钥不会明文上传。",
+            "Syncs your library, portable preferences, and E2E-encrypted logins via iCloud Drive. Machine-local paths never leave this Mac."
+        ))
+        .foregroundStyle(palette.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 6)
+
+        if isEnabled {
+            toggle("lock.shield", model.tr("端到端加密同步账号登录态", "Sync E2E-encrypted account logins"), Binding(
+                get: { sync?.syncAccounts ?? true },
+                set: { model.toggleSyncAccounts($0) }
+            )).disabled(model.isSyncing)
+            Button { model.openSyncPassphraseSheet() } label: {
+                row("key.horizontal", model.tr("账号同步口令", "Sync Passphrase")) {
+                    let configured = sync?.accountKeyConfigured ?? false
+                    let vaultExists = sync?.vaultInitialized ?? false
+                    Text(configured
+                         ? model.tr("已验证", "Ready")
+                         : (vaultExists ? model.tr("输入口令解锁", "Unlock Vault") : model.tr("设置口令", "Set Passphrase")))
+                        .modifier(RowCapsule(minWidth: model.lang.isChinese ? 76 : 104))
+                }
+            }.rowButton()
+
+            if let syncDir = sync?.syncDir, !syncDir.isEmpty {
+                row("folder", model.tr("同步目录", "Sync Folder")) {
+                    Text((syncDir as NSString).abbreviatingWithTildeInPath)
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            if let lastSync = sync?.lastSyncAt, !lastSync.isEmpty {
+                row("clock", model.tr("上次同步", "Last Synced")) {
+                    Text(lastSync.prefix(19).replacingOccurrences(of: "T", with: " ") + " UTC")
+                        .foregroundStyle(palette.textSecondary)
+                }
+            }
+            if let msg = model.syncStatusMessage, !msg.isEmpty {
+                Text(msg)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.amberText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 4)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button(model.isSyncing ? model.tr("同步中…", "Syncing…") : model.tr("立即同步", "Sync Now")) {
+                    Task { await model.syncNow(silent: false) }
+                }
+                .buttonStyle(RowButtonStyle())
+                .disabled(model.isSyncing)
+            }.padding(.vertical, 6)
+        }
+    }
+
+    // MARK: - Version & Updates
+
+    @ViewBuilder private var updateStatusBadge: some View {
+        if model.isCheckingUpdates || model.isUpgrading {
+            Text(model.tr("处理中…", "Working…"))
+        } else if let check = model.upgradeCheck {
+            if check.updateAvailable || check.appUpdateAvailable {
+                Text(model.tr("有新版 v\(check.latestVersion)", "v\(check.latestVersion) available"))
+                    .foregroundStyle(palette.amberText)
+            } else if check.appVersionDrift || check.installDrift {
+                Text(model.tr("版本不一致", "Version drift"))
+                    .foregroundStyle(palette.amberText)
+            } else if !check.currentCLI.isEmpty {
+                Text("v\(check.currentCLI)")
+            }
+        } else if !model.appBundleVersion.isEmpty {
+            Text("v\(model.appBundleVersion)")
+        }
+    }
+
+    @ViewBuilder private var updates: some View {
+        let appVer = model.appBundleVersion.isEmpty ? (model.upgradeCheck?.appVersion ?? "—") : model.appBundleVersion
+        let commitSuffix = model.appBundleCommit.map { " (\($0))" } ?? ""
+        row("app.badge", model.tr("LinkGet.app 版本", "LinkGet.app Version")) {
+            Text("v\(appVer)\(commitSuffix)")
+                .foregroundStyle(palette.textSecondary)
+        }
+        row("terminal", model.tr("CLI 版本", "CLI Version")) {
+            let cliVer = model.upgradeCheck?.currentCLI ?? model.doctorStatus?.version ?? "—"
+            let method = model.upgradeCheck?.installMethod ?? ""
+            Text(method.isEmpty ? "v\(cliVer)" : "v\(cliVer) · \(method)")
+                .foregroundStyle(palette.textSecondary)
+        }
+        if let check = model.upgradeCheck, !check.latestVersion.isEmpty {
+            row("sparkles", model.tr("最新正式版", "Latest Release")) {
+                Text("v\(check.latestVersion)")
+                    .foregroundStyle((check.updateAvailable || check.appUpdateAvailable) ? palette.amberText : palette.textSecondary)
+            }
+            if check.appVersionDrift {
+                Text(model.tr(
+                    "检测到 LinkGet.app (v\(check.appVersion ?? "?")) 与 CLI (v\(check.currentCLI)) 版本不一致。点击下方「同步升级」可立即对齐。",
+                    "LinkGet.app (v\(check.appVersion ?? "?")) differs from CLI (v\(check.currentCLI)). Click Upgrade to align both."
+                ))
+                .font(.system(size: 12))
+                .foregroundStyle(palette.amberText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
+            }
+            if check.installDrift {
+                Text(model.tr(
+                    "本机检测到多个 linkget 安装源（例如 Homebrew 与 uv 并存），建议保留唯一安装渠道以保证多机一致。",
+                    "Multiple linkget installs detected on this Mac. Keep one install source to avoid stale builds."
+                ))
+                .font(.system(size: 12))
+                .foregroundStyle(palette.amberText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
+            }
+        }
+        if let msg = model.upgradeMessage, !msg.isEmpty {
+            Text(msg)
+                .font(.system(size: 12))
+                .foregroundStyle(palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
+        }
+        HStack(spacing: 8) {
+            Button(model.tr("检查更新", "Check for Updates")) {
+                Task { await model.checkForUpdates(silent: false) }
+            }
+            .buttonStyle(RowButtonStyle())
+            .disabled(model.isCheckingUpdates || model.isUpgrading)
+            Spacer()
+            let canUpgrade = (model.upgradeCheck?.updateAvailable == true)
+                || (model.upgradeCheck?.appUpdateAvailable == true)
+                || (model.upgradeCheck?.appVersionDrift == true)
+            let appOnly = (model.upgradeCheck?.updateAvailable == false) && (model.upgradeCheck?.appVersionDrift == true)
+            Button(model.isUpgrading
+                   ? model.tr("升级中…", "Upgrading…")
+                   : (appOnly ? model.tr("对齐 App 版本", "Align App Version") : model.tr("同步升级 CLI + App", "Upgrade CLI + App"))) {
+                Task { await model.runUpgrade(appOnly: appOnly) }
+            }
+            .buttonStyle(RowButtonStyle())
+            .disabled(model.isUpgrading || !canUpgrade)
+        }.padding(.vertical, 6)
     }
 
     // MARK: - AI tools

@@ -8,12 +8,14 @@ enum ActiveModalSheet: Identifiable, Equatable {
     case qrLogin(platformKey: String)
     case telegramWizard
     case gdriveWizard
+    case syncPassphrase
 
     var id: String {
         switch self {
         case .qrLogin(let key): return "qr-\(key)"
         case .telegramWizard: return "tg-wizard"
         case .gdriveWizard: return "gdrive-wizard"
+        case .syncPassphrase: return "sync-passphrase"
         }
     }
 }
@@ -29,7 +31,7 @@ struct PaletteItem: Identifiable {
 }
 
 enum SettingsGroup: Hashable {
-    case accounts, saving, general, ai, doctor, help
+    case accounts, saving, sync, general, updates, ai, doctor, help
 }
 
 struct SettingsJump: Equatable {
@@ -118,6 +120,39 @@ final class AppModel: ObservableObject {
     @Published var librarySortOrder: LibrarySortOrder = .newest
     @Published var libraryGridMode: Bool = true
     @Published var selectedHistoryID: String?
+
+    // Cloud Sync & Version Parity
+    @Published var cloudSyncStatus: CloudSyncStatus?
+    @Published var isSyncing: Bool = false
+    @Published var syncStatusMessage: String?
+    @Published var syncPassphraseError: String?
+    @Published var isSavingPassphrase: Bool = false
+    @Published var upgradeCheck: UpgradeCheckStatus?
+    @Published var isCheckingUpdates: Bool = false
+    @Published var isUpgrading: Bool = false
+    @Published var upgradeMessage: String?
+    private var autoSyncTask: Task<Void, Never>?
+
+    var appBundleVersion: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
+    }
+
+    var appBundleCommit: String? {
+        guard let commit = Bundle.main.object(forInfoDictionaryKey: "LinkGetGitCommit") as? String,
+              !commit.isEmpty, commit != "unknown" else { return nil }
+        return commit
+    }
+
+    var appBundleChannel: String {
+        (Bundle.main.object(forInfoDictionaryKey: "LinkGetBuildChannel") as? String) ?? "dev"
+    }
+
+    var hasVersionAttention: Bool {
+        if let check = upgradeCheck {
+            return check.needsAttention
+        }
+        return false
+    }
 
     // U14 Cloud / BT / TG
     @Published var telegramMode = false
@@ -239,7 +274,9 @@ final class AppModel: ObservableObject {
         async let doc: Void = runDoctor()
         async let acc: Void = refreshAccountsStatus()
         async let hist: Void = refreshHistory()
-        _ = await (doc, acc, hist)
+        async let sync: Void = refreshCloudSyncStatus(autoSyncIfEnabled: true)
+        async let upd: Void = checkForUpdates(silent: true)
+        _ = await (doc, acc, hist, sync, upd)
     }
 
     private func invalidateCloudAndTorrentResults() {
@@ -484,6 +521,7 @@ final class AppModel: ObservableObject {
         refreshCLIResolution()
         configureClipboardWatcher()
         configureGlobalHotkey()
+        scheduleAutoSync()
     }
 
     func setDestination(_ destination: SaveDestination) {
@@ -817,6 +855,7 @@ final class AppModel: ObservableObject {
                         soundName: self.state.settings.soundName
                     )
                     await self.refreshHistory()
+                    self.scheduleAutoSync()
                 } else {
                     let message = result.failureMessage("Exited with code \(result.exitCode)")
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: targetRaw, lang: self.lang)
@@ -1141,6 +1180,7 @@ final class AppModel: ObservableObject {
                         soundName: self.state.settings.soundName
                     )
                     await self.refreshHistory()
+                    self.scheduleAutoSync()
                 } else {
                     let message = result.failureMessage("Exited with code \(result.exitCode)")
                     let card = ErrorDiagnoser.diagnose(rawError: message, url: url, lang: self.lang)
@@ -2148,6 +2188,238 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Cloud Sync & Version Updates
+
+    func scheduleAutoSync() {
+        guard !isHeadlessCapture, cloudSyncStatus?.enabled == true else { return }
+        autoSyncTask?.cancel()
+        autoSyncTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+            await self?.syncNow(silent: true)
+        }
+    }
+
+    func refreshCloudSyncStatus(autoSyncIfEnabled: Bool = false) async {
+        guard !isHeadlessCapture else { return }
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
+        do {
+            let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildSyncStatusArguments())
+            if result.exitCode == 0, let parsed = try? JSONParsers.parseCloudSyncStatusJSON(result.stdout) {
+                cloudSyncStatus = parsed
+                if autoSyncIfEnabled && parsed.enabled {
+                    await syncNow(silent: true)
+                }
+            }
+        } catch {
+            // Keep existing status on transient CLI failures
+        }
+    }
+
+    func toggleCloudSync(_ enabled: Bool) {
+        guard !isHeadlessCapture, !isSyncing else { return }
+        isSyncing = true
+        syncStatusMessage = nil
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isSyncing = false }
+            guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else { return }
+            let args = enabled
+                ? CommandBuilder.buildSyncEnableArguments(
+                    syncLibrary: self.cloudSyncStatus?.syncLibrary ?? true,
+                    syncPreferences: self.cloudSyncStatus?.syncPreferences ?? true,
+                    syncAccounts: self.cloudSyncStatus?.syncAccounts ?? true
+                )
+                : CommandBuilder.buildSyncDisableArguments()
+            do {
+                let result = try await self.runner.run(executable: executable, arguments: args)
+                if result.exitCode == 0 {
+                    if let parsed = try? JSONParsers.parseCloudSyncStatusJSON(result.stdout) {
+                        self.cloudSyncStatus = parsed
+                    } else {
+                        await self.refreshCloudSyncStatus()
+                    }
+                    if enabled {
+                        self.reloadSyncedSettingsFromDisk()
+                        await self.refreshHistory()
+                        await self.refreshAccountsStatus()
+                        self.statusBanner = self.tr("已开启 iCloud 云同步", "iCloud Sync enabled")
+                    } else {
+                        self.statusBanner = self.tr("已关闭 iCloud 云同步", "iCloud Sync disabled")
+                    }
+                } else {
+                    self.syncStatusMessage = result.failureMessage("Sync failed (\(result.exitCode))")
+                }
+            } catch {
+                self.syncStatusMessage = LinkDetector.redactSensitive(error.localizedDescription)
+            }
+        }
+    }
+
+    func toggleSyncAccounts(_ enabled: Bool) {
+        guard !isHeadlessCapture, !isSyncing else { return }
+        isSyncing = true
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isSyncing = false }
+            guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else { return }
+            let args = CommandBuilder.buildSyncEnableArguments(
+                syncLibrary: self.cloudSyncStatus?.syncLibrary ?? true,
+                syncPreferences: self.cloudSyncStatus?.syncPreferences ?? true,
+                syncAccounts: enabled
+            )
+            do {
+                let result = try await self.runner.run(executable: executable, arguments: args)
+                if result.exitCode == 0 {
+                    await self.refreshCloudSyncStatus()
+                    if enabled && self.cloudSyncStatus?.accountKeyConfigured == false {
+                        self.openSyncPassphraseSheet()
+                    }
+                } else {
+                    self.syncStatusMessage = result.failureMessage("Sync update failed")
+                }
+            } catch {
+                self.syncStatusMessage = LinkDetector.redactSensitive(error.localizedDescription)
+            }
+        }
+    }
+
+    func syncNow(silent: Bool = false) async {
+        guard !isHeadlessCapture, !isSyncing else { return }
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
+        isSyncing = true
+        if !silent { syncStatusMessage = nil }
+        defer { isSyncing = false }
+        do {
+            let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildSyncNowArguments())
+            if result.exitCode == 0 {
+                await refreshCloudSyncStatus()
+                reloadSyncedSettingsFromDisk()
+                await refreshHistory()
+                if cloudSyncStatus?.accountKeyConfigured == true {
+                    await refreshAccountsStatus()
+                }
+                if !silent {
+                    statusBanner = tr("iCloud 云同步已完成", "iCloud Sync complete")
+                }
+            } else if !silent {
+                syncStatusMessage = result.failureMessage("Sync failed (\(result.exitCode))")
+            }
+        } catch {
+            if !silent {
+                syncStatusMessage = LinkDetector.redactSensitive(error.localizedDescription)
+            }
+        }
+    }
+
+    private func reloadSyncedSettingsFromDisk() {
+        let latest = SettingsStorage.load()
+        if latest != state.settings {
+            state.settings = latest
+            options.destination = latest.defaultDestination
+            options.folderPath = latest.defaultFolderPath
+            options.subfolder = latest.defaultSubfolder
+            options.quality = latest.defaultQuality
+            options.proxy = latest.proxyOverride
+            configureClipboardWatcher()
+            configureGlobalHotkey()
+        }
+    }
+
+    func openSyncPassphraseSheet() {
+        syncPassphraseError = nil
+        activeSheet = .syncPassphrase
+    }
+
+    func submitSyncPassphrase(_ passphrase: String) {
+        guard !isHeadlessCapture else { return }
+        let trimmed = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6 else {
+            syncPassphraseError = tr("同步口令至少需要 6 个字符。", "Passphrase must be at least 6 characters.")
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else { return }
+            self.isSavingPassphrase = true
+            self.syncPassphraseError = nil
+            defer { self.isSavingPassphrase = false }
+            do {
+                let result = try await self.runner.run(
+                    executable: executable,
+                    arguments: CommandBuilder.buildSyncPassphraseArguments(),
+                    stdinText: passphrase + "\n"
+                )
+                if result.exitCode == 0 {
+                    self.activeSheet = nil
+                    await self.refreshCloudSyncStatus()
+                    if self.cloudSyncStatus?.enabled == true {
+                        await self.syncNow(silent: true)
+                    }
+                    self.statusBanner = self.tr("账号端到端同步密钥已存入钥匙串", "Encrypted sync key saved to Keychain")
+                } else {
+                    self.syncPassphraseError = result.failureMessage(
+                        self.tr("口令不匹配或保存失败，请检查后重试。", "Passphrase mismatch or failed to save.")
+                    )
+                }
+            } catch {
+                self.syncPassphraseError = LinkDetector.redactSensitive(error.localizedDescription)
+            }
+        }
+    }
+
+    func checkForUpdates(silent: Bool = false) async {
+        guard !isHeadlessCapture else { return }
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
+        isCheckingUpdates = true
+        if !silent { upgradeMessage = nil }
+        defer { isCheckingUpdates = false }
+        do {
+            let result = try await runner.run(executable: executable, arguments: CommandBuilder.buildUpgradeCheckArguments())
+            if result.exitCode == 0, let parsed = try? JSONParsers.parseUpgradeCheckJSON(result.stdout) {
+                upgradeCheck = parsed
+                if !silent {
+                    if parsed.updateAvailable || parsed.appUpdateAvailable {
+                        upgradeMessage = tr("发现新版本 v\(parsed.latestVersion)", "Update available: v\(parsed.latestVersion)")
+                    } else if parsed.appVersionDrift {
+                        upgradeMessage = tr("检测到 App 与 CLI 版本不一致，可一键对齐", "App and CLI versions differ; click Upgrade to align")
+                    } else {
+                        upgradeMessage = tr("当前已是最新版本 v\(parsed.currentCLI)", "Already up to date (v\(parsed.currentCLI))")
+                    }
+                }
+            } else if !silent {
+                upgradeMessage = result.failureMessage(tr("检查更新失败", "Update check failed"))
+            }
+        } catch {
+            if !silent {
+                upgradeMessage = LinkDetector.redactSensitive(error.localizedDescription)
+            }
+        }
+    }
+
+    func runUpgrade(appOnly: Bool = false) async {
+        guard !isHeadlessCapture, !isUpgrading else { return }
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
+        isUpgrading = true
+        upgradeMessage = tr("正在同步升级 CLI 与 LinkGet.app…", "Upgrading CLI and LinkGet.app…")
+        defer { isUpgrading = false }
+        do {
+            let result = try await runner.run(
+                executable: executable,
+                arguments: CommandBuilder.buildUpgradeRunArguments(appOnly: appOnly)
+            )
+            if result.exitCode == 0 {
+                upgradeMessage = tr("升级完成", "Upgrade complete")
+                statusBanner = tr("LinkGet 已更新到最新版本", "LinkGet upgraded to latest")
+                await checkForUpdates(silent: true)
+                await runDoctor()
+            } else {
+                upgradeMessage = result.failureMessage(tr("升级失败，请查看终端输出或重试", "Upgrade failed"))
+            }
+        } catch {
+            upgradeMessage = LinkDetector.redactSensitive(error.localizedDescription)
+        }
+    }
+
     // MARK: - Command Palette Catalog
 
     func commandPaletteItems(matching query: String) -> [PaletteItem] {
@@ -2681,6 +2953,36 @@ final class AppModel: ObservableObject {
                 DoctorCheck(name: "deno", ok: true, detail: "2.2.1 · JS Runtime"),
                 DoctorCheck(name: "linkget-pan", ok: true, detail: zh ? "网盘与磁力组件就绪" : "Cloud & Magnet ready"),
             ]
+        )
+        model.cloudSyncStatus = CloudSyncStatus(
+            enabled: true,
+            syncDir: "~/Library/Mobile Documents/com~apple~CloudDocs/LinkGet",
+            icloudDriveAvailable: true,
+            deviceName: "MacBook Pro",
+            syncLibrary: true,
+            syncPreferences: true,
+            syncAccounts: true,
+            accountKeyConfigured: true,
+            vaultInitialized: true,
+            lastSyncAt: "2026-12-25T14:00:00Z",
+            devicesCount: 2,
+            devices: [
+                CloudSyncDevice(deviceID: "aaaa1111bbbb2222", deviceName: "MacBook Pro", cliVersion: "0.5.2"),
+                CloudSyncDevice(deviceID: "cccc3333dddd4444", deviceName: "MacBook Air", cliVersion: "0.5.2"),
+            ]
+        )
+        model.upgradeCheck = UpgradeCheckStatus(
+            currentCLI: "0.5.1",
+            latestVersion: "0.5.2",
+            updateAvailable: true,
+            appInstalled: true,
+            appVersion: "0.5.1",
+            appCommit: "202a565",
+            appUpdateAvailable: true,
+            appVersionDrift: false,
+            installDrift: false,
+            installMethod: "homebrew",
+            releaseURL: "https://github.com/Popcornnnnnnnn/linkget/releases/tag/v0.5.2"
         )
 
         return model

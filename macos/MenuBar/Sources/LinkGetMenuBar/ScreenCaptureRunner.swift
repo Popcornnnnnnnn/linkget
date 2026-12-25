@@ -246,6 +246,21 @@ enum ScreenCaptureRunner {
         missingEngineModel.workspaceSection = .settings
         saveWorkspace("18-settings-missing-engine.png", model: missingEngineModel)
 
+        // 19. Settings Cloud Sync & Version Updates preview
+        let syncUpdatesModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        syncUpdatesModel.workspaceSection = .settings
+        save(
+            "19-settings-sync-and-updates.png",
+            size: workspaceSize,
+            view: ZStack {
+                primaryPalette.canvas
+                SettingsView(model: syncUpdatesModel, initialOpenGroups: [.sync, .updates])
+            }
+            .frame(width: workspaceSize.width, height: workspaceSize.height)
+            .environment(\.lgPalette, primaryPalette)
+            .preferredColorScheme(primaryPalette.isDark ? .dark : .light)
+        )
+
         for path in capturedFiles {
             print(path)
         }

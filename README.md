@@ -181,7 +181,8 @@ linkget cloud status
 
 | Command | Purpose |
 | --- | --- |
-| `linkget install-menubar` | Install the native macOS Menu Bar App (`LinkGet.app`) |
+| `linkget install-menubar` | Install or upgrade (`--upgrade`) the native macOS Menu Bar App (`LinkGet.app`) |
+| `linkget sync [status\|enable\|now\|set-passphrase]` | Sync library, portable preferences, and E2E-encrypted account logins across Macs via iCloud Drive |
 | `linkget tui` | Launch the interactive Dark TUI |
 | `linkget mcp` | Run the 20-tool stdio JSON-RPC 2.0 MCP server for AI agents |
 | `linkget setup [TOPIC]` / `linkget guide [TOPIC]` | Guided setup wizard (`--lang zh\|en`) & step-by-step feature guides |

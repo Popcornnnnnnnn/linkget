@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -55,25 +57,116 @@ def _default_menubar_dest() -> Path:
     return Path.home() / "Applications"
 
 
-def _build_menubar_bundle(build_script: Path, dest_dir: Path) -> Path:
+def _is_menubar_running(app_path: Path) -> bool:
+    if sys.platform != "darwin":
+        return False
+    marker = re.escape(str(app_path / "Contents" / "MacOS" / "LinkGetMenuBar"))
     proc = subprocess.run(
-        [sys.executable, str(build_script), str(dest_dir)],
+        ["/usr/bin/pgrep", "-f", marker],
         capture_output=True,
         text=True,
-        stdin=subprocess.DEVNULL,
         check=False,
     )
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
-        tail = "\n".join(detail.splitlines()[-6:]) if detail else f"exit code {proc.returncode}"
-        raise RuntimeError(f"Failed to build LinkGet.app: {tail}")
-    lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
-    if lines:
-        return Path(lines[-1])
-    return dest_dir / "LinkGet.app"
+    return proc.returncode == 0
 
 
-def _install_release_app(dest_dir: Path) -> Path:
+def _stop_running_menubar(app_path: Path) -> bool:
+    """Politely terminate a running LinkGetMenuBar at app_path. Returns True if it was running."""
+    if not _is_menubar_running(app_path):
+        return False
+    marker = re.escape(str(app_path / "Contents" / "MacOS" / "LinkGetMenuBar"))
+    subprocess.run(["/usr/bin/pkill", "-TERM", "-f", marker], capture_output=True, check=False)
+    import time
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if not _is_menubar_running(app_path):
+            return True
+        time.sleep(0.15)
+    subprocess.run(["/usr/bin/pkill", "-KILL", "-f", marker], capture_output=True, check=False)
+    kill_deadline = time.monotonic() + 2.0
+    while time.monotonic() < kill_deadline:
+        if not _is_menubar_running(app_path):
+            return True
+        time.sleep(0.1)
+    return True
+
+
+def _atomic_swap_app(staged_app: Path, target: Path, *, allow_upgrade: bool, relaunch: bool) -> Path:
+    """Move a verified staged LinkGet.app into target, with rollback if replacing an existing bundle."""
+    if not allow_upgrade:
+        if target.exists() or target.is_symlink():
+            raise ValueError(f"Existing bundle preserved at {target}; remove or move it first, or pass --upgrade or a different --dest.")
+        staged_app.rename(target)
+        return target
+
+    legacy = target.parent / "LinkGetMenuBar.app"
+    legacy_running = legacy.is_dir() and not legacy.is_symlink() and _stop_running_menubar(legacy)
+    was_running = (target.exists() and _stop_running_menubar(target)) or legacy_running
+    backup: Path | None = None
+    if target.exists():
+        backup = target.parent / f".{target.name}.backup-{os.getpid()}"
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        target.rename(backup)
+    try:
+        staged_app.rename(target)
+    except Exception:
+        if backup is not None and backup.exists() and not target.exists():
+            try:
+                backup.rename(target)
+            except OSError:
+                pass
+        if was_running and relaunch and sys.platform == "darwin" and target.exists():
+            subprocess.run(["/usr/bin/open", "-a", str(target)], capture_output=True, check=False)
+        raise
+    else:
+        if backup is not None and backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        if legacy.is_dir() and not legacy.is_symlink():
+            shutil.rmtree(legacy, ignore_errors=True)
+    if was_running and relaunch and sys.platform == "darwin":
+        subprocess.run(["/usr/bin/open", "-a", str(target)], capture_output=True, check=False)
+    return target
+
+
+def _build_menubar_bundle(build_script: Path, dest_dir: Path, *, allow_upgrade: bool = False, relaunch: bool = True) -> Path:
+    if not allow_upgrade:
+        proc = subprocess.run(
+            [sys.executable, str(build_script), str(dest_dir)],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()
+            tail = "\n".join(detail.splitlines()[-6:]) if detail else f"exit code {proc.returncode}"
+            raise RuntimeError(f"Failed to build LinkGet.app: {tail}")
+        lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+        if lines:
+            return Path(lines[-1])
+        return dest_dir / "LinkGet.app"
+
+    with tempfile.TemporaryDirectory(prefix=".linkget-build-", dir=dest_dir) as work:
+        work_dir = Path(work)
+        proc = subprocess.run(
+            [sys.executable, str(build_script), str(work_dir)],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()
+            tail = "\n".join(detail.splitlines()[-6:]) if detail else f"exit code {proc.returncode}"
+            raise RuntimeError(f"Failed to build LinkGet.app: {tail}")
+        staged = work_dir / "LinkGet.app"
+        if not staged.is_dir():
+            raise RuntimeError(f"Expected built bundle at {staged}")
+        return _atomic_swap_app(staged, dest_dir / "LinkGet.app", allow_upgrade=True, relaunch=relaunch)
+
+
+def _install_release_app(dest_dir: Path, *, allow_upgrade: bool = False, relaunch: bool = True) -> Path:
     """Install the app built by this version's GitHub release. Homebrew and wheel installs have no app sources."""
     if platform.machine() != "arm64":
         raise RuntimeError("The prebuilt app needs an Apple Silicon Mac. On Intel, run `python3 src/linkget/cli.py install-menubar` in a source checkout.")
@@ -85,7 +178,11 @@ def _install_release_app(dest_dir: Path) -> Path:
         except (OSError, engine_update.EngineUpdateError) as error:
             raise RuntimeError(f"Could not download the LinkGet {VERSION} app from GitHub. Check the network connection and try again. ({type(error).__name__})") from error
 
-    sums = dict(reversed(line.split(maxsplit=1)) for line in fetch("SHA256SUMS.txt", 65536).decode().splitlines() if line.strip())
+    sums: dict[str, str] = {}
+    for line in fetch("SHA256SUMS.txt", 65536).decode("utf-8", errors="replace").splitlines():
+        parts = line.strip().split(maxsplit=1)
+        if len(parts) == 2:
+            sums[parts[1].lstrip("*")] = parts[0]
     archive = fetch(RELEASE_APP_ZIP, 200 * 1024 * 1024)
     if hashlib.sha256(archive).hexdigest() != sums.get(RELEASE_APP_ZIP):
         raise RuntimeError("The downloaded app does not match the release checksum; nothing was installed.")
@@ -101,10 +198,7 @@ def _install_release_app(dest_dir: Path) -> Path:
         if found != VERSION:
             raise RuntimeError(f"The release contains app version {found}, not {VERSION}; nothing was installed.")
         target = dest_dir / "LinkGet.app"
-        if target.exists() or target.is_symlink():
-            raise ValueError(f"Existing bundle preserved at {target}; remove or move it first, or pass a different --dest.")
-        app.rename(target)
-    return target
+        return _atomic_swap_app(app, target, allow_upgrade=allow_upgrade, relaunch=relaunch)
 
 
 def _shared_secret_store() -> secure_store.SecretStore:
@@ -373,6 +467,8 @@ def cmd_install_menubar(argv: list[str]) -> int:
         help="Destination folder for LinkGet.app (default: ~/Applications; never touches /Applications unless explicitly requested)",
     )
     parser.add_argument("--lang", choices=list(onboarding_guide.SUPPORTED_LANGS), default="zh", help="Output language (zh or en)")
+    parser.add_argument("--upgrade", "--replace", dest="upgrade", action="store_true", help="Verify and atomically replace an existing LinkGet.app (relaunches if it was running)")
+    parser.add_argument("--no-relaunch", action="store_true", help="With --upgrade, do not automatically reopen LinkGet.app after replacing it")
     parser.add_argument("--dry-run", action="store_true", help="Inspect prerequisites and target path without building or writing files")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output")
     parser.add_argument("--non-interactive", action="store_true", help="Never prompt or animate spinners")
@@ -395,6 +491,7 @@ def cmd_install_menubar(argv: list[str]) -> int:
         swift_bin = shutil.which("swift")
         existing_bundle = app_path if app_path.exists() else (legacy_app_path if legacy_app_path.exists() else None)
         already_exists = existing_bundle is not None
+        allow_upgrade = bool(args.upgrade)
 
         if args.dry_run:
             payload = {
@@ -406,7 +503,8 @@ def cmd_install_menubar(argv: list[str]) -> int:
                 "dest_dir": str(dest_dir),
                 "app_path": str(app_path),
                 "already_exists": already_exists,
-                "would_overwrite": False,
+                "would_overwrite": bool(already_exists and allow_upgrade),
+                "upgrade": allow_upgrade,
                 "build_script": str(build_script),
                 "build_script_exists": from_source,
                 "source": "checkout" if from_source else "release",
@@ -419,32 +517,37 @@ def cmd_install_menubar(argv: list[str]) -> int:
             else:
                 status("Dry run", f"Would build {app_path} via {build_script}" if from_source
                        else f"Would download LinkGet {VERSION} from GitHub to {app_path}")
-                if already_exists:
-                    status("Notice", f"Bundle already exists at {app_path} (will not be overwritten)", "33")
+                if already_exists and not allow_upgrade:
+                    status("Notice", f"Bundle already exists at {app_path} (will not be overwritten; pass --upgrade to replace)", "33")
+                elif already_exists and allow_upgrade:
+                    status("Notice", f"Would atomically upgrade existing bundle at {app_path}", "32")
                 if from_source and not swift_bin:
                     status("Missing", "swift toolchain not found (`xcode-select --install`)", "33")
             return 0
 
         if sys.platform != "darwin":
             raise RuntimeError("LinkGet.app is supported on macOS only.")
-        if already_exists:
+        if already_exists and not allow_upgrade:
             raise ValueError(
-                f"Existing bundle preserved at {existing_bundle}; remove or move it first, or pass a different --dest."
+                f"Existing bundle preserved at {existing_bundle}; remove or move it first, or pass --upgrade or a different --dest."
             )
         if from_source and not swift_bin:
             raise RuntimeError("Swift toolchain not found. Install Xcode Command Line Tools (`xcode-select --install`).")
 
         dest_dir.mkdir(parents=True, exist_ok=True)
+        relaunch = not bool(args.no_relaunch)
         if from_source:
-            built_app = _build_menubar_bundle(build_script, dest_dir)
+            built_app = _build_menubar_bundle(build_script, dest_dir, allow_upgrade=allow_upgrade, relaunch=relaunch)
         else:
-            with activity("Downloading LinkGet.app"):
-                built_app = _install_release_app(dest_dir)
+            with activity("Upgrading LinkGet.app" if allow_upgrade else "Downloading LinkGet.app"):
+                built_app = _install_release_app(dest_dir, allow_upgrade=allow_upgrade, relaunch=relaunch)
         payload = {
             "schema_version": agent_output.SCHEMA_VERSION,
             "ok": True,
             "command": "install-menubar",
             "dry_run": False,
+            "upgraded": bool(allow_upgrade and already_exists),
+            "version": VERSION,
             "dest_dir": str(dest_dir),
             "app_path": str(built_app),
             "launch_command": f"open {built_app}",
@@ -452,7 +555,7 @@ def cmd_install_menubar(argv: list[str]) -> int:
         if args.json:
             agent_output.emit(payload)
         else:
-            status("Installed", str(built_app), "32")
+            status("Upgraded" if (allow_upgrade and already_exists) else "Installed", f"{built_app} (v{VERSION})", "32")
             status("Launch", f"open {built_app}")
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

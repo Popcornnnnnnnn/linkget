@@ -2,17 +2,20 @@
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import sys
 import ctypes
 import time
 
 if __package__:
-    from . import accounts, rendered_page
+    from . import accounts, cloud_sync, rendered_page
     from .failures import redact
+    from .version import VERSION
 else:
-    import accounts, rendered_page
+    import accounts, cloud_sync, rendered_page
     from failures import redact
+    from version import VERSION
 
 
 def chrome_automation_access():
@@ -97,6 +100,42 @@ def installed_binaries(candidates=None):
     return entries, len(distinct_targets) > 1
 
 
+def installed_app_info(candidates=None):
+    """Inspect installed macOS LinkGet.app bundle metadata without executing it."""
+    if sys.platform != "darwin" and candidates is None:
+        return {"installed": False, "path": None, "version": None, "build": None, "git_commit": None, "channel": None}
+    raw = (
+        [
+            Path.home() / "Applications" / "LinkGet.app",
+            Path("/Applications/LinkGet.app"),
+            Path.home() / "Applications" / "LinkGetMenuBar.app",
+        ]
+        if candidates is None
+        else [Path(item) for item in candidates]
+    )
+    for app in raw:
+        try:
+            if app.is_symlink() or not app.is_dir():
+                continue
+            plist_path = app / "Contents" / "Info.plist"
+            if plist_path.is_symlink() or not plist_path.is_file():
+                continue
+            plist = plistlib.loads(plist_path.read_bytes())
+            if not isinstance(plist, dict):
+                continue
+            return {
+                "installed": True,
+                "path": str(app),
+                "version": str(plist.get("CFBundleShortVersionString") or "") or None,
+                "build": str(plist.get("CFBundleVersion") or "") or None,
+                "git_commit": str(plist.get("LinkGetGitCommit") or "") or None,
+                "channel": str(plist.get("LinkGetBuildChannel") or "") or None,
+            }
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            continue
+    return {"installed": False, "path": None, "version": None, "build": None, "git_commit": None, "channel": None}
+
+
 def inspect_data(args=None):
     browser = getattr(args, 'browser', 'auto')
     choice = rendered_page.selection(getattr(args, 'rendered_backend', None), browser=browser)
@@ -165,6 +204,22 @@ def inspect_data(args=None):
             f"Multiple distinct linkget executables detected ({paths_summary}). "
             "Keep Raycast and shell pointed at the same install to avoid running stale code.",
         ))
+    app_info = installed_app_info()
+    app_version_drift = bool(
+        app_info.get("installed")
+        and app_info.get("version")
+        and str(app_info["version"]).strip().lstrip("vV") != str(VERSION).strip().lstrip("vV")
+    )
+    if app_version_drift:
+        rows.append((
+            "App version drift",
+            f"LinkGet.app ({app_info['version']}) does not match CLI ({VERSION}). "
+            "Run `linkget upgrade` or `linkget install-menubar --upgrade` to align them.",
+        ))
+    try:
+        sync_info = cloud_sync.get_status()
+    except Exception:
+        sync_info = {"enabled": False}
     data = {
         'page_controller': choice,
         'sessions': sessions,
@@ -172,6 +227,15 @@ def inspect_data(args=None):
         'session_check': session_check,
         'installs': installs,
         'install_drift': install_drift,
+        'app': app_info,
+        'app_version_drift': app_version_drift,
+        'sync': {
+            'enabled': bool(sync_info.get('enabled')),
+            'sync_dir': sync_info.get('sync_dir'),
+            'devices_count': int(sync_info.get('devices_count') or 0),
+            'last_sync_at': sync_info.get('last_sync_at'),
+            'account_key_configured': bool(sync_info.get('account_key_configured')),
+        },
     }
     return data, rows, code
 

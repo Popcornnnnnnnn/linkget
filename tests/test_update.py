@@ -130,6 +130,7 @@ class UpdateTests(unittest.TestCase):
                 ran.append(cmd)
                 return SimpleNamespace(returncode=0)
 
+            no_app = lambda: {"installed": False, "path": None, "version": None, "build": None, "git_commit": None, "channel": None}
             out = io.StringIO()
             code = update.run_upgrade(
                 [],
@@ -140,6 +141,7 @@ class UpdateTests(unittest.TestCase):
                 stdout=out,
                 stderr=err,
                 file_path="/opt/homebrew/Cellar/linkget/0.3.1/libexec/linkget/update.py",
+                app_info_fn=no_app,
             )
             self.assertEqual(code, 0)
             self.assertEqual(
@@ -159,6 +161,7 @@ class UpdateTests(unittest.TestCase):
                 stdout=out,
                 stderr=err,
                 file_path="/opt/homebrew/Cellar/linkget/0.3.2/libexec/linkget/update.py",
+                app_info_fn=no_app,
             )
             self.assertEqual(code, 0)
             self.assertEqual(ran, [])

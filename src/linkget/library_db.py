@@ -262,6 +262,11 @@ class LibraryDB:
         row = self._conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
         return int(row["v"]) if row and row["v"] is not None else 0
 
+    def db_identity(self) -> str:
+        """Stable creation fingerprint for this database file (changes if library.db is deleted and recreated)."""
+        row = self._conn.execute("SELECT applied_at FROM schema_migrations WHERE version = 1").fetchone()
+        return str(row["applied_at"]) if row and row["applied_at"] else ""
+
     def _row_to_item(self, row: sqlite3.Row) -> LibraryItem:
         try:
             paths = tuple(str(p) for p in json.loads(row["local_paths_json"] or "[]"))
@@ -456,6 +461,11 @@ class LibraryDB:
             except sqlite3.IntegrityError as error:
                 raise ValueError(f"Target folder name already exists: {new_clean!r}") from error
             affected = self._conn.execute("SELECT id FROM items WHERE folder_id = ?", (folder_id,)).fetchall()
+            if affected:
+                self._conn.execute(
+                    "UPDATE items SET updated_at = ? WHERE folder_id = ?",
+                    (now, folder_id),
+                )
             for item_row in affected:
                 self._sync_fts_row(int(item_row["id"]))
         return FolderRecord(
@@ -890,3 +900,296 @@ class LibraryDB:
         params.append(capped_limit)
         rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_item(r) for r in rows]
+
+    def export_sync_snapshot(self) -> dict[str, Any]:
+        """Export portable folders and library items without machine-specific local paths."""
+        folders = [
+            {
+                "name": folder.name,
+                "is_default": bool(folder.is_default),
+                "created_at": folder.created_at,
+                "updated_at": folder.updated_at,
+            }
+            for folder in self.list_folders()
+        ]
+        rows = self._conn.execute(
+            """
+            SELECT items.*, folders.name AS folder_name
+            FROM items
+            LEFT JOIN folders ON folders.id = items.folder_id
+            ORDER BY items.updated_at ASC, items.id ASC
+            """
+        ).fetchall()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = self._row_to_item(row)
+            cover_key = hashlib.sha256(item.canonical_url.encode()).hexdigest() if item.cover_path else None
+            items.append(
+                {
+                    "canonical_url": item.canonical_url,
+                    "media_id": item.media_id,
+                    "site": item.site,
+                    "media_type": item.media_type,
+                    "original_title": item.original_title,
+                    "display_title": item.display_title,
+                    "author": item.author,
+                    "status": item.status,
+                    "folder_name": item.folder_name,
+                    "duration_seconds": item.duration_seconds,
+                    "filesize_bytes": item.filesize_bytes,
+                    "quality_summary": item.quality_summary,
+                    "notes": item.notes,
+                    "tags": list(item.tags),
+                    "metadata": dict(item.metadata),
+                    "created_at": item.created_at,
+                    "updated_at": item.updated_at,
+                    "downloaded_at": item.downloaded_at,
+                    "cover_key": cover_key,
+                }
+            )
+        return {"folders": folders, "items": items}
+
+    def merge_sync_snapshot(
+        self,
+        *,
+        folders: Sequence[dict[str, Any]] = (),
+        items: Sequence[dict[str, Any]] = (),
+        deleted_folders: dict[str, str] | None = None,
+        deleted_items: dict[str, str] | None = None,
+    ) -> dict[str, int]:
+        """Idempotently merge portable remote folders/items into this local SQLite DB.
+
+        Preserves local_paths_json on existing items so machine-local download paths are never overwritten.
+        """
+        del_folders = deleted_folders or {}
+        del_items = deleted_items or {}
+        stats = {
+            "folders_added": 0,
+            "folders_deleted": 0,
+            "items_added": 0,
+            "items_updated": 0,
+            "items_deleted": 0,
+        }
+        removed_cover_urls: list[str] = []
+
+        with self._conn:
+            # 1. Apply folder tombstones where deletion is newer than the local folder timestamp.
+            for folder_name, deleted_at in del_folders.items():
+                clean = _clean_text(folder_name)
+                if not clean or not deleted_at:
+                    continue
+                row = self._conn.execute("SELECT id, updated_at FROM folders WHERE name = ?", (clean,)).fetchone()
+                if row is not None and str(deleted_at) > str(row["updated_at"] or ""):
+                    folder_id = int(row["id"])
+                    affected = [
+                        int(r["id"])
+                        for r in self._conn.execute("SELECT id FROM items WHERE folder_id = ?", (folder_id,)).fetchall()
+                    ]
+                    self._conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
+                    for item_id in affected:
+                        self._sync_fts_row(item_id)
+                    stats["folders_deleted"] += 1
+
+            # 2. Upsert remote folders unless superseded by a newer tombstone.
+            for raw_folder in folders:
+                if not isinstance(raw_folder, dict):
+                    continue
+                name = _clean_text(raw_folder.get("name"))
+                if not name:
+                    continue
+                updated_at = _clean_text(raw_folder.get("updated_at")) or _utc_now()
+                created_at = _clean_text(raw_folder.get("created_at")) or updated_at
+                tombstone = del_folders.get(name, "")
+                if tombstone and tombstone > updated_at:
+                    continue
+                existing = self._conn.execute("SELECT id, updated_at, is_default FROM folders WHERE name = ?", (name,)).fetchone()
+                if existing is None:
+                    self._conn.execute(
+                        "INSERT INTO folders (name, is_default, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                        (name, 1 if raw_folder.get("is_default") else 0, created_at, updated_at),
+                    )
+                    stats["folders_added"] += 1
+                elif updated_at > str(existing["updated_at"] or ""):
+                    self._conn.execute(
+                        "UPDATE folders SET is_default = ?, updated_at = ? WHERE id = ?",
+                        (1 if raw_folder.get("is_default") else 0, updated_at, int(existing["id"])),
+                    )
+
+            # 3. Apply item tombstones where deletion is newer than the local item timestamp.
+            for url, deleted_at in del_items.items():
+                clean_url = _clean_text(url)
+                if not clean_url or not deleted_at:
+                    continue
+                row = self._conn.execute(
+                    "SELECT id, updated_at, canonical_url FROM items WHERE canonical_url = ?",
+                    (clean_url,),
+                ).fetchone()
+                if row is not None and str(deleted_at) > str(row["updated_at"] or ""):
+                    item_id = int(row["id"])
+                    self._conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+                    self._sync_fts_row(item_id)
+                    removed_cover_urls.append(str(row["canonical_url"]))
+                    stats["items_deleted"] += 1
+
+            # 4. Merge remote items (insert missing or LWW update while preserving local_paths_json).
+            for raw_item in items:
+                if not isinstance(raw_item, dict):
+                    continue
+                canonical_url = _clean_text(raw_item.get("canonical_url"))
+                if not canonical_url:
+                    continue
+                updated_at = _clean_text(raw_item.get("updated_at")) or _utc_now()
+                created_at = _clean_text(raw_item.get("created_at")) or updated_at
+                tombstone = del_items.get(canonical_url, "")
+                if tombstone and tombstone > updated_at:
+                    continue
+
+                status = _clean_text(raw_item.get("status")) or "parsed"
+                if status not in VALID_STATUSES:
+                    status = "parsed"
+                site = _clean_text(raw_item.get("site"))
+                media_type = _clean_text(raw_item.get("media_type")) or "video"
+                original_title = _clean_text(raw_item.get("original_title"))
+                display_title_raw = raw_item.get("display_title")
+                display_title = _clean_text(display_title_raw) if display_title_raw is not None else None
+                if display_title == "":
+                    display_title = None
+                author = _clean_text(raw_item.get("author"))
+                media_id_raw = raw_item.get("media_id")
+                media_id = _clean_text(media_id_raw) if media_id_raw is not None else None
+                if media_id == "":
+                    media_id = None
+                duration_raw = raw_item.get("duration_seconds")
+                duration_seconds = float(duration_raw) if isinstance(duration_raw, (int, float)) else None
+                filesize_raw = raw_item.get("filesize_bytes")
+                filesize_bytes = int(filesize_raw) if isinstance(filesize_raw, int) else None
+                quality_summary = _clean_text(raw_item.get("quality_summary"))
+                notes = _clean_text(raw_item.get("notes"))
+                raw_tags = raw_item.get("tags")
+                tags_list = [str(t).strip() for t in raw_tags if str(t).strip()] if isinstance(raw_tags, list) else []
+                raw_meta = raw_item.get("metadata")
+                meta_dict = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+                downloaded_at_raw = raw_item.get("downloaded_at")
+                downloaded_at = _clean_text(downloaded_at_raw) if downloaded_at_raw else None
+
+                folder_name = _clean_text(raw_item.get("folder_name"))
+                folder_id: int | None = None
+                if folder_name:
+                    folder_tombstone = del_folders.get(folder_name, "")
+                    if not (folder_tombstone and folder_tombstone > updated_at):
+                        folder_id = self._get_or_create_folder_id(folder_name, is_default=False)
+
+                existing = self._conn.execute(
+                    "SELECT * FROM items WHERE canonical_url = ?",
+                    (canonical_url,),
+                ).fetchone()
+                if existing is None:
+                    cur = self._conn.execute(
+                        """
+                        INSERT INTO items (
+                            canonical_url, media_id, site, media_type, original_title,
+                            display_title, author, status, folder_id, local_paths_json,
+                            duration_seconds, filesize_bytes, quality_summary, notes,
+                            tags_json, metadata_json, created_at, updated_at, downloaded_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            canonical_url,
+                            media_id,
+                            site,
+                            media_type,
+                            original_title,
+                            display_title,
+                            author,
+                            status,
+                            folder_id,
+                            "[]",
+                            duration_seconds,
+                            filesize_bytes,
+                            quality_summary,
+                            notes,
+                            json.dumps(tags_list, ensure_ascii=False),
+                            json.dumps(meta_dict, ensure_ascii=False, sort_keys=True),
+                            created_at,
+                            updated_at,
+                            downloaded_at,
+                        ),
+                    )
+                    self._sync_fts_row(int(cur.lastrowid))
+                    stats["items_added"] += 1
+                elif updated_at > str(existing["updated_at"] or ""):
+                    merged_status = "completed" if existing["status"] == "completed" and status == "parsed" else status
+                    merged_downloaded_at = downloaded_at or existing["downloaded_at"]
+                    merged_original = original_title or str(existing["original_title"] or "")
+                    merged_author = author or str(existing["author"] or "")
+                    merged_site = site or str(existing["site"] or "")
+                    merged_media_id = media_id or existing["media_id"]
+                    merged_duration = duration_seconds if duration_seconds is not None else existing["duration_seconds"]
+                    merged_filesize = filesize_bytes if filesize_bytes is not None else existing["filesize_bytes"]
+                    merged_quality = quality_summary or str(existing["quality_summary"] or "")
+                    existing_meta: dict[str, Any] = {}
+                    try:
+                        parsed_meta = json.loads(existing["metadata_json"] or "{}")
+                        if isinstance(parsed_meta, dict):
+                            existing_meta = parsed_meta
+                    except ValueError:
+                        pass
+                    existing_meta.update(meta_dict)
+                    item_id = int(existing["id"])
+                    self._conn.execute(
+                        """
+                        UPDATE items SET
+                            media_id = ?,
+                            site = ?,
+                            media_type = ?,
+                            original_title = ?,
+                            display_title = ?,
+                            author = ?,
+                            status = ?,
+                            folder_id = ?,
+                            duration_seconds = ?,
+                            filesize_bytes = ?,
+                            quality_summary = ?,
+                            notes = ?,
+                            tags_json = ?,
+                            metadata_json = ?,
+                            updated_at = ?,
+                            downloaded_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            merged_media_id,
+                            merged_site,
+                            media_type or str(existing["media_type"] or "video"),
+                            merged_original,
+                            display_title,
+                            merged_author,
+                            merged_status,
+                            folder_id,
+                            merged_duration,
+                            merged_filesize,
+                            merged_quality,
+                            notes,
+                            json.dumps(tags_list, ensure_ascii=False),
+                            json.dumps(existing_meta, ensure_ascii=False, sort_keys=True),
+                            updated_at,
+                            merged_downloaded_at,
+                            item_id,
+                        ),
+                    )
+                    self._sync_fts_row(item_id)
+                    stats["items_updated"] += 1
+
+        for url in removed_cover_urls:
+            still_present = self._conn.execute(
+                "SELECT 1 FROM items WHERE canonical_url = ? LIMIT 1", (url,)
+            ).fetchone()
+            if still_present is not None:
+                continue
+            cover = self._existing_cover(url)
+            if cover:
+                try:
+                    Path(cover).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return stats

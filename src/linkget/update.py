@@ -36,6 +36,7 @@ class ReleaseInfo:
     version: str
     release_url: str
     wheel_url: str | None = None
+    app_zip_url: str | None = None
 
 
 def default_cache_path(env: dict[str, str] | None = None) -> Path:
@@ -149,17 +150,20 @@ def fetch_latest_release(
     if not tag_name:
         raise ValueError("GitHub release payload missing tag_name.")
     wheel_url = None
+    app_zip_url = None
     for asset in data.get("assets") or []:
         name = str(asset.get("name") or "")
-        if name.endswith(".whl"):
+        if name.endswith(".whl") and wheel_url is None:
             wheel_url = asset.get("browser_download_url")
-            break
+        elif name == "LinkGet-macOS-arm64.app.zip":
+            app_zip_url = asset.get("browser_download_url")
     release_url = str(data.get("html_url") or f"https://github.com/{REPO}/releases/latest")
     return ReleaseInfo(
         tag_name=tag_name,
         version=normalize_version(tag_name),
         release_url=release_url,
         wheel_url=wheel_url,
+        app_zip_url=app_zip_url,
     )
 
 
@@ -179,6 +183,7 @@ def refresh_cache(
         "tag_name": info.tag_name,
         "release_url": info.release_url,
         "wheel_url": info.wheel_url,
+        "app_zip_url": info.app_zip_url,
     }
     write_cache(target, payload)
     return payload
@@ -266,6 +271,41 @@ def recommended_upgrade_command(install_method: str, wheel_url: str | None = Non
     return "git pull && pip install -e ."
 
 
+def _resolve_upgraded_cli_cmd(method: str) -> list[str]:
+    import shutil
+    if method == "homebrew":
+        for candidate in ("/opt/homebrew/bin/linkget", "/usr/local/bin/linkget"):
+            if Path(candidate).is_file():
+                return [candidate]
+    elif method in {"uv", "pipx"}:
+        candidate = Path.home() / ".local" / "bin" / "linkget"
+        if candidate.is_file():
+            return [str(candidate)]
+    found = shutil.which("linkget")
+    if found:
+        return [found]
+    cli_py = Path(__file__).resolve().with_name("cli.py")
+    if cli_py.is_file():
+        return [sys.executable, str(cli_py)]
+    return ["linkget"]
+
+
+def _inspect_local_app(app_info_fn=None) -> tuple[dict, bool]:
+    if app_info_fn is not None:
+        info = app_info_fn()
+        return info, False
+    try:
+        if __package__:
+            from . import diagnostics
+        else:
+            import diagnostics  # type: ignore[no-redef]
+        app_info = diagnostics.installed_app_info()
+        _, install_drift = diagnostics.installed_binaries()
+        return app_info, bool(install_drift)
+    except Exception:
+        return {"installed": False, "path": None, "version": None, "build": None, "git_commit": None, "channel": None}, False
+
+
 def run_upgrade(
     argv: list[str] | None = None,
     *,
@@ -276,17 +316,21 @@ def run_upgrade(
     stdout=None,
     stderr=None,
     file_path: str | Path | None = None,
+    app_info_fn=None,
 ) -> int:
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
 
     parser = argparse.ArgumentParser(
         prog="linkget upgrade",
-        description="Check for new linkget releases and upgrade the installed tool.",
+        description="Check for new linkget releases and upgrade both the CLI and LinkGet.app in lockstep.",
         add_help=False,
     )
     parser.add_argument("-h", "--help", action="store_true", help="Show this help message and exit")
     parser.add_argument("--check", action="store_true", help="Check for updates without installing")
+    parser.add_argument("--cli-only", action="store_true", help="Upgrade only the CLI without touching LinkGet.app")
+    parser.add_argument("--app-only", action="store_true", help="Upgrade only LinkGet.app to match the installed CLI version")
+    parser.add_argument("--app", action="store_true", help="Also install or upgrade LinkGet.app on macOS even if not currently installed")
     parser.add_argument("--engines", action="store_true", help="Check or hot-update managed yt-dlp/gallery-dl engine overrides")
     parser.add_argument("--channel", choices=["stable", "nightly"], default="stable", help="Engine update channel (with --engines)")
     parser.add_argument("--mirror", metavar="URL", help="PyPI mirror base URL override (with --engines)")
@@ -377,16 +421,33 @@ def run_upgrade(
     latest = info["latest_version"]
     release_url = info["release_url"]
     wheel_url = info.get("wheel_url")
+    app_zip_url = info.get("app_zip_url")
     method = detect_install_method(file_path)
+    norm_current = normalize_version(current_version)
     available = is_newer_version(latest, current_version)
     cmd_hint = recommended_upgrade_command(method, wheel_url)
 
+    app_info, install_drift = _inspect_local_app(app_info_fn=app_info_fn)
+    app_installed = bool(app_info.get("installed"))
+    app_version = normalize_version(str(app_info.get("version") or "")) if app_info.get("version") else None
+    app_update_available = bool(app_installed and app_version and is_newer_version(latest, app_version))
+    app_version_drift = bool(app_installed and app_version and app_version != norm_current)
+
     payload = {
-        "current": normalize_version(current_version),
+        "current": norm_current,
         "latest": latest,
         "update_available": available,
+        "app_installed": app_installed,
+        "app_path": app_info.get("path"),
+        "app_version": app_version,
+        "app_commit": app_info.get("git_commit"),
+        "app_channel": app_info.get("channel"),
+        "app_update_available": app_update_available,
+        "app_version_drift": app_version_drift,
+        "install_drift": install_drift,
         "install_method": method,
         "release_url": release_url,
+        "app_zip_url": app_zip_url,
         "upgrade_command": cmd_hint,
     }
 
@@ -394,45 +455,74 @@ def run_upgrade(
         out.write(json.dumps(payload) + "\n")
         return 0
 
-    if not available:
-        out.write(f"linkget {normalize_version(current_version)} is already up to date.\n")
-        return 0
-
     if args.check:
+        if not available and not app_update_available and not app_version_drift:
+            out.write(f"linkget {norm_current} is already up to date.\n")
+            return 0
         out.write(
             f"Update available: linkget v{latest} "
-            f"(current v{normalize_version(current_version)}).\n"
+            f"(CLI v{norm_current}"
+            + (f", App v{app_version}" if app_installed and app_version else "")
+            + ").\n"
             f"Install method: {method}\n"
             f"Upgrade with: {cmd_hint}\n"
             f"Release: {release_url}\n"
         )
         return 0
 
-    run_fn = subprocess.run if runner is None else runner
-    if method == "homebrew":
-        out.write(f"Upgrading linkget to v{latest} via Homebrew...\n")
-        for cmd in (["brew", "update"], ["brew", "upgrade", f"Popcornnnnnnnn/tap/linkget"]):
-            res = run_fn(cmd, check=False)
-            if res.returncode != 0:
-                err.write(f"Command failed ({res.returncode}): {' '.join(cmd)}\n")
-                return int(res.returncode)
+    if not available and not app_update_available and not app_version_drift and not args.app_only and not args.app:
+        out.write(f"linkget {norm_current} is already up to date.\n")
         return 0
 
-    if method == "uv" and wheel_url:
-        out.write(f"Upgrading linkget to v{latest} via uv...\n")
-        res = run_fn(["uv", "tool", "install", "--force", wheel_url], check=False)
-        return int(res.returncode)
+    run_fn = subprocess.run if runner is None else runner
 
-    if method == "pipx" and wheel_url:
-        out.write(f"Upgrading linkget to v{latest} via pipx...\n")
-        res = run_fn(["pipx", "install", "--force", wheel_url], check=False)
-        return int(res.returncode)
+    if not args.app_only and available:
+        if method == "homebrew":
+            out.write(f"Upgrading linkget to v{latest} via Homebrew...\n")
+            for cmd in (["brew", "update"], ["brew", "upgrade", "Popcornnnnnnnn/tap/linkget"]):
+                res = run_fn(cmd, check=False)
+                if res.returncode != 0:
+                    err.write(f"Command failed ({res.returncode}): {' '.join(cmd)}\n")
+                    return int(res.returncode)
+        elif method == "uv" and wheel_url:
+            out.write(f"Upgrading linkget to v{latest} via uv...\n")
+            res = run_fn(["uv", "tool", "install", "--force", wheel_url], check=False)
+            if res.returncode != 0:
+                return int(res.returncode)
+        elif method == "pipx" and wheel_url:
+            out.write(f"Upgrading linkget to v{latest} via pipx...\n")
+            res = run_fn(["pipx", "install", "--force", wheel_url], check=False)
+            if res.returncode != 0:
+                return int(res.returncode)
+        else:
+            out.write(
+                f"Update available: linkget v{latest} (current v{norm_current}).\n"
+                f"Installed from source. Update with:\n  {cmd_hint}\n"
+                f"Or download from: {release_url}\n"
+            )
+            if not args.app:
+                return 0
 
-    out.write(
-        f"Update available: linkget v{latest} (current v{normalize_version(current_version)}).\n"
-        f"Installed from source. Update with:\n  {cmd_hint}\n"
-        f"Or download from: {release_url}\n"
+    should_sync_app = (
+        sys.platform == "darwin"
+        and not args.cli_only
+        and (args.app_only or args.app or app_installed)
+        and (available or app_update_available or app_version_drift or args.app_only or args.app)
     )
+    if should_sync_app:
+        app_cmd = [*_resolve_upgraded_cli_cmd(method), "install-menubar", "--upgrade", "--non-interactive"]
+        if app_info.get("path"):
+            app_cmd.extend(["--dest", str(Path(str(app_info["path"])).parent)])
+        out.write("Upgrading LinkGet.app to match CLI...\n")
+        try:
+            res = run_fn(app_cmd, check=False)
+        except OSError as exc:
+            err.write(f"Could not launch CLI to upgrade LinkGet.app: {exc}\n")
+            return 1
+        if res.returncode != 0:
+            err.write(f"Could not upgrade LinkGet.app ({res.returncode}): {' '.join(app_cmd)}\n")
+            return int(res.returncode)
+
     return 0
 
 

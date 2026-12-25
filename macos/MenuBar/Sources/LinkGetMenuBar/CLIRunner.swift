@@ -322,6 +322,7 @@ final class CLIRunner: @unchecked Sendable {
         proxyOverride: String = "",
         otherFolder: String = "",
         interruptOnCancel: Bool = false,
+        stdinText: String? = nil,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async throws -> CLIExecutionResult {
         try await execute(
@@ -331,6 +332,7 @@ final class CLIRunner: @unchecked Sendable {
             proxyOverride: proxyOverride,
             otherFolder: otherFolder,
             interruptOnCancel: interruptOnCancel,
+            stdinText: stdinText,
             onLine: onLine,
             onStdoutLine: nil
         )
@@ -443,6 +445,7 @@ final class CLIRunner: @unchecked Sendable {
         proxyOverride: String,
         otherFolder: String = "",
         interruptOnCancel: Bool = false,
+        stdinText: String? = nil,
         onLine: (@Sendable (String) -> Void)?,
         onStdoutLine: (@Sendable (String) -> Void)?
     ) async throws -> CLIExecutionResult {
@@ -491,6 +494,12 @@ final class CLIRunner: @unchecked Sendable {
                 let stderrPipe = Pipe()
                 process.standardOutput = stdoutPipe
                 process.standardError = stderrPipe
+                var stdinPipe: Pipe?
+                if stdinText != nil {
+                    let pipe = Pipe()
+                    process.standardInput = pipe
+                    stdinPipe = pipe
+                }
 
                 let accumulator = OutputAccumulator(onLine: onLine, onStdoutLine: onStdoutLine)
 
@@ -536,6 +545,10 @@ final class CLIRunner: @unchecked Sendable {
                     if let taskID {
                         let cancelledDuringLaunch = self.registerOrDetectCancel(process, for: taskID)
                         if cancelledDuringLaunch {
+                            if let stdinPipe {
+                                try? stdinPipe.fileHandleForWriting.close()
+                                try? stdinPipe.fileHandleForReading.close()
+                            }
                             processBox.cancel()
                             if process.isRunning {
                                 process.terminate()
@@ -543,10 +556,26 @@ final class CLIRunner: @unchecked Sendable {
                             return
                         }
                     }
+                    if let stdinText, let stdinPipe {
+                        signal(SIGPIPE, SIG_IGN)
+                        let writer = stdinPipe.fileHandleForWriting
+                        let reader = stdinPipe.fileHandleForReading
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            if let data = stdinText.data(using: .utf8) {
+                                try? writer.write(contentsOf: data)
+                            }
+                            try? writer.close()
+                            try? reader.close()
+                        }
+                    }
                     if processBox.isCancelled, process.isRunning {
                         process.terminate()
                     }
                 } catch {
+                    if let stdinPipe {
+                        try? stdinPipe.fileHandleForWriting.close()
+                        try? stdinPipe.fileHandleForReading.close()
+                    }
                     processBox.detach()
                     if let taskID {
                         _ = self.unregister(taskID: taskID)

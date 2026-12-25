@@ -1632,6 +1632,13 @@ def _main(argv=None):
     onboarding_code = commands_onboarding.dispatch_subcommand(tokens)
     if onboarding_code is not None:
         return onboarding_code
+    if __package__:
+        from . import commands_sync
+    else:
+        import commands_sync
+    sync_code = commands_sync.dispatch_subcommand(tokens)
+    if sync_code is not None:
+        return sync_code
     pan_code = commands_pan.dispatch_subcommand(tokens)
     if pan_code is not None:
         return pan_code
@@ -1642,7 +1649,8 @@ def _main(argv=None):
         epilog="""Commands:
   help                 Show this help (also -h or --help)
   version              Show detailed local build and source identity
-  upgrade              Check for updates and upgrade linkget (--check, --json)
+  upgrade              Check for updates and upgrade linkget CLI + LinkGet.app (--check, --json)
+  sync [ACTION]        Sync library, preferences, and encrypted logins via iCloud Drive (status/enable/now)
   sites                List supported sites and media
   inspect URL          Inspect one URL or local file without downloading
   sniff URL            Sniff direct video, audio, HLS, and DASH streams from a page

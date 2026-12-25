@@ -52,6 +52,7 @@ struct WorkspaceView: View {
                     }
                 case .telegramWizard: TelegramWizardSheetView(model: model)
                 case .gdriveWizard: GDriveWizardSheetView(model: model)
+                case .syncPassphrase: SyncPassphraseSheetView(model: model)
                 }
             }
             .environment(\.lgPalette, solid)
@@ -86,7 +87,7 @@ struct WorkspaceView: View {
                 }
             }
             GlassIconButton(symbol: "gearshape", label: model.t(.navSettings), size: 42,
-                            showsDot: model.accounts.contains { $0.state == .expired }) {
+                            showsDot: model.accounts.contains { $0.state == .expired } || model.hasVersionAttention) {
                 model.show(model.accounts.contains { $0.state == .expired } ? .accounts : .settings)
             }
         }

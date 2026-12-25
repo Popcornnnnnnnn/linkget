@@ -1684,3 +1684,88 @@ struct GDriveWizardSheetView: View {
         )
     }
 }
+
+struct SyncPassphraseSheetView: View {
+    @Environment(\.lgPalette) private var palette
+    @ObservedObject var model: AppModel
+    @State private var passphrase: String = ""
+    @State private var confirmPassphrase: String = ""
+
+    private var isZh: Bool { model.lang.isChinese }
+    private var vaultExists: Bool { model.cloudSyncStatus?.vaultInitialized == true }
+
+    private var canSubmit: Bool {
+        let trimmed = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6, !model.isSavingPassphrase else { return false }
+        if !vaultExists {
+            return passphrase == confirmPassphrase
+        }
+        return true
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Image(systemName: "lock.shield")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                Text(vaultExists
+                     ? (isZh ? "解锁云端账号同步" : "Unlock Encrypted Account Sync")
+                     : (isZh ? "设置账号端到端同步口令" : "Set Sync Passphrase"))
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+            }
+
+            Text(vaultExists
+                 ? (isZh
+                    ? "iCloud Drive 中已有加密同步库。请输入你在另一台 Mac 上设置的同步口令，验证通过后密钥将保存在本机钥匙串中。"
+                    : "An encrypted sync vault already exists in iCloud Drive. Enter the same passphrase you set on your other Mac to unlock it.")
+                 : (isZh
+                    ? "账号 Cookie 与网盘凭证会在本机用 AES-256-GCM 加密后再写入 iCloud Drive。在另一台 Mac 上输入相同口令即可共享登录态。"
+                    : "Cookies and cloud credentials are encrypted locally with AES-256-GCM before being written to iCloud Drive. Enter the same passphrase on your other Macs."))
+                .font(.system(size: 12.5))
+                .foregroundStyle(palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 8) {
+                SecureField(isZh ? "同步口令（至少 6 位）" : "Passphrase (min 6 characters)", text: $passphrase)
+                    .textFieldStyle(.roundedBorder)
+                if !vaultExists {
+                    SecureField(isZh ? "再次输入确认口令" : "Confirm passphrase", text: $confirmPassphrase)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            if !vaultExists && !confirmPassphrase.isEmpty && passphrase != confirmPassphrase {
+                Text(isZh ? "两次输入的口令不一致。" : "Passphrases do not match.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.amberText)
+            }
+
+            if let err = model.syncPassphraseError, !err.isEmpty {
+                Text(err)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.amberText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Button(isZh ? "取消" : "Cancel") {
+                    model.dismissActiveSheet()
+                }
+                .buttonStyle(LinearGhostButtonStyle(compact: false))
+                Spacer()
+                Button(model.isSavingPassphrase
+                       ? (isZh ? "验证中…" : "Saving…")
+                       : (vaultExists ? (isZh ? "解锁并同步" : "Unlock & Sync") : (isZh ? "保存并加密同步" : "Save & Sync"))) {
+                    model.submitSyncPassphrase(passphrase)
+                }
+                .buttonStyle(LinearPrimaryButtonStyle())
+                .disabled(!canSubmit)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .background(palette.surface)
+    }
+}
