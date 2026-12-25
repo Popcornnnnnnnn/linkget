@@ -456,6 +456,11 @@ class LibraryDB:
             except sqlite3.IntegrityError as error:
                 raise ValueError(f"Target folder name already exists: {new_clean!r}") from error
             affected = self._conn.execute("SELECT id FROM items WHERE folder_id = ?", (folder_id,)).fetchall()
+            if affected:
+                self._conn.execute(
+                    "UPDATE items SET updated_at = ? WHERE folder_id = ?",
+                    (now, folder_id),
+                )
             for item_row in affected:
                 self._sync_fts_row(int(item_row["id"]))
         return FolderRecord(
@@ -1171,6 +1176,11 @@ class LibraryDB:
                     stats["items_updated"] += 1
 
         for url in removed_cover_urls:
+            still_present = self._conn.execute(
+                "SELECT 1 FROM items WHERE canonical_url = ? LIMIT 1", (url,)
+            ).fetchone()
+            if still_present is not None:
+                continue
             cover = self._existing_cover(url)
             if cover:
                 try:

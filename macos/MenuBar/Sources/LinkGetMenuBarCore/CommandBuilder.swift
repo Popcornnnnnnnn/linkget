@@ -531,11 +531,19 @@ public enum CommandBuilder {
 
     public static func buildSyncEnableArguments(
         syncDir: String? = nil,
+        syncLibrary: Bool = true,
+        syncPreferences: Bool = true,
         syncAccounts: Bool = true
     ) -> [String] {
         var args = ["sync", "enable", "--json", "--non-interactive"]
         if let dir = syncDir?.trimmingCharacters(in: .whitespacesAndNewlines), !dir.isEmpty {
             args.append(contentsOf: ["--dir", dir])
+        }
+        if !syncLibrary {
+            args.append("--no-library")
+        }
+        if !syncPreferences {
+            args.append("--no-preferences")
         }
         if !syncAccounts {
             args.append("--no-accounts")

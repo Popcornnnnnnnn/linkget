@@ -2216,7 +2216,7 @@ final class AppModel: ObservableObject {
     }
 
     func toggleCloudSync(_ enabled: Bool) {
-        guard !isHeadlessCapture else { return }
+        guard !isHeadlessCapture, !isSyncing else { return }
         Task { [weak self] in
             guard let self else { return }
             guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else { return }
@@ -2224,7 +2224,11 @@ final class AppModel: ObservableObject {
             self.syncStatusMessage = nil
             defer { self.isSyncing = false }
             let args = enabled
-                ? CommandBuilder.buildSyncEnableArguments(syncAccounts: self.cloudSyncStatus?.syncAccounts ?? true)
+                ? CommandBuilder.buildSyncEnableArguments(
+                    syncLibrary: self.cloudSyncStatus?.syncLibrary ?? true,
+                    syncPreferences: self.cloudSyncStatus?.syncPreferences ?? true,
+                    syncAccounts: self.cloudSyncStatus?.syncAccounts ?? true
+                )
                 : CommandBuilder.buildSyncDisableArguments()
             do {
                 let result = try await self.runner.run(executable: executable, arguments: args)
@@ -2252,13 +2256,17 @@ final class AppModel: ObservableObject {
     }
 
     func toggleSyncAccounts(_ enabled: Bool) {
-        guard !isHeadlessCapture else { return }
+        guard !isHeadlessCapture, !isSyncing else { return }
         Task { [weak self] in
             guard let self else { return }
             guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else { return }
             self.isSyncing = true
             defer { self.isSyncing = false }
-            let args = CommandBuilder.buildSyncEnableArguments(syncAccounts: enabled)
+            let args = CommandBuilder.buildSyncEnableArguments(
+                syncLibrary: self.cloudSyncStatus?.syncLibrary ?? true,
+                syncPreferences: self.cloudSyncStatus?.syncPreferences ?? true,
+                syncAccounts: enabled
+            )
             do {
                 let result = try await self.runner.run(executable: executable, arguments: args)
                 if result.exitCode == 0 {

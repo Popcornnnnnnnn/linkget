@@ -105,7 +105,11 @@ def installed_app_info(candidates=None):
     if sys.platform != "darwin" and candidates is None:
         return {"installed": False, "path": None, "version": None, "build": None, "git_commit": None, "channel": None}
     raw = (
-        [Path.home() / "Applications" / "LinkGet.app", Path("/Applications/LinkGet.app")]
+        [
+            Path.home() / "Applications" / "LinkGet.app",
+            Path("/Applications/LinkGet.app"),
+            Path.home() / "Applications" / "LinkGetMenuBar.app",
+        ]
         if candidates is None
         else [Path(item) for item in candidates]
     )
@@ -117,6 +121,8 @@ def installed_app_info(candidates=None):
             if plist_path.is_symlink() or not plist_path.is_file():
                 continue
             plist = plistlib.loads(plist_path.read_bytes())
+            if not isinstance(plist, dict):
+                continue
             return {
                 "installed": True,
                 "path": str(app),

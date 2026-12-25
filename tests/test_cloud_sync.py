@@ -271,6 +271,97 @@ class CloudSyncTwoMacTests(unittest.TestCase):
             (self.mac_b_home / "secure_sessions" / "baidu_pan_auth.lgk").read_bytes(),
         )
 
+    def test_review_regressions_vault_safety_tombstones_folder_rename_and_folder_dest(self) -> None:
+        # R1 & R2: missing salt.bin with existing keycheck.enc must refuse rather than overwrite salt.
+        cloud_sync.enable(
+            sync_dir=self.sync_dir,
+            sync_accounts=True,
+            passphrase="vault-passphrase-123",
+            root=self.mac_a_home,
+            key_provider=self.mac_a_keys,
+        )
+        orig_salt = (self.sync_dir / "salt.bin").read_bytes()
+        (self.sync_dir / "salt.bin").unlink()
+        with self.assertRaises(cloud_sync.CloudSyncError):
+            cloud_sync.set_passphrase(
+                "vault-passphrase-123",
+                sync_dir=self.sync_dir,
+                root=self.mac_b_home,
+                key_provider=self.mac_b_keys,
+            )
+        self.assertFalse((self.sync_dir / "salt.bin").exists())
+        (self.sync_dir / "salt.bin").write_bytes(orig_salt)
+
+        # R9: enable with wrong passphrase must NOT leave enabled=True persisted.
+        with self.assertRaises(cloud_sync.SyncPassphraseError):
+            cloud_sync.enable(
+                sync_dir=self.sync_dir,
+                sync_accounts=True,
+                passphrase="wrong-passphrase-000",
+                root=self.mac_b_home,
+                key_provider=self.mac_b_keys,
+            )
+        self.assertFalse(cloud_sync.load_state(self.mac_b_home)["enabled"])
+
+        # R6: defaultDestination="folder" on Mac A must NOT break Mac B with empty defaultFolderPath.
+        (self.mac_a_home / "menubar-settings.json").write_text(
+            json.dumps({"defaultDestination": "folder", "defaultFolderPath": "/Users/alice/Movies", "theme": "dark"}),
+            encoding="utf-8",
+        )
+        cloud_sync.sync_now(root=self.mac_a_home, key_provider=self.mac_a_keys)
+        cloud_sync.enable(
+            sync_dir=self.sync_dir,
+            sync_accounts=True,
+            passphrase="vault-passphrase-123",
+            root=self.mac_b_home,
+            key_provider=self.mac_b_keys,
+        )
+        mac_b_mb = json.loads((self.mac_b_home / "menubar-settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(mac_b_mb.get("theme"), "dark")
+        self.assertNotEqual(mac_b_mb.get("defaultDestination"), "folder")
+
+        # R5: Renaming a folder on Mac A must keep items in the renamed folder on Mac B.
+        self._seed_library_item(
+            self.mac_a_home,
+            "https://example.com/renamed-folder-item",
+            site="Web",
+            title="Folder Item",
+            local_paths=[],
+            folder="OldFolder",
+        )
+        cloud_sync.sync_now(root=self.mac_a_home, key_provider=self.mac_a_keys)
+        cloud_sync.sync_now(root=self.mac_b_home, key_provider=self.mac_b_keys)
+        with library_db.LibraryDB(self.mac_a_home / "library.db") as db:
+            db.rename_folder("OldFolder", "NewFolder")
+        cloud_sync.sync_now(root=self.mac_a_home, key_provider=self.mac_a_keys)
+        cloud_sync.sync_now(root=self.mac_b_home, key_provider=self.mac_b_keys)
+        with library_db.LibraryDB(self.mac_b_home / "library.db") as db:
+            items = db.search(limit=10)
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0].folder_name, "NewFolder")
+
+        # R4: Deleting local library.db on Mac B must restore from Mac A instead of wiping Mac A!
+        for suffix in ("", "-wal", "-shm"):
+            Path(str(self.mac_b_home / "library.db") + suffix).unlink(missing_ok=True)
+        cloud_sync.sync_now(root=self.mac_b_home, key_provider=self.mac_b_keys)
+        cloud_sync.sync_now(root=self.mac_a_home, key_provider=self.mac_a_keys)
+        with library_db.LibraryDB(self.mac_b_home / "library.db") as db:
+            self.assertEqual(len(db.search(limit=10)), 1)
+        with library_db.LibraryDB(self.mac_a_home / "library.db") as db:
+            self.assertEqual(len(db.search(limit=10)), 1)
+
+        # R3: Unreadable secret (e.g. wrong/locked Keychain on Mac B) must NOT tombstone Mac A's secret!
+        mac_a_store = secure_store.SecretStore(self.mac_a_home / "secure_sessions", key_provider=self.mac_a_keys)
+        mac_a_store.save_secret("xhs_token", b"token-secret-xyz")
+        cloud_sync.sync_now(root=self.mac_a_home, key_provider=self.mac_a_keys)
+        cloud_sync.sync_now(root=self.mac_b_home, key_provider=self.mac_b_keys)
+        # Corrupt local xhs_token.lgk on Mac B so load_secret raises; sync must skip tombstoning it.
+        (self.mac_b_home / "secure_sessions" / "xhs_token.lgk").write_bytes(b"corrupt")
+        res_b = cloud_sync.sync_now(root=self.mac_b_home, key_provider=self.mac_b_keys)
+        self.assertTrue(any("skipped deletion propagation" in w for w in res_b["warnings"]))
+        cloud_sync.sync_now(root=self.mac_a_home, key_provider=self.mac_a_keys)
+        self.assertEqual(mac_a_store.load_secret("xhs_token"), b"token-secret-xyz")
+
 
 class VersionParityUpgradeTests(unittest.TestCase):
     def test_installed_app_info_and_upgrade_check_reports_app_drift(self) -> None:

@@ -246,7 +246,7 @@ struct SettingsView: View {
         toggle("icloud", model.tr("通过 iCloud Drive 同步多台 Mac", "Sync across Macs via iCloud Drive"), Binding(
             get: { isEnabled },
             set: { model.toggleCloudSync($0) }
-        ))
+        )).disabled(model.isSyncing)
         Text(model.tr(
             "同步资料库（历史、文件夹、标签、笔记、封面）、跨机偏好设置，以及端到端加密的账号登录态。本机路径与密钥不会明文上传。",
             "Syncs your library, portable preferences, and E2E-encrypted logins via iCloud Drive. Machine-local paths never leave this Mac."
@@ -260,7 +260,7 @@ struct SettingsView: View {
             toggle("lock.shield", model.tr("端到端加密同步账号登录态", "Sync E2E-encrypted account logins"), Binding(
                 get: { sync?.syncAccounts ?? true },
                 set: { model.toggleSyncAccounts($0) }
-            ))
+            )).disabled(model.isSyncing)
             Button { model.openSyncPassphraseSheet() } label: {
                 row("key.horizontal", model.tr("账号同步口令", "Sync Passphrase")) {
                     let configured = sync?.accountKeyConfigured ?? false

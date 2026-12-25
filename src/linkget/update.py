@@ -271,17 +271,23 @@ def recommended_upgrade_command(install_method: str, wheel_url: str | None = Non
     return "git pull && pip install -e ."
 
 
-def _resolve_upgraded_cli(method: str) -> str:
+def _resolve_upgraded_cli_cmd(method: str) -> list[str]:
     import shutil
     if method == "homebrew":
         for candidate in ("/opt/homebrew/bin/linkget", "/usr/local/bin/linkget"):
             if Path(candidate).is_file():
-                return candidate
+                return [candidate]
     elif method in {"uv", "pipx"}:
         candidate = Path.home() / ".local" / "bin" / "linkget"
         if candidate.is_file():
-            return str(candidate)
-    return shutil.which("linkget") or "linkget"
+            return [str(candidate)]
+    found = shutil.which("linkget")
+    if found:
+        return [found]
+    cli_py = Path(__file__).resolve().with_name("cli.py")
+    if cli_py.is_file():
+        return [sys.executable, str(cli_py)]
+    return ["linkget"]
 
 
 def _inspect_local_app(app_info_fn=None) -> tuple[dict, bool]:
@@ -504,12 +510,15 @@ def run_upgrade(
         and (available or app_update_available or app_version_drift or args.app_only or args.app)
     )
     if should_sync_app:
-        cli_bin = _resolve_upgraded_cli(method)
-        app_cmd = [cli_bin, "install-menubar", "--upgrade", "--non-interactive"]
+        app_cmd = [*_resolve_upgraded_cli_cmd(method), "install-menubar", "--upgrade", "--non-interactive"]
         if app_info.get("path"):
             app_cmd.extend(["--dest", str(Path(str(app_info["path"])).parent)])
         out.write("Upgrading LinkGet.app to match CLI...\n")
-        res = run_fn(app_cmd, check=False)
+        try:
+            res = run_fn(app_cmd, check=False)
+        except OSError as exc:
+            err.write(f"Could not launch CLI to upgrade LinkGet.app: {exc}\n")
+            return 1
         if res.returncode != 0:
             err.write(f"Could not upgrade LinkGet.app ({res.returncode}): {' '.join(app_cmd)}\n")
             return int(res.returncode)

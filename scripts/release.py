@@ -164,6 +164,11 @@ def update_homebrew_tap(
                 str(formula_out),
             ]
         )
+        formula_text = formula_out.read_text(encoding="utf-8")
+        if f'version "{version}"' not in formula_text:
+            raise SystemExit(
+                f"Generated Formula/linkget.rb does not match requested version {version}; aborting tap update."
+            )
         diff = runner(["git", "status", "--porcelain"], cwd=tap_dir, capture=True).stdout.strip()
         if not diff:
             print(f"Homebrew tap Formula/linkget.rb already up to date for {version}.")
@@ -200,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
     current_ver = read_current_version()
     if parse_semver(new_ver) <= parse_semver(current_ver):
         raise SystemExit(f"New version {new_ver} must be greater than current version {current_ver}.")
+    if args.publish and not args.push:
+        raise SystemExit("--publish requires --push so the new tag is pushed to GitHub Actions first.")
     if args.publish and (args.notes_file is None or not args.notes_file.is_file()):
         raise SystemExit("--publish requires an existing --notes-file.")
 
@@ -232,19 +239,25 @@ def main(argv: list[str] | None = None) -> int:
     if output(["git", "status", "--porcelain"]):
         raise SystemExit("Working tree is not clean; commit or stash changes before running scripts/release.py.")
 
+    original_version_text = VERSION_FILE.read_text(encoding="utf-8")
     write_version(new_ver)
-    if not args.skip_tests:
-        run([sys.executable, str(ROOT / "scripts" / "check_consistency.py")])
-        env = dict(**{"PYTHONPATH": str(ROOT / "src")}, **dict(__import__("os").environ))
-        subprocess.run(
-            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"],
-            cwd=str(ROOT),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            check=True,
-        )
-        if sys.platform == "darwin":
-            run(["swift", "test", "--package-path", "macos/MenuBar"])
+    try:
+        if not args.skip_tests:
+            run([sys.executable, str(ROOT / "scripts" / "check_consistency.py")])
+            env = dict(__import__("os").environ)
+            env["PYTHONPATH"] = str(ROOT / "src")
+            subprocess.run(
+                [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"],
+                cwd=str(ROOT),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                check=True,
+            )
+            if sys.platform == "darwin":
+                run(["swift", "test", "--package-path", "macos/MenuBar"])
+    except BaseException:
+        VERSION_FILE.write_text(original_version_text, encoding="utf-8")
+        raise
 
     run(["git", "add", "src/linkget/version.py"])
     run(["git", "commit", "-m", f"Release LinkGet {tag}"])

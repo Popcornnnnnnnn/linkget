@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -59,7 +60,7 @@ def _default_menubar_dest() -> Path:
 def _is_menubar_running(app_path: Path) -> bool:
     if sys.platform != "darwin":
         return False
-    marker = str(app_path / "Contents" / "MacOS" / "LinkGetMenuBar")
+    marker = re.escape(str(app_path / "Contents" / "MacOS" / "LinkGetMenuBar"))
     proc = subprocess.run(
         ["/usr/bin/pgrep", "-f", marker],
         capture_output=True,
@@ -73,7 +74,7 @@ def _stop_running_menubar(app_path: Path) -> bool:
     """Politely terminate a running LinkGetMenuBar at app_path. Returns True if it was running."""
     if not _is_menubar_running(app_path):
         return False
-    marker = str(app_path / "Contents" / "MacOS" / "LinkGetMenuBar")
+    marker = re.escape(str(app_path / "Contents" / "MacOS" / "LinkGetMenuBar"))
     subprocess.run(["/usr/bin/pkill", "-TERM", "-f", marker], capture_output=True, check=False)
     import time
     deadline = time.monotonic() + 5.0
@@ -82,6 +83,11 @@ def _stop_running_menubar(app_path: Path) -> bool:
             return True
         time.sleep(0.15)
     subprocess.run(["/usr/bin/pkill", "-KILL", "-f", marker], capture_output=True, check=False)
+    kill_deadline = time.monotonic() + 2.0
+    while time.monotonic() < kill_deadline:
+        if not _is_menubar_running(app_path):
+            return True
+        time.sleep(0.1)
     return True
 
 
@@ -93,7 +99,9 @@ def _atomic_swap_app(staged_app: Path, target: Path, *, allow_upgrade: bool, rel
         staged_app.rename(target)
         return target
 
-    was_running = target.exists() and _stop_running_menubar(target)
+    legacy = target.parent / "LinkGetMenuBar.app"
+    legacy_running = legacy.is_dir() and not legacy.is_symlink() and _stop_running_menubar(legacy)
+    was_running = (target.exists() and _stop_running_menubar(target)) or legacy_running
     backup: Path | None = None
     if target.exists():
         backup = target.parent / f".{target.name}.backup-{os.getpid()}"
@@ -108,10 +116,14 @@ def _atomic_swap_app(staged_app: Path, target: Path, *, allow_upgrade: bool, rel
                 backup.rename(target)
             except OSError:
                 pass
+        if was_running and relaunch and sys.platform == "darwin" and target.exists():
+            subprocess.run(["/usr/bin/open", "-a", str(target)], capture_output=True, check=False)
         raise
     else:
         if backup is not None and backup.exists():
             shutil.rmtree(backup, ignore_errors=True)
+        if legacy.is_dir() and not legacy.is_symlink():
+            shutil.rmtree(legacy, ignore_errors=True)
     if was_running and relaunch and sys.platform == "darwin":
         subprocess.run(["/usr/bin/open", "-a", str(target)], capture_output=True, check=False)
     return target
@@ -166,7 +178,11 @@ def _install_release_app(dest_dir: Path, *, allow_upgrade: bool = False, relaunc
         except (OSError, engine_update.EngineUpdateError) as error:
             raise RuntimeError(f"Could not download the LinkGet {VERSION} app from GitHub. Check the network connection and try again. ({type(error).__name__})") from error
 
-    sums = dict(reversed(line.split(maxsplit=1)) for line in fetch("SHA256SUMS.txt", 65536).decode().splitlines() if line.strip())
+    sums: dict[str, str] = {}
+    for line in fetch("SHA256SUMS.txt", 65536).decode("utf-8", errors="replace").splitlines():
+        parts = line.strip().split(maxsplit=1)
+        if len(parts) == 2:
+            sums[parts[1].lstrip("*")] = parts[0]
     archive = fetch(RELEASE_APP_ZIP, 200 * 1024 * 1024)
     if hashlib.sha256(archive).hexdigest() != sums.get(RELEASE_APP_ZIP):
         raise RuntimeError("The downloaded app does not match the release checksum; nothing was installed.")

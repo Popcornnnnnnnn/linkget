@@ -6,7 +6,7 @@ Design principles:
   merges all peers' snapshots into its local state.
 - Machine-specific absolute paths (local_paths, cliPathOverride, defaultFolderPath,
   gdrive_client_secret, launchAtLogin, proxyOverride) are strictly excluded from sync.
-- Account credentials (sessions/*.txt, secure_sessions/*.enc, pan-state/*) are NEVER written in
+- Account credentials (sessions/*.txt, secure_sessions/*.lgk, pan-state/*) are NEVER written in
   plaintext to the sync directory. They are encrypted with AES-256-GCM (or stdlib AEAD fallback)
   using a 32-byte key derived via PBKDF2-HMAC-SHA256 from the user's sync passphrase, stored in
   each Mac's local Keychain-backed SecretStore under ``cloud_sync_key``.
@@ -64,6 +64,14 @@ PORTABLE_MENUBAR_KEYS: frozenset[str] = frozenset({
     "theme",
     "hasCompletedOnboarding",
 })
+
+_ALLOWED_MENUBAR_ENUMS: dict[str, frozenset[str]] = {
+    "defaultDestination": frozenset({"photos"}),  # Never sync "folder" without machine-local defaultFolderPath
+    "defaultSubfolder": frozenset({"none", "site", "date", "author"}),
+    "defaultQuality": frozenset({"best", "1080p", "720p", "480p", "audio"}),
+    "language": frozenset({"system", "zh", "en"}),
+    "theme": frozenset({"system", "light", "dark"}),
+}
 
 PORTABLE_CLI_PREF_KEYS: frozenset[str] = frozenset({
     "browser",
@@ -136,10 +144,21 @@ def _sync_lock(root: Path | None = None):
             os.close(fd)
 
 
+def _ensure_private_dir(path: Path, *, mode: int = 0o700) -> Path:
+    if path.is_symlink():
+        raise CloudSyncError(f"Refusing symlink directory: {path}")
+    if path.exists() and not path.is_dir():
+        raise CloudSyncError(f"Expected directory, found file: {path}")
+    path.mkdir(parents=True, exist_ok=True, mode=mode)
+    if path.is_symlink():
+        raise CloudSyncError(f"Refusing symlink directory: {path}")
+    return path
+
+
 def _atomic_write_bytes(path: Path, payload: bytes, *, mode: int = 0o600) -> None:
     if path.is_symlink():
         raise CloudSyncError(f"Refusing to write through symlink: {path}")
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _ensure_private_dir(path.parent, mode=0o700)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     tmp = Path(tmp_name)
     try:
@@ -151,6 +170,27 @@ def _atomic_write_bytes(path: Path, payload: bytes, *, mode: int = 0o600) -> Non
         os.replace(tmp, path)
     except Exception:
         tmp.unlink(missing_ok=True)
+        raise
+
+
+def _exclusive_create_bytes(path: Path, payload: bytes, *, mode: int = 0o600) -> bool:
+    """Create a new file exclusively via O_EXCL; returns False if the file already exists."""
+    if path.is_symlink():
+        raise CloudSyncError(f"Refusing to write through symlink: {path}")
+    _ensure_private_dir(path.parent, mode=0o700)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    except FileExistsError:
+        return False
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return True
+    except Exception:
+        path.unlink(missing_ok=True)
         raise
 
 
@@ -171,15 +211,25 @@ def _read_json_safe(path: Path, *, max_bytes: int = MAX_JSON_BYTES) -> dict[str,
         return None
 
 
-def _read_bytes_safe(path: Path, *, max_bytes: int = MAX_CREDENTIAL_BYTES) -> bytes | None:
+def _read_bytes_strict(path: Path, *, max_bytes: int = MAX_CREDENTIAL_BYTES) -> tuple[str, bytes | None]:
+    """Distinguish ('missing', None) from ('error', None) and ('ok', bytes)."""
     try:
-        if path.is_symlink() or not path.is_file():
-            return None
+        if path.is_symlink():
+            return "error", None
+        if not path.exists():
+            return "missing", None
+        if not path.is_file():
+            return "error", None
         if path.stat().st_size > max_bytes:
-            return None
-        return path.read_bytes()
+            return "error", None
+        return "ok", path.read_bytes()
     except OSError:
-        return None
+        return "error", None
+
+
+def _read_bytes_safe(path: Path, *, max_bytes: int = MAX_CREDENTIAL_BYTES) -> bytes | None:
+    status, data = _read_bytes_strict(path, max_bytes=max_bytes)
+    return data if status == "ok" else None
 
 
 def _default_state(home: Path | None = None) -> dict[str, Any]:
@@ -248,26 +298,60 @@ def _validate_sync_dir(sync_dir: Path, *, create: bool = False) -> Path:
         raise CloudSyncError(f"Refusing symlink sync directory: {expanded}")
     if expanded.exists() and not expanded.is_dir():
         raise CloudSyncError(f"Sync path is not a directory: {expanded}")
+    # Never fabricate ~/Library/Mobile Documents/com~apple~CloudDocs when iCloud Drive is unavailable.
+    icloud_root = default_icloud_drive_root()
+    try:
+        is_under_icloud = expanded == icloud_root or icloud_root in expanded.parents
+    except OSError:
+        is_under_icloud = False
+    if create and is_under_icloud and (not icloud_root.is_dir() or icloud_root.is_symlink()):
+        raise CloudSyncError(
+            "iCloud Drive is not available on this Mac. Enable iCloud Drive in System Settings or pass --dir PATH."
+        )
     if create:
-        expanded.mkdir(parents=True, exist_ok=True, mode=0o700)
-        (expanded / "devices").mkdir(parents=True, exist_ok=True, mode=0o700)
-        (expanded / "covers").mkdir(parents=True, exist_ok=True, mode=0o700)
+        _ensure_private_dir(expanded, mode=0o700)
+        _ensure_private_dir(expanded / "devices", mode=0o700)
+        _ensure_private_dir(expanded / "covers", mode=0o700)
         fmt_path = expanded / "format.json"
         if not fmt_path.exists():
             _atomic_write_json(fmt_path, {"schema_version": SYNC_SCHEMA_VERSION, "app": "linkget"}, mode=0o644)
-    return expanded
+    return expanded.resolve() if expanded.exists() else expanded.absolute()
 
 
-def _ensure_vault_salt(sync_dir: Path) -> bytes:
+def _vault_has_peer_accounts(sync_dir: Path) -> bool:
+    devices_dir = sync_dir / "devices"
+    if not devices_dir.is_dir() or devices_dir.is_symlink():
+        return False
+    for child in devices_dir.iterdir():
+        if child.is_dir() and not child.is_symlink() and _DEVICE_ID_RE.fullmatch(child.name):
+            if (child / "accounts.enc").exists():
+                return True
+    return False
+
+
+def _load_or_create_vault_salt(sync_dir: Path, *, allow_create: bool) -> tuple[bytes, bool]:
+    """Return (salt_bytes, created_new). Never overwrites an existing or transiently unreadable salt."""
     salt_path = sync_dir / "salt.bin"
-    existing = _read_bytes_safe(salt_path, max_bytes=128)
-    if existing is not None:
+    status, existing = _read_bytes_strict(salt_path, max_bytes=128)
+    if status == "ok" and existing is not None:
         if len(existing) != 32:
             raise CloudSyncError("Corrupted cloud sync salt file.")
-        return existing
+        return existing, False
+    if status == "error":
+        raise CloudSyncError("Cloud sync salt.bin is unreadable; refusing to overwrite existing vault salt.")
+    if not allow_create:
+        raise CloudSyncError(
+            "Existing encrypted cloud sync vault found, but salt.bin is missing. "
+            "Wait for iCloud Drive to finish downloading salt.bin and retry."
+        )
     salt = secrets.token_bytes(32)
-    _atomic_write_bytes(salt_path, salt, mode=0o600)
-    return salt
+    if _exclusive_create_bytes(salt_path, salt, mode=0o600):
+        return salt, True
+    # Another device created salt.bin concurrently; read it back strictly.
+    status2, raced = _read_bytes_strict(salt_path, max_bytes=128)
+    if status2 == "ok" and raced is not None and len(raced) == 32:
+        return raced, False
+    raise CloudSyncError("Could not read cloud sync salt.bin after concurrent creation.")
 
 
 def has_sync_key(root: Path | None = None, *, key_provider=None) -> bool:
@@ -312,11 +396,17 @@ def set_passphrase(
             Path(sync_dir) if sync_dir is not None else Path(state["sync_dir"]),
             create=True,
         )
-        salt = _ensure_vault_salt(target_dir)
-        derived = _derive_sync_key(passphrase, salt)
         keycheck_path = target_dir / "keycheck.enc"
-        existing_check = _read_bytes_safe(keycheck_path, max_bytes=4096)
-        if existing_check is not None:
+        kc_status, existing_check = _read_bytes_strict(keycheck_path, max_bytes=4096)
+        if kc_status == "error":
+            raise CloudSyncError("Cloud sync keycheck.enc is unreadable; wait for iCloud Drive and retry.")
+        has_peer_accounts = _vault_has_peer_accounts(target_dir)
+        vault_already_exists = (kc_status == "ok") or has_peer_accounts
+
+        salt, created_salt = _load_or_create_vault_salt(target_dir, allow_create=not vault_already_exists)
+        derived = _derive_sync_key(passphrase, salt)
+
+        if kc_status == "ok" and existing_check is not None:
             try:
                 plain = secure_store.decrypt_bytes(derived, existing_check, aad=SYNC_KEYCHECK_AAD)
             except secure_store.SecretIntegrityError as exc:
@@ -327,9 +417,26 @@ def set_passphrase(
                 raise SyncPassphraseError("Sync passphrase verification failed.")
             vault_mode = "verified_existing"
         else:
+            if has_peer_accounts or not created_salt:
+                raise CloudSyncError(
+                    "An encrypted cloud sync vault already exists, but keycheck.enc is not downloaded yet. "
+                    "Wait for iCloud Drive to finish syncing and retry."
+                )
             blob = secure_store.encrypt_bytes(derived, SYNC_KEYCHECK_PLAINTEXT, aad=SYNC_KEYCHECK_AAD)
-            _atomic_write_bytes(keycheck_path, blob, mode=0o600)
-            vault_mode = "initialized_new"
+            created_kc = _exclusive_create_bytes(keycheck_path, blob, mode=0o600)
+            # Re-read and verify keycheck.enc (covers both normal create and concurrent race).
+            verify_status, verify_blob = _read_bytes_strict(keycheck_path, max_bytes=4096)
+            if verify_status != "ok" or verify_blob is None:
+                raise CloudSyncError("Failed to verify newly created keycheck.enc.")
+            try:
+                plain = secure_store.decrypt_bytes(derived, verify_blob, aad=SYNC_KEYCHECK_AAD)
+            except secure_store.SecretIntegrityError as exc:
+                raise SyncPassphraseError(
+                    "Another Mac initialized the cloud vault concurrently with a different passphrase."
+                ) from exc
+            if plain != SYNC_KEYCHECK_PLAINTEXT:
+                raise SyncPassphraseError("Sync passphrase verification failed.")
+            vault_mode = "initialized_new" if created_kc else "verified_existing"
 
         store = _secret_store(app_root, key_provider=key_provider)
         store.save_secret(SYNC_KEY_SECRET_NAME, derived)
@@ -350,12 +457,24 @@ def clear_passphrase(*, root: Path | None = None, key_provider=None) -> dict[str
     return {"ok": True, "removed": bool(removed)}
 
 
+def _is_valid_portable_menubar_value(key: str, value: Any) -> bool:
+    if key in _ALLOWED_MENUBAR_ENUMS:
+        return isinstance(value, str) and value in _ALLOWED_MENUBAR_ENUMS[key]
+    if key in {"clipboardWatchEnabled", "hotkeyEnabled", "notificationsEnabled", "completionSoundEnabled", "hasCompletedOnboarding"}:
+        return isinstance(value, bool)
+    if key == "soundName":
+        return isinstance(value, str) and len(value) <= 64
+    if key == "hotkey":
+        return isinstance(value, dict) and isinstance(value.get("keyCode"), int) and isinstance(value.get("modifiers"), int)
+    return False
+
+
 def _extract_portable_prefs(app_root: Path) -> dict[str, Any]:
     portable: dict[str, Any] = {}
     menubar_data = _read_json_safe(app_root / "menubar-settings.json")
     if menubar_data:
         for key in PORTABLE_MENUBAR_KEYS:
-            if key in menubar_data:
+            if key in menubar_data and _is_valid_portable_menubar_value(key, menubar_data[key]):
                 portable[f"menubar.{key}"] = menubar_data[key]
     cli_data = _read_json_safe(app_root / "preferences.json")
     if cli_data:
@@ -375,7 +494,7 @@ def _apply_portable_prefs(app_root: Path, merged_values: dict[str, Any]) -> int:
     for full_key, val in merged_values.items():
         if full_key.startswith("menubar."):
             key = full_key[len("menubar."):]
-            if key in PORTABLE_MENUBAR_KEYS:
+            if key in PORTABLE_MENUBAR_KEYS and _is_valid_portable_menubar_value(key, val):
                 menubar_updates[key] = val
         elif full_key == "cli.destination_mode":
             if val in {"photos", "cwd"}:
@@ -391,6 +510,9 @@ def _apply_portable_prefs(app_root: Path, merged_values: dict[str, Any]) -> int:
         current_mb = _read_json_safe(mb_path) or {}
         mb_dirty = False
         for k, v in menubar_updates.items():
+            # Keep machine-local folder destination intact if this Mac explicitly configured a folder path.
+            if k == "defaultDestination" and current_mb.get("defaultDestination") == "folder" and current_mb.get("defaultFolderPath"):
+                continue
             if current_mb.get(k) != v:
                 current_mb[k] = v
                 mb_dirty = True
@@ -420,42 +542,78 @@ def _apply_portable_prefs(app_root: Path, merged_values: dict[str, Any]) -> int:
     return changed
 
 
-def _collect_local_accounts(app_root: Path, *, key_provider=None) -> dict[str, dict[str, Any]]:
-    """Collect local sessions/*.txt, secure_sessions/*.enc (decrypted in memory), and pan-state/* files."""
+def _collect_local_accounts(
+    app_root: Path,
+    *,
+    key_provider=None,
+) -> tuple[dict[str, dict[str, Any]], set[str], bool]:
+    """Collect local sessions/*.txt, secure_sessions/*.lgk, and pan-state/* files.
+
+    Returns (entries, skipped_keys, incomplete_collection). Any skipped key or incomplete
+    collection MUST NOT produce deletion tombstones so transient read/Keychain errors never
+    wipe valid credentials on peer Macs.
+    """
     entries: dict[str, dict[str, Any]] = {}
+    skipped: set[str] = set()
+    incomplete = False
 
     sessions_dir = app_root / "sessions"
-    if sessions_dir.is_dir() and not sessions_dir.is_symlink():
-        for entry in sorted(sessions_dir.iterdir()):
+    if sessions_dir.is_symlink():
+        incomplete = True
+    elif sessions_dir.is_dir():
+        try:
+            session_children = sorted(sessions_dir.iterdir())
+        except OSError:
+            incomplete = True
+            session_children = []
+        for entry in session_children:
             if not _SAFE_FILENAME_RE.fullmatch(entry.name) or not entry.name.endswith(".txt"):
                 continue
-            raw = _read_bytes_safe(entry, max_bytes=MAX_CREDENTIAL_BYTES)
-            if raw is None:
+            key = f"session:{entry.name}"
+            status, raw = _read_bytes_strict(entry, max_bytes=MAX_CREDENTIAL_BYTES)
+            if status != "ok" or raw is None:
+                skipped.add(key)
                 continue
-            entries[f"session:{entry.name}"] = {
+            try:
+                mtime_ns = int(entry.stat().st_mtime_ns)
+            except OSError:
+                skipped.add(key)
+                continue
+            entries[key] = {
                 "kind": "session",
                 "name": entry.name,
-                "mtime_ns": int(entry.stat().st_mtime_ns),
+                "mtime_ns": mtime_ns,
                 "content_b64": base64.b64encode(raw).decode("ascii"),
             }
 
     store = _secret_store(app_root, key_provider=key_provider)
     sec_dir = app_root / "secure_sessions"
-    if sec_dir.is_dir() and not sec_dir.is_symlink():
-        for secret_name in store.list_secrets():
+    if sec_dir.is_symlink():
+        incomplete = True
+    elif sec_dir.is_dir():
+        try:
+            secret_names = store.list_secrets()
+        except Exception:
+            incomplete = True
+            secret_names = []
+        for secret_name in secret_names:
             if secret_name == SYNC_KEY_SECRET_NAME:
                 continue
+            key = f"secret:{secret_name}"
             sec_file = sec_dir / f"{secret_name}.lgk"
             try:
                 if sec_file.is_symlink() or not sec_file.is_file():
+                    skipped.add(key)
                     continue
                 mtime_ns = int(sec_file.stat().st_mtime_ns)
                 plaintext = store.load_secret(secret_name)
                 if plaintext is None or len(plaintext) > MAX_CREDENTIAL_BYTES:
+                    skipped.add(key)
                     continue
             except Exception:
+                skipped.add(key)
                 continue
-            entries[f"secret:{secret_name}"] = {
+            entries[key] = {
                 "kind": "secret",
                 "name": secret_name,
                 "mtime_ns": mtime_ns,
@@ -463,30 +621,56 @@ def _collect_local_accounts(app_root: Path, *, key_provider=None) -> dict[str, d
             }
 
     pan_dir = app_root / "pan-state"
-    if pan_dir.is_dir() and not pan_dir.is_symlink():
+    if pan_dir.is_symlink():
+        incomplete = True
+    elif pan_dir.is_dir():
         count = 0
         for root_dir, dirnames, filenames in os.walk(pan_dir):
-            dirnames[:] = sorted(d for d in dirnames if not (Path(root_dir) / d).is_symlink())
+            clean_dirs = []
+            for d in sorted(dirnames):
+                if (Path(root_dir) / d).is_symlink():
+                    incomplete = True
+                else:
+                    clean_dirs.append(d)
+            dirnames[:] = clean_dirs
             for fname in sorted(filenames):
-                if count >= MAX_PAN_STATE_FILES:
-                    break
                 if fname.startswith(".") or fname.endswith(".lock") or fname.endswith(".tmp"):
                     continue
+                if count >= MAX_PAN_STATE_FILES:
+                    incomplete = True
+                    break
                 fpath = Path(root_dir) / fname
                 rel = fpath.relative_to(pan_dir).as_posix()
                 if ".." in rel.split("/"):
                     continue
-                raw = _read_bytes_safe(fpath, max_bytes=MAX_CREDENTIAL_BYTES)
-                if raw is None:
+                key = f"pan:{rel}"
+                status, raw = _read_bytes_strict(fpath, max_bytes=MAX_CREDENTIAL_BYTES)
+                if status != "ok" or raw is None:
+                    skipped.add(key)
                     continue
-                entries[f"pan:{rel}"] = {
+                try:
+                    mtime_ns = int(fpath.stat().st_mtime_ns)
+                except OSError:
+                    skipped.add(key)
+                    continue
+                entries[key] = {
                     "kind": "pan",
                     "name": rel,
-                    "mtime_ns": int(fpath.stat().st_mtime_ns),
+                    "mtime_ns": mtime_ns,
                     "content_b64": base64.b64encode(raw).decode("ascii"),
                 }
                 count += 1
-    return entries
+    return entries, skipped, incomplete
+
+
+def _parse_mtime_ns(raw: Any) -> int | None:
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if val <= 0 or val > 4_102_444_800_000_000_000:  # Year 2100 upper bound
+        return None
+    return val
 
 
 def _apply_merged_accounts(
@@ -507,6 +691,12 @@ def _apply_merged_accounts(
         except ValueError:
             return 0
 
+    def _safe_utime(path: Path, ns: int) -> None:
+        try:
+            os.utime(path, ns=(ns, ns))
+        except OSError:
+            pass
+
     # Apply deletions that are newer than local credential mtime.
     for key, deleted_at in deleted_accounts.items():
         del_ns = _iso_to_ns(deleted_at)
@@ -516,7 +706,10 @@ def _apply_merged_accounts(
         kind = local["kind"]
         name = local["name"]
         if kind == "session":
-            target = app_root / "sessions" / name
+            sessions_root = app_root / "sessions"
+            if sessions_root.is_symlink():
+                continue
+            target = sessions_root / name
             if target.is_file() and not target.is_symlink():
                 target.unlink(missing_ok=True)
                 stats["accounts_deleted"] += 1
@@ -524,15 +717,20 @@ def _apply_merged_accounts(
             if store.delete_secret(name):
                 stats["accounts_deleted"] += 1
         elif kind == "pan":
-            target = (app_root / "pan-state" / name).resolve()
-            pan_root = (app_root / "pan-state").resolve()
+            pan_dir = app_root / "pan-state"
+            if pan_dir.is_symlink() or not pan_dir.is_dir():
+                continue
+            pan_root = pan_dir.resolve()
+            target = (pan_root / name).resolve()
             if pan_root in target.parents and target.is_file() and not target.is_symlink():
                 target.unlink(missing_ok=True)
                 stats["accounts_deleted"] += 1
 
     # Merge newer remote entries.
     for key, remote in remote_entries.items():
-        remote_ns = int(remote.get("mtime_ns") or 0)
+        remote_ns = _parse_mtime_ns(remote.get("mtime_ns"))
+        if remote_ns is None:
+            continue
         del_ns = _iso_to_ns(deleted_accounts.get(key, ""))
         if del_ns > remote_ns:
             continue
@@ -551,9 +749,12 @@ def _apply_merged_accounts(
         if kind == "session":
             if not _SAFE_FILENAME_RE.fullmatch(name) or not name.endswith(".txt"):
                 continue
-            target = app_root / "sessions" / name
+            sessions_dir = app_root / "sessions"
+            if sessions_dir.is_symlink():
+                continue
+            target = sessions_dir / name
             _atomic_write_bytes(target, raw, mode=0o600)
-            os.utime(target, ns=(remote_ns, remote_ns))
+            _safe_utime(target, remote_ns)
             stats["accounts_updated"] += 1
         elif kind == "secret":
             if name == SYNC_KEY_SECRET_NAME:
@@ -562,7 +763,7 @@ def _apply_merged_accounts(
                 store.save_secret(name, raw)
                 sec_file = app_root / "secure_sessions" / f"{name}.lgk"
                 if sec_file.is_file() and not sec_file.is_symlink():
-                    os.utime(sec_file, ns=(remote_ns, remote_ns))
+                    _safe_utime(sec_file, remote_ns)
                 stats["accounts_updated"] += 1
             except Exception:
                 continue
@@ -570,13 +771,26 @@ def _apply_merged_accounts(
             parts = Path(name).parts
             if not parts or any(p in {"", ".", ".."} for p in parts):
                 continue
-            pan_root = (app_root / "pan-state").resolve()
-            pan_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            pan_dir = app_root / "pan-state"
+            if pan_dir.is_symlink():
+                continue
+            _ensure_private_dir(pan_dir, mode=0o700)
+            pan_root = pan_dir.resolve()
             target = (pan_root / name).resolve()
             if pan_root not in target.parents:
                 continue
+            # Reject any intermediate symlink between pan_dir and target.
+            cursor = pan_dir
+            symlink_found = False
+            for part in parts[:-1]:
+                cursor = cursor / part
+                if cursor.is_symlink():
+                    symlink_found = True
+                    break
+            if symlink_found:
+                continue
             _atomic_write_bytes(target, raw, mode=0o600)
-            os.utime(target, ns=(remote_ns, remote_ns))
+            _safe_utime(target, remote_ns)
             stats["accounts_updated"] += 1
 
     return stats
@@ -585,6 +799,8 @@ def _apply_merged_accounts(
 def _sync_covers(app_root: Path, sync_dir: Path, cover_keys: set[str]) -> dict[str, int]:
     local_covers = app_root / "covers"
     cloud_covers = sync_dir / "covers"
+    if local_covers.is_symlink() or cloud_covers.is_symlink():
+        return {"covers_pushed": 0, "covers_pulled": 0}
     pushed = 0
     pulled = 0
 
@@ -663,8 +879,7 @@ def sync_now(
         )
         now = _utc_now()
         device_id = str(state["device_id"])
-        own_dir = target_dir / "devices" / device_id
-        own_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        own_dir = _ensure_private_dir(target_dir / "devices" / device_id, mode=0o700)
 
         warnings: list[str] = []
         library_stats = {
@@ -693,7 +908,9 @@ def sync_now(
 
         # --- 1. Library sync ---
         if state.get("sync_library", True):
-            db = library_db.LibraryDB(app_root / "library.db")
+            db_path = app_root / "library.db"
+            db_existed = db_path.is_file() and not db_path.is_symlink() and db_path.stat().st_size > 0
+            db = library_db.LibraryDB(db_path)
             try:
                 local_snap = db.export_sync_snapshot()
                 current_item_urls = {it["canonical_url"] for it in local_snap["items"]}
@@ -702,12 +919,14 @@ def sync_now(
                 deleted_items = dict(state.get("deleted_items") or {})
                 deleted_folders = dict(state.get("deleted_folders") or {})
 
-                for prev_url in state.get("known_items") or []:
-                    if prev_url not in current_item_urls:
-                        deleted_items[prev_url] = max(deleted_items.get(prev_url, ""), now)
-                for prev_folder in state.get("known_folders") or []:
-                    if prev_folder not in current_folder_names:
-                        deleted_folders[prev_folder] = max(deleted_folders.get(prev_folder, ""), now)
+                # Never infer deletions if library.db was missing/recreated locally; restore from peers instead.
+                if db_existed:
+                    for prev_url in state.get("known_items") or []:
+                        if prev_url not in current_item_urls:
+                            deleted_items[prev_url] = max(deleted_items.get(prev_url, ""), now)
+                    for prev_folder in state.get("known_folders") or []:
+                        if prev_folder not in current_folder_names:
+                            deleted_folders[prev_folder] = max(deleted_folders.get(prev_folder, ""), now)
 
                 remote_folders: list[dict[str, Any]] = []
                 remote_items: list[dict[str, Any]] = []
@@ -817,11 +1036,18 @@ def sync_now(
                     "Set a sync passphrase with `linkget sync set-passphrase` to sync encrypted logins."
                 )
             else:
-                local_accounts = _collect_local_accounts(app_root, key_provider=key_provider)
+                local_accounts, skipped_accounts, incomplete_collection = _collect_local_accounts(
+                    app_root, key_provider=key_provider
+                )
                 deleted_accounts = dict(state.get("deleted_accounts") or {})
-                for prev_key in state.get("known_accounts") or []:
-                    if prev_key not in local_accounts:
-                        deleted_accounts[prev_key] = max(deleted_accounts.get(prev_key, ""), now)
+                if incomplete_collection or skipped_accounts:
+                    warnings.append(
+                        "Some local account credentials could not be read; skipped deletion propagation for safety."
+                    )
+                if not incomplete_collection:
+                    for prev_key in state.get("known_accounts") or []:
+                        if prev_key not in local_accounts and prev_key not in skipped_accounts:
+                            deleted_accounts[prev_key] = max(deleted_accounts.get(prev_key, ""), now)
 
                 merged_remote_accounts: dict[str, dict[str, Any]] = {}
                 for pdir in peer_dirs:
@@ -843,8 +1069,12 @@ def sync_now(
                         for k, entry in p_entries.items():
                             if not isinstance(entry, dict):
                                 continue
+                            entry_ns = _parse_mtime_ns(entry.get("mtime_ns"))
+                            if entry_ns is None:
+                                continue
                             prev = merged_remote_accounts.get(k)
-                            if prev is None or int(entry.get("mtime_ns") or 0) > int(prev.get("mtime_ns") or 0):
+                            prev_ns = _parse_mtime_ns(prev.get("mtime_ns")) if prev else None
+                            if prev is None or (prev_ns is not None and entry_ns > prev_ns):
                                 merged_remote_accounts[k] = entry
 
                 acc_res = _apply_merged_accounts(
@@ -854,7 +1084,7 @@ def sync_now(
                     deleted_accounts,
                     key_provider=key_provider,
                 )
-                final_accounts = _collect_local_accounts(app_root, key_provider=key_provider)
+                final_accounts, final_skipped, _ = _collect_local_accounts(app_root, key_provider=key_provider)
                 own_payload = json.dumps(
                     {
                         "schema_version": SYNC_SCHEMA_VERSION,
@@ -871,7 +1101,7 @@ def sync_now(
                 _atomic_write_bytes(own_dir / "accounts.enc", encrypted_own, mode=0o600)
 
                 state["deleted_accounts"] = deleted_accounts
-                state["known_accounts"] = sorted(final_accounts.keys())
+                state["known_accounts"] = sorted(set(final_accounts.keys()) | skipped_accounts | final_skipped)
                 account_stats = {
                     "accounts_synced": True,
                     "accounts_updated": acc_res["accounts_updated"],
@@ -925,12 +1155,17 @@ def enable(
     run_initial_sync: bool = True,
 ) -> dict[str, Any]:
     app_root = root or data_root()
+    state_preview = load_state(app_root)
+    chosen_dir = _validate_sync_dir(
+        Path(sync_dir) if sync_dir is not None else Path(state_preview["sync_dir"]),
+        create=True,
+    )
+    # Validate and store the passphrase BEFORE persisting enabled=True so bad passphrases leave no half-enabled state.
+    if passphrase is not None:
+        set_passphrase(passphrase, sync_dir=chosen_dir, root=app_root, key_provider=key_provider)
+
     with _sync_lock(app_root):
         state = load_state(app_root)
-        chosen_dir = _validate_sync_dir(
-            Path(sync_dir) if sync_dir is not None else Path(state["sync_dir"]),
-            create=True,
-        )
         state["enabled"] = True
         state["sync_dir"] = str(chosen_dir)
         state["sync_library"] = bool(sync_library)
@@ -939,11 +1174,15 @@ def enable(
         state["last_error"] = None
         save_state(state, app_root)
 
-    if passphrase is not None:
-        set_passphrase(passphrase, sync_dir=chosen_dir, root=app_root, key_provider=key_provider)
-
     if run_initial_sync:
-        result = sync_now(root=app_root, sync_dir=chosen_dir, key_provider=key_provider)
+        try:
+            result = sync_now(root=app_root, sync_dir=chosen_dir, key_provider=key_provider)
+        except Exception as exc:
+            with _sync_lock(app_root):
+                st = load_state(app_root)
+                st["last_error"] = str(exc)
+                save_state(st, app_root)
+            raise
         result["status"] = get_status(root=app_root, key_provider=key_provider)
         return result
     return get_status(root=app_root, key_provider=key_provider)
