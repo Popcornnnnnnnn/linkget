@@ -38,6 +38,7 @@ else:
 
 SYNC_SCHEMA_VERSION = 1
 SYNC_KEY_SECRET_NAME = "cloud_sync_key"
+SYNC_VAULT_MAGIC = b"LGV1"
 SYNC_KEYCHECK_PLAINTEXT = b"linkget-cloud-sync-v1-ok"
 SYNC_KEYCHECK_AAD = b"linkget-cloud-sync:keycheck:v1"
 PBKDF2_ITERATIONS = 600_000
@@ -244,6 +245,7 @@ def _default_state(home: Path | None = None) -> dict[str, Any]:
         "sync_accounts": True,
         "last_sync_at": None,
         "last_error": None,
+        "library_db_identity": None,
         "pref_timestamps": {},
         "last_prefs": {},
         "known_items": [],
@@ -329,29 +331,119 @@ def _vault_has_peer_accounts(sync_dir: Path) -> bool:
     return False
 
 
-def _load_or_create_vault_salt(sync_dir: Path, *, allow_create: bool) -> tuple[bytes, bool]:
-    """Return (salt_bytes, created_new). Never overwrites an existing or transiently unreadable salt."""
-    salt_path = sync_dir / "salt.bin"
-    status, existing = _read_bytes_strict(salt_path, max_bytes=128)
-    if status == "ok" and existing is not None:
-        if len(existing) != 32:
-            raise CloudSyncError("Corrupted cloud sync salt file.")
-        return existing, False
-    if status == "error":
-        raise CloudSyncError("Cloud sync salt.bin is unreadable; refusing to overwrite existing vault salt.")
-    if not allow_create:
-        raise CloudSyncError(
-            "Existing encrypted cloud sync vault found, but salt.bin is missing. "
-            "Wait for iCloud Drive to finish downloading salt.bin and retry."
+def _read_single_file_vault(sync_dir: Path) -> tuple[str, bytes | None, bytes | None]:
+    """Read atomic single-file vault (vault.bin = b'LGV1' + 32B salt + AEAD blob).
+
+    Returns ('ok', salt, keycheck_blob), ('missing', None, None), or ('error', None, None).
+    """
+    vault_path = sync_dir / "vault.bin"
+    status, data = _read_bytes_strict(vault_path, max_bytes=4096)
+    if status != "ok" or data is None:
+        return status, None, None
+    if len(data) <= len(SYNC_VAULT_MAGIC) + 32 or not data.startswith(SYNC_VAULT_MAGIC):
+        return "error", None, None
+    salt = data[len(SYNC_VAULT_MAGIC):len(SYNC_VAULT_MAGIC) + 32]
+    kc_blob = data[len(SYNC_VAULT_MAGIC) + 32:]
+    return "ok", salt, kc_blob
+
+
+def _read_legacy_vault(sync_dir: Path) -> tuple[str, bytes | None, bytes | None]:
+    """Backward-compatible reader for split salt.bin + keycheck.enc vaults."""
+    salt_status, salt = _read_bytes_strict(sync_dir / "salt.bin", max_bytes=128)
+    kc_status, kc = _read_bytes_strict(sync_dir / "keycheck.enc", max_bytes=4096)
+    if salt_status == "missing" and kc_status == "missing":
+        return "missing", None, None
+    if salt_status == "ok" and kc_status == "ok" and salt is not None and kc is not None and len(salt) == 32:
+        return "ok", salt, kc
+    return "error", None, None
+
+
+def set_passphrase(
+    passphrase: str,
+    *,
+    sync_dir: Path | str | None = None,
+    root: Path | None = None,
+    key_provider=None,
+) -> dict[str, Any]:
+    """Configure or verify the E2E account-sync passphrase using a single atomic vault.bin file."""
+    if not isinstance(passphrase, str) or len(passphrase.strip()) < 6:
+        raise SyncPassphraseError("Sync passphrase must be at least 6 characters long.")
+    app_root = root or data_root()
+    with _sync_lock(app_root):
+        state = load_state(app_root)
+        target_dir = _validate_sync_dir(
+            Path(sync_dir) if sync_dir is not None else Path(state["sync_dir"]),
+            create=True,
         )
-    salt = secrets.token_bytes(32)
-    if _exclusive_create_bytes(salt_path, salt, mode=0o600):
-        return salt, True
-    # Another device created salt.bin concurrently; read it back strictly.
-    status2, raced = _read_bytes_strict(salt_path, max_bytes=128)
-    if status2 == "ok" and raced is not None and len(raced) == 32:
-        return raced, False
-    raise CloudSyncError("Could not read cloud sync salt.bin after concurrent creation.")
+        v_status, v_salt, v_kc = _read_single_file_vault(target_dir)
+        if v_status == "error":
+            raise CloudSyncError("Cloud sync vault.bin is unreadable or corrupted; refusing to overwrite.")
+
+        if v_status == "ok" and v_salt is not None and v_kc is not None:
+            derived = _derive_sync_key(passphrase, v_salt)
+            try:
+                plain = secure_store.decrypt_bytes(derived, v_kc, aad=SYNC_KEYCHECK_AAD + v_salt)
+            except secure_store.SecretIntegrityError as exc:
+                raise SyncPassphraseError(
+                    "Sync passphrase does not match the existing cloud sync vault."
+                ) from exc
+            if plain != SYNC_KEYCHECK_PLAINTEXT:
+                raise SyncPassphraseError("Sync passphrase verification failed.")
+            vault_mode = "verified_existing"
+        else:
+            leg_status, leg_salt, leg_kc = _read_legacy_vault(target_dir)
+            if leg_status == "error":
+                raise CloudSyncError(
+                    "Existing cloud sync vault is incomplete or unreadable (wait for iCloud Drive to finish syncing)."
+                )
+            if leg_status == "ok" and leg_salt is not None and leg_kc is not None:
+                derived = _derive_sync_key(passphrase, leg_salt)
+                try:
+                    plain = secure_store.decrypt_bytes(derived, leg_kc, aad=SYNC_KEYCHECK_AAD)
+                except secure_store.SecretIntegrityError as exc:
+                    raise SyncPassphraseError(
+                        "Sync passphrase does not match the existing cloud sync vault."
+                    ) from exc
+                if plain != SYNC_KEYCHECK_PLAINTEXT:
+                    raise SyncPassphraseError("Sync passphrase verification failed.")
+                vault_mode = "verified_existing"
+            else:
+                if _vault_has_peer_accounts(target_dir):
+                    raise CloudSyncError(
+                        "Encrypted peer account data already exists, but vault.bin is not downloaded yet. "
+                        "Wait for iCloud Drive to finish syncing and retry."
+                    )
+                salt = secrets.token_bytes(32)
+                derived = _derive_sync_key(passphrase, salt)
+                kc_blob = secure_store.encrypt_bytes(derived, SYNC_KEYCHECK_PLAINTEXT, aad=SYNC_KEYCHECK_AAD + salt)
+                vault_bytes = SYNC_VAULT_MAGIC + salt + kc_blob
+                created = _exclusive_create_bytes(target_dir / "vault.bin", vault_bytes, mode=0o600)
+                # Re-read vault.bin to confirm identity (handles concurrent initialization cleanly).
+                v2_status, v2_salt, v2_kc = _read_single_file_vault(target_dir)
+                if v2_status != "ok" or v2_salt is None or v2_kc is None:
+                    raise CloudSyncError("Failed to verify newly created vault.bin.")
+                verify_key = _derive_sync_key(passphrase, v2_salt)
+                try:
+                    plain = secure_store.decrypt_bytes(verify_key, v2_kc, aad=SYNC_KEYCHECK_AAD + v2_salt)
+                except secure_store.SecretIntegrityError as exc:
+                    raise SyncPassphraseError(
+                        "Another Mac initialized the cloud vault concurrently with a different passphrase."
+                    ) from exc
+                if plain != SYNC_KEYCHECK_PLAINTEXT:
+                    raise SyncPassphraseError("Sync passphrase verification failed.")
+                derived = verify_key
+                vault_mode = "initialized_new" if created else "verified_existing"
+
+        store = _secret_store(app_root, key_provider=key_provider)
+        store.save_secret(SYNC_KEY_SECRET_NAME, derived)
+        state["sync_dir"] = str(target_dir)
+        save_state(state, app_root)
+        return {
+            "ok": True,
+            "vault_mode": vault_mode,
+            "sync_dir": str(target_dir),
+            "key_configured": True,
+        }
 
 
 def has_sync_key(root: Path | None = None, *, key_provider=None) -> bool:
@@ -377,77 +469,6 @@ def _load_sync_key(root: Path | None = None, *, key_provider=None) -> bytes | No
         return key if (key is not None and len(key) == secure_store.KEY_BYTES) else None
     except Exception:
         return None
-
-
-def set_passphrase(
-    passphrase: str,
-    *,
-    sync_dir: Path | str | None = None,
-    root: Path | None = None,
-    key_provider=None,
-) -> dict[str, Any]:
-    """Configure or verify the E2E account-sync passphrase and cache the derived key in local SecretStore."""
-    if not isinstance(passphrase, str) or len(passphrase.strip()) < 6:
-        raise SyncPassphraseError("Sync passphrase must be at least 6 characters long.")
-    app_root = root or data_root()
-    with _sync_lock(app_root):
-        state = load_state(app_root)
-        target_dir = _validate_sync_dir(
-            Path(sync_dir) if sync_dir is not None else Path(state["sync_dir"]),
-            create=True,
-        )
-        keycheck_path = target_dir / "keycheck.enc"
-        kc_status, existing_check = _read_bytes_strict(keycheck_path, max_bytes=4096)
-        if kc_status == "error":
-            raise CloudSyncError("Cloud sync keycheck.enc is unreadable; wait for iCloud Drive and retry.")
-        has_peer_accounts = _vault_has_peer_accounts(target_dir)
-        vault_already_exists = (kc_status == "ok") or has_peer_accounts
-
-        salt, created_salt = _load_or_create_vault_salt(target_dir, allow_create=not vault_already_exists)
-        derived = _derive_sync_key(passphrase, salt)
-
-        if kc_status == "ok" and existing_check is not None:
-            try:
-                plain = secure_store.decrypt_bytes(derived, existing_check, aad=SYNC_KEYCHECK_AAD)
-            except secure_store.SecretIntegrityError as exc:
-                raise SyncPassphraseError(
-                    "Sync passphrase does not match the existing cloud sync vault."
-                ) from exc
-            if plain != SYNC_KEYCHECK_PLAINTEXT:
-                raise SyncPassphraseError("Sync passphrase verification failed.")
-            vault_mode = "verified_existing"
-        else:
-            if has_peer_accounts or not created_salt:
-                raise CloudSyncError(
-                    "An encrypted cloud sync vault already exists, but keycheck.enc is not downloaded yet. "
-                    "Wait for iCloud Drive to finish syncing and retry."
-                )
-            blob = secure_store.encrypt_bytes(derived, SYNC_KEYCHECK_PLAINTEXT, aad=SYNC_KEYCHECK_AAD)
-            created_kc = _exclusive_create_bytes(keycheck_path, blob, mode=0o600)
-            # Re-read and verify keycheck.enc (covers both normal create and concurrent race).
-            verify_status, verify_blob = _read_bytes_strict(keycheck_path, max_bytes=4096)
-            if verify_status != "ok" or verify_blob is None:
-                raise CloudSyncError("Failed to verify newly created keycheck.enc.")
-            try:
-                plain = secure_store.decrypt_bytes(derived, verify_blob, aad=SYNC_KEYCHECK_AAD)
-            except secure_store.SecretIntegrityError as exc:
-                raise SyncPassphraseError(
-                    "Another Mac initialized the cloud vault concurrently with a different passphrase."
-                ) from exc
-            if plain != SYNC_KEYCHECK_PLAINTEXT:
-                raise SyncPassphraseError("Sync passphrase verification failed.")
-            vault_mode = "initialized_new" if created_kc else "verified_existing"
-
-        store = _secret_store(app_root, key_provider=key_provider)
-        store.save_secret(SYNC_KEY_SECRET_NAME, derived)
-        state["sync_dir"] = str(target_dir)
-        save_state(state, app_root)
-        return {
-            "ok": True,
-            "vault_mode": vault_mode,
-            "sync_dir": str(target_dir),
-            "key_configured": True,
-        }
 
 
 def clear_passphrase(*, root: Path | None = None, key_provider=None) -> dict[str, Any]:
@@ -873,6 +894,24 @@ def sync_now(
         state = load_state(app_root)
         if not state.get("enabled") and not force:
             raise CloudSyncError("Cloud sync is not enabled. Run `linkget sync enable` first.")
+        try:
+            return _sync_now_locked(app_root, state, sync_dir=sync_dir, key_provider=key_provider)
+        except Exception as exc:
+            state["last_error"] = str(exc)
+            try:
+                save_state(state, app_root)
+            except Exception:
+                pass
+            raise
+
+
+def _sync_now_locked(
+    app_root: Path,
+    state: dict[str, Any],
+    *,
+    sync_dir: Path | str | None = None,
+    key_provider=None,
+) -> dict[str, Any]:
         target_dir = _validate_sync_dir(
             Path(sync_dir) if sync_dir is not None else Path(state["sync_dir"]),
             create=True,
@@ -909,9 +948,10 @@ def sync_now(
         # --- 1. Library sync ---
         if state.get("sync_library", True):
             db_path = app_root / "library.db"
-            db_existed = db_path.is_file() and not db_path.is_symlink() and db_path.stat().st_size > 0
             db = library_db.LibraryDB(db_path)
             try:
+                current_db_id = db.db_identity()
+                same_db_instance = bool(current_db_id and state.get("library_db_identity") == current_db_id)
                 local_snap = db.export_sync_snapshot()
                 current_item_urls = {it["canonical_url"] for it in local_snap["items"]}
                 current_folder_names = {fl["name"] for fl in local_snap["folders"]}
@@ -919,8 +959,10 @@ def sync_now(
                 deleted_items = dict(state.get("deleted_items") or {})
                 deleted_folders = dict(state.get("deleted_folders") or {})
 
-                # Never infer deletions if library.db was missing/recreated locally; restore from peers instead.
-                if db_existed:
+                # Only infer deletions when library.db is the same database instance seen at last sync.
+                # If library.db was deleted and recreated (even if `linkget history` opened it first),
+                # skip deletion inference and restore from peers instead of wiping them.
+                if same_db_instance:
                     for prev_url in state.get("known_items") or []:
                         if prev_url not in current_item_urls:
                             deleted_items[prev_url] = max(deleted_items.get(prev_url, ""), now)
@@ -958,6 +1000,7 @@ def sync_now(
                 cover_res = _sync_covers(app_root, target_dir, cover_keys)
                 library_stats.update(cover_res)
 
+                state["library_db_identity"] = current_db_id
                 state["deleted_items"] = deleted_items
                 state["deleted_folders"] = deleted_folders
                 state["known_items"] = sorted(it["canonical_url"] for it in final_snap["items"])
@@ -1204,7 +1247,11 @@ def get_status(*, root: Path | None = None, key_provider=None) -> dict[str, Any]
     sync_dir = Path(state["sync_dir"]).expanduser()
     dir_exists = sync_dir.is_dir() and not sync_dir.is_symlink()
     peers = _list_peer_devices(sync_dir) if dir_exists else []
-    vault_initialized = (sync_dir / "keycheck.enc").is_file() if dir_exists else False
+    vault_initialized = (
+        ((sync_dir / "vault.bin").is_file() or (sync_dir / "keycheck.enc").is_file())
+        if dir_exists
+        else False
+    )
     key_ready = has_sync_key(app_root, key_provider=key_provider)
     return {
         "schema_version": SYNC_SCHEMA_VERSION,

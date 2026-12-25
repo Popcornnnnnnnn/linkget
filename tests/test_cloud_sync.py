@@ -272,7 +272,8 @@ class CloudSyncTwoMacTests(unittest.TestCase):
         )
 
     def test_review_regressions_vault_safety_tombstones_folder_rename_and_folder_dest(self) -> None:
-        # R1 & R2: missing salt.bin with existing keycheck.enc must refuse rather than overwrite salt.
+        # R1 & R2: single atomic vault.bin holds salt + keycheck together (no salt-only deadlock),
+        # and refuses initialization if peer accounts.enc already exists while vault.bin is missing.
         cloud_sync.enable(
             sync_dir=self.sync_dir,
             sync_accounts=True,
@@ -280,8 +281,10 @@ class CloudSyncTwoMacTests(unittest.TestCase):
             root=self.mac_a_home,
             key_provider=self.mac_a_keys,
         )
-        orig_salt = (self.sync_dir / "salt.bin").read_bytes()
-        (self.sync_dir / "salt.bin").unlink()
+        vault_path = self.sync_dir / "vault.bin"
+        self.assertTrue(vault_path.is_file())
+        orig_vault = vault_path.read_bytes()
+        vault_path.unlink()
         with self.assertRaises(cloud_sync.CloudSyncError):
             cloud_sync.set_passphrase(
                 "vault-passphrase-123",
@@ -289,8 +292,8 @@ class CloudSyncTwoMacTests(unittest.TestCase):
                 root=self.mac_b_home,
                 key_provider=self.mac_b_keys,
             )
-        self.assertFalse((self.sync_dir / "salt.bin").exists())
-        (self.sync_dir / "salt.bin").write_bytes(orig_salt)
+        self.assertFalse(vault_path.exists())
+        vault_path.write_bytes(orig_vault)
 
         # R9: enable with wrong passphrase must NOT leave enabled=True persisted.
         with self.assertRaises(cloud_sync.SyncPassphraseError):
@@ -340,9 +343,12 @@ class CloudSyncTwoMacTests(unittest.TestCase):
             self.assertEqual(len(items), 1)
             self.assertEqual(items[0].folder_name, "NewFolder")
 
-        # R4: Deleting local library.db on Mac B must restore from Mac A instead of wiping Mac A!
+        # R4: Deleting local library.db on Mac B AND reopening it (as `linkget history` does on launch)
+        # must still detect the new DB identity and restore from Mac A instead of wiping Mac A!
         for suffix in ("", "-wal", "-shm"):
             Path(str(self.mac_b_home / "library.db") + suffix).unlink(missing_ok=True)
+        with library_db.LibraryDB(self.mac_b_home / "library.db") as recreated_db:
+            self.assertEqual(recreated_db.search(limit=10), [])
         cloud_sync.sync_now(root=self.mac_b_home, key_provider=self.mac_b_keys)
         cloud_sync.sync_now(root=self.mac_a_home, key_provider=self.mac_a_keys)
         with library_db.LibraryDB(self.mac_b_home / "library.db") as db:
@@ -450,8 +456,7 @@ class VersionParityUpgradeTests(unittest.TestCase):
             self.assertEqual(code, 0, err.getvalue())
             self.assertEqual(commands_run[0], ["brew", "update"])
             self.assertEqual(commands_run[1], ["brew", "upgrade", "Popcornnnnnnnn/tap/linkget"])
-            self.assertEqual(commands_run[2][1:4], ["install-menubar", "--upgrade", "--non-interactive"])
-            self.assertEqual(commands_run[2][4:], ["--dest", tmp])
+            self.assertEqual(commands_run[2][-5:], ["install-menubar", "--upgrade", "--non-interactive", "--dest", tmp])
 
     def test_atomic_swap_app_replaces_existing_and_rolls_back_on_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -2217,12 +2217,12 @@ final class AppModel: ObservableObject {
 
     func toggleCloudSync(_ enabled: Bool) {
         guard !isHeadlessCapture, !isSyncing else { return }
+        isSyncing = true
+        syncStatusMessage = nil
         Task { [weak self] in
             guard let self else { return }
-            guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else { return }
-            self.isSyncing = true
-            self.syncStatusMessage = nil
             defer { self.isSyncing = false }
+            guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else { return }
             let args = enabled
                 ? CommandBuilder.buildSyncEnableArguments(
                     syncLibrary: self.cloudSyncStatus?.syncLibrary ?? true,
@@ -2257,11 +2257,11 @@ final class AppModel: ObservableObject {
 
     func toggleSyncAccounts(_ enabled: Bool) {
         guard !isHeadlessCapture, !isSyncing else { return }
+        isSyncing = true
         Task { [weak self] in
             guard let self else { return }
-            guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else { return }
-            self.isSyncing = true
             defer { self.isSyncing = false }
+            guard let executable = CLIRunner.resolveBinary(overridePath: self.state.settings.cliPathOverride) else { return }
             let args = CommandBuilder.buildSyncEnableArguments(
                 syncLibrary: self.cloudSyncStatus?.syncLibrary ?? true,
                 syncPreferences: self.cloudSyncStatus?.syncPreferences ?? true,

@@ -262,6 +262,11 @@ class LibraryDB:
         row = self._conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
         return int(row["v"]) if row and row["v"] is not None else 0
 
+    def db_identity(self) -> str:
+        """Stable creation fingerprint for this database file (changes if library.db is deleted and recreated)."""
+        row = self._conn.execute("SELECT applied_at FROM schema_migrations WHERE version = 1").fetchone()
+        return str(row["applied_at"]) if row and row["applied_at"] else ""
+
     def _row_to_item(self, row: sqlite3.Row) -> LibraryItem:
         try:
             paths = tuple(str(p) for p in json.loads(row["local_paths_json"] or "[]"))
