@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.2 (2026-12-25)
+
+- Mac iCloud Drive cloud sync (`linkget sync` and MenuBar Settings): sync library history, folders, notes, tags, covers, portable preferences, and optional AES-256-GCM end-to-end encrypted account logins across Macs using per-device atomic snapshots and a single-file `vault.bin`. (#71)
+- Lockstep CLI + `LinkGet.app` version parity and upgrades: `linkget install-menubar --upgrade` verifies and atomically replaces an existing `LinkGet.app` (with rollback and automatic relaunch), `linkget upgrade` updates both CLI and App together, and `doctor` / MenuBar Settings surface version and install drift. (#71)
 - LinkGet removes verified temporary copies after saving to a folder or Photos and shows where it kept any subtitles or danmaku it could not save separately.
 - `linkget read cancel` now stops a task that was submitted from a script's background job.
 - Say so when a link has no photos, video or audio, such as a text-only X post, instead of reporting an unknown error or deleted content. The app offers to open the post.
