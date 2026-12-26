@@ -558,10 +558,11 @@ func (c *Client) StageTransfer(
 		DownloadURL string `json:"download_url"`
 		GCID        string `json:"gcid"`
 	}
-	copyCtx, err := staging.CopyContext(ctx)
+	copyCtx, cancel, err := staging.CopyContext(ctx)
 	if err != nil {
 		return StagedTransfer{}, err
 	}
+	defer cancel()
 	err = c.doJSON(copyCtx, http.MethodPost, base+"/drive/v1/share/restore", map[string]any{
 		"share_id":        shareID,
 		"pass_code_token": passCode,

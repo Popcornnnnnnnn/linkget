@@ -63,7 +63,7 @@ func TestJSONRPCServerEndToEnd(t *testing.T) {
 		err := srv.serve(inR)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = srv.queueMgr.Shutdown(ctx)
+		srv.closeQueues(ctx)
 		_ = outW.Close()
 		serveDone <- err
 	}()
@@ -218,7 +218,7 @@ func TestJSONRPCAllSevenProvidersDispatch(t *testing.T) {
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = srv.queueMgr.Shutdown(ctx)
+		srv.closeQueues(ctx)
 	}()
 
 	call := func(method string, params any) rpcResponse {

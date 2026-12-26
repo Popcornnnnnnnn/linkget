@@ -4,7 +4,6 @@
 package queue
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -13,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -77,13 +77,13 @@ type Task struct {
 	CreatedAt     time.Time            `json:"created_at"`
 	UpdatedAt     time.Time            `json:"updated_at"`
 	CompletedAt   *time.Time           `json:"completed_at,omitempty"`
-
-	// Ephemeral tasks belong to one running command and never reach the store.
-	Ephemeral bool `json:"-"`
 }
 
-// carriesLogin reports whether the task's request headers hold account credentials.
+// carriesLogin reports whether an older version stored this cloud download with the account's cookies.
 func (t *Task) carriesLogin() bool {
+	if t.Provider != "baidu" && t.Provider != "quark" && t.Provider != "pan123" {
+		return false
+	}
 	for k := range t.Headers {
 		if strings.EqualFold(k, "Cookie") || strings.EqualFold(k, "Authorization") {
 			return true
@@ -135,7 +135,6 @@ type AddTaskRequest struct {
 	SelectedFiles []int                `json:"selected_files,omitempty"`
 	Metadata      map[string]any       `json:"metadata,omitempty"`
 	StartPaused   bool                 `json:"start_paused,omitempty"`
-	Ephemeral     bool                 `json:"-"`
 }
 
 // Event is emitted for task lifecycle and progress updates.
@@ -160,8 +159,7 @@ type persistedQueue struct {
 // Manager coordinates the persistent task queue and bounded worker execution.
 type Manager struct {
 	mu            sync.Mutex
-	storePath     string
-	saved         []byte // what storePath last held, as far as this process knows
+	storePath     string // empty: in memory only
 	config        Config
 	globalLimiter *engine.Limiter
 	runner        TaskRunner
@@ -180,12 +178,9 @@ type Manager struct {
 	loopDone   chan struct{}
 }
 
-// NewManager opens (or initializes) a persistent queue at storePath.
+// NewManager opens (or initializes) a persistent queue at storePath, or one in memory if storePath is empty.
 // If runner is nil, the default multi-connection HTTP engine.Downloader is used.
 func NewManager(storePath string, cfg Config, runner TaskRunner, onEvent func(Event)) (*Manager, error) {
-	if strings.TrimSpace(storePath) == "" {
-		return nil, errors.New("queue: storePath is required")
-	}
 	if cfg.MaxConcurrent <= 0 {
 		cfg.MaxConcurrent = DefaultConfig().MaxConcurrent
 	}
@@ -242,7 +237,32 @@ func NewManager(storePath string, cfg Config, runner TaskRunner, onEvent func(Ev
 	return m, nil
 }
 
+// DropStoredLogins removes cloud downloads that older versions stored with account cookies. Their links
+// have expired. It leaves a file without such tasks alone, because other processes share it.
+func DropStoredLogins(storePath string) error {
+	raw, err := os.ReadFile(storePath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("queue: read store: %w", err)
+	}
+	var pq persistedQueue
+	if json.Unmarshal(raw, &pq) != nil {
+		return nil // whoever opens the queue reports it
+	}
+	kept := slices.DeleteFunc(slices.Clone(pq.Tasks), func(t *Task) bool { return t != nil && t.carriesLogin() })
+	if len(kept) == len(pq.Tasks) {
+		return nil
+	}
+	pq.Tasks = kept
+	return pq.write(storePath)
+}
+
 func (m *Manager) loadOrInit() error {
+	if m.storePath == "" {
+		return nil
+	}
 	raw, err := os.ReadFile(m.storePath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -250,7 +270,6 @@ func (m *Manager) loadOrInit() error {
 		}
 		return fmt.Errorf("queue: read store: %w", err)
 	}
-	m.saved = raw
 	var pq persistedQueue
 	if err := json.Unmarshal(raw, &pq); err != nil {
 		return fmt.Errorf("queue: decode store: %w", err)
@@ -262,10 +281,6 @@ func (m *Manager) loadOrInit() error {
 	now := time.Now().UTC()
 	for _, t := range pq.Tasks {
 		if t == nil || t.ID == "" {
-			continue
-		}
-		// Older versions stored cloud downloads here with the account's cookies. Their links have expired.
-		if t.carriesLogin() {
 			continue
 		}
 		// Auto-resume tasks that were actively running when the process exited/crashed.
@@ -281,12 +296,12 @@ func (m *Manager) loadOrInit() error {
 }
 
 func (m *Manager) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(m.storePath), 0o700); err != nil {
-		return fmt.Errorf("queue: mkdir: %w", err)
+	if m.storePath == "" {
+		return nil
 	}
 	tasks := make([]*Task, 0, len(m.order))
 	for _, id := range m.order {
-		if t, ok := m.tasks[id]; ok && !t.Ephemeral && !t.carriesLogin() {
+		if t, ok := m.tasks[id]; ok {
 			tasks = append(tasks, t.clone())
 		}
 	}
@@ -295,15 +310,18 @@ func (m *Manager) saveLocked() error {
 		Config:  m.config,
 		Tasks:   tasks,
 	}
+	return pq.write(m.storePath)
+}
+
+func (pq persistedQueue) write(storePath string) error {
+	if err := os.MkdirAll(filepath.Dir(storePath), 0o700); err != nil {
+		return fmt.Errorf("queue: mkdir: %w", err)
+	}
 	raw, err := json.MarshalIndent(pq, "", "  ")
 	if err != nil {
 		return fmt.Errorf("queue: marshal: %w", err)
 	}
-	// Other processes share this file. Leave it alone unless this one has something to say.
-	if bytes.Equal(raw, m.saved) {
-		return nil
-	}
-	tmp := fmt.Sprintf("%s.tmp.%d.%d", m.storePath, os.Getpid(), time.Now().UnixNano())
+	tmp := fmt.Sprintf("%s.tmp.%d.%d", storePath, os.Getpid(), time.Now().UnixNano())
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("queue: create temp: %w", err)
@@ -322,11 +340,10 @@ func (m *Manager) saveLocked() error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("queue: close temp: %w", err)
 	}
-	if err := os.Rename(tmp, m.storePath); err != nil {
+	if err := os.Rename(tmp, storePath); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("queue: rename: %w", err)
 	}
-	m.saved = raw
 	return nil
 }
 
@@ -536,7 +553,6 @@ func (m *Manager) Add(req AddTaskRequest) (*Task, error) {
 		SelectedFiles: req.SelectedFiles,
 		State:         state,
 		Metadata:      req.Metadata,
-		Ephemeral:     req.Ephemeral,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}

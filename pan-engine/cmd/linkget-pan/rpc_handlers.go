@@ -183,7 +183,7 @@ func (s *server) waitForQueueTask(ctx context.Context, taskID string) (*queue.Ta
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		t, ok := s.queueMgr.Get(taskID)
+		t, ok := s.downloads.Get(taskID)
 		if !ok {
 			return nil, queue.ErrTaskNotFound
 		}
@@ -200,7 +200,7 @@ func (s *server) waitForQueueTask(ctx context.Context, taskID string) (*queue.Ta
 		}
 		select {
 		case <-ctx.Done():
-			_, _ = s.queueMgr.Cancel(taskID)
+			_, _ = s.downloads.Cancel(taskID)
 			return t, ctx.Err()
 		case <-ticker.C:
 		}
@@ -966,7 +966,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 
 	var batch *batchProgress
 	enqueueAndWait := func(provider, fileURL, destPath, filename string, headers map[string]string, checksum *engine.ChecksumSpec) (*queue.Task, error) {
-		task, err := s.queueMgr.Add(queue.AddTaskRequest{
+		task, err := s.downloads.Add(queue.AddTaskRequest{
 			URL:         fileURL,
 			Provider:    provider,
 			DestPath:    destPath,
@@ -976,7 +976,6 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			Connections: p.Connections,
 			SpeedLimit:  p.SpeedLimit,
 			Metadata:    batch.metadata(),
-			Ephemeral:   true,
 		})
 		if err != nil {
 			return nil, err

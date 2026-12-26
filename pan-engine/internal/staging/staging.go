@@ -69,13 +69,22 @@ type RemoteDeleter interface {
 	DeleteRemote(ctx context.Context, provider, accountID, remoteID, remotePath string) error
 }
 
-// CopyContext lets a copy that has started finish after a cancel, so that it can be found and deleted.
-func CopyContext(ctx context.Context) (context.Context, error) {
-	return context.WithoutCancel(ctx), ctx.Err()
-}
+// Limits for making and for deleting a temporary copy. After a stop, a copy that has started may still
+// take both, so ExitTimeout covers them. PanClient waits as long before it kills the engine.
+const (
+	CopyTimeout    = 30 * time.Second
+	CleanupTimeout = 10 * time.Second
+	ExitTimeout    = CopyTimeout + CleanupTimeout + 5*time.Second
+)
 
-// CleanupTimeout bounds the deletion of a temporary copy. PanClient.close waits a little longer.
-const CleanupTimeout = 10 * time.Second
+// CopyContext lets a copy that has started finish after a cancel, so that it can be found and deleted.
+func CopyContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	copyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CopyTimeout)
+	return copyCtx, cancel, nil
+}
 
 // CleanupContext outlives a cancelled transfer long enough to delete its temporary cloud copy.
 func CleanupContext() (context.Context, context.CancelFunc) {

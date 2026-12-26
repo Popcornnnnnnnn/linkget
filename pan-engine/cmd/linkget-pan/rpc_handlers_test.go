@@ -136,7 +136,7 @@ func TestRPCCloudAuthListSearchAndDownload(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		srv.closeTGSessions()
-		_ = srv.queueMgr.Shutdown(ctx)
+		srv.closeQueues(ctx)
 	}()
 
 	// 1. pan_login_qr + pan_login_poll
@@ -298,7 +298,7 @@ func TestRPCBTDownloadLoopbackLive(t *testing.T) {
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = srv.queueMgr.Shutdown(ctx)
+		srv.closeQueues(ctx)
 	}()
 
 	destDir := t.TempDir()
@@ -452,7 +452,7 @@ func TestRPCTelegramLoginDialogsScanAndDownload(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		srv.closeTGSessions()
-		_ = srv.queueMgr.Shutdown(ctx)
+		srv.closeQueues(ctx)
 	}()
 
 	// 1. tg_login_qr start -> poll (waiting) -> poll (authorized + session_b64)
@@ -572,7 +572,7 @@ func TestRPCDirectDownloadStripsQueryTokensFromFilename(t *testing.T) {
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = srv.queueMgr.Shutdown(ctx)
+		srv.closeQueues(ctx)
 	}()
 
 	destDir := t.TempDir()
@@ -719,7 +719,7 @@ func TestRPCBaiduRealWireListAndStagedDownload(t *testing.T) {
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = srv.queueMgr.Shutdown(ctx)
+		srv.closeQueues(ctx)
 	}()
 
 	// 1. Anonymous pan_list_files works on public Baidu share link.
@@ -763,9 +763,8 @@ func TestRPCBaiduRealWireListAndStagedDownload(t *testing.T) {
 	if !sawDelete.Load() {
 		t.Fatalf("expected cryptographic staging cleanup to delete temporary remote copy")
 	}
-	stored, err := os.ReadFile(filepath.Join(stateDir, "queue.json"))
-	if err != nil || bytes.Contains(stored, []byte("valid_bduss")) || bytes.Contains(stored, []byte("/cdn/004.mp4")) {
-		t.Fatalf("a finished download stayed in the queue file: err=%v %s", err, stored)
+	if _, err := os.Stat(filepath.Join(stateDir, "queue.json")); !os.IsNotExist(err) {
+		t.Fatalf("a one-command download touched the queue file: %v", err)
 	}
 
 	// 4. Stopping in the middle still deletes the temporary copy.
@@ -816,7 +815,7 @@ func TestBaiduLoginPollReusesTheVisitorThatRequestedTheQRCode(t *testing.T) {
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = srv.queueMgr.Shutdown(ctx)
+		srv.closeQueues(ctx)
 	}()
 
 	params := map[string]any{"provider": "baidu", "base_url": api.URL, "passport_url": api.URL}

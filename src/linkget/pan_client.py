@@ -1521,8 +1521,8 @@ class PanClient:
             except OSError:
                 pass
         try:
-            # The engine may still be deleting a temporary cloud copy (staging.CleanupTimeout).
-            proc.wait(timeout=12.0)
+            # The engine may still be making and deleting a temporary cloud copy (staging.ExitTimeout).
+            proc.wait(timeout=45.0)
             return
         except subprocess.TimeoutExpired:
             pass

@@ -654,10 +654,11 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 	targetDir := path.Clean(prefix + sanitizeTaskSegment(taskID))
 	targetPath := path.Clean(targetDir + "/" + sanitizeRemoteFilename(item.Name))
 
-	ctx, err := staging.CopyContext(ctx)
+	ctx, cancel, err := staging.CopyContext(ctx)
 	if err != nil {
 		return StageResult{}, err
 	}
+	defer cancel()
 	endpoint := fmt.Sprintf("%s/b/api/file/copy", p.baseURL)
 	reqBody := map[string]any{
 		"shareKey":   sess.ShareKey,

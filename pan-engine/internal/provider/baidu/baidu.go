@@ -1188,10 +1188,11 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 	p.ensureRemoteDir(ctx, path.Clean(prefix), bdstoken)
 	p.ensureRemoteDir(ctx, targetDir, bdstoken)
 
-	ctx, err := staging.CopyContext(ctx)
+	ctx, cancel, err := staging.CopyContext(ctx)
 	if err != nil {
 		return StageResult{}, err
 	}
+	defer cancel()
 	q := url.Values{}
 	q.Set("shareid", strconv.FormatInt(sess.ShareID, 10))
 	q.Set("from", strconv.FormatInt(sess.UK, 10))
