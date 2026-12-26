@@ -164,7 +164,8 @@ type AccountInfo struct {
 }
 
 var (
-	sensitiveKVRe = regexp.MustCompile(`(?i)\b(BDUSS|STOKEN|BDCLND|randsk|sekey|access_token|cookie|sign|token|pwd|password)\s*=\s*([^;\s&"']+)`)
+	sensitiveKVRe = regexp.MustCompile(`(?i)\b([\w-]*(?:BDUSS|TOKEN|BDCLND|randsk|sekey|cookie|sign|pwd|password)\s*=\s*)[^;\s&"']+`)
+	secretJSONRe  = regexp.MustCompile(`(?i)("[\w-]*(?:BDUSS|TOKEN|BDCLND|randsk|sekey|cookie|sign|pwd|password)"\s*:\s*")[^"]*`)
 	urlInTextRe   = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 )
 
@@ -174,7 +175,8 @@ func RedactSecrets(s string) string {
 		return ""
 	}
 	redacted := urlInTextRe.ReplaceAllStringFunc(s, redactURL)
-	return sensitiveKVRe.ReplaceAllString(redacted, "$1=REDACTED")
+	redacted = secretJSONRe.ReplaceAllString(redacted, "${1}REDACTED")
+	return sensitiveKVRe.ReplaceAllString(redacted, "${1}REDACTED")
 }
 
 func redactURL(raw string) string {
@@ -1186,6 +1188,10 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 	p.ensureRemoteDir(ctx, path.Clean(prefix), bdstoken)
 	p.ensureRemoteDir(ctx, targetDir, bdstoken)
 
+	ctx, err := staging.CopyContext(ctx)
+	if err != nil {
+		return StageResult{}, err
+	}
 	q := url.Values{}
 	q.Set("shareid", strconv.FormatInt(sess.ShareID, 10))
 	q.Set("from", strconv.FormatInt(sess.UK, 10))
@@ -1273,6 +1279,7 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 		TaskID:     taskID,
 		RemoteID:   remoteID,
 		RemotePath: remotePath,
+		TaskDir:    targetDir,
 	})
 	if err != nil {
 		return StageResult{}, fmt.Errorf("baidu: remote file staged at %s but receipt issuance failed (kept for safety): %w", remotePath, err)

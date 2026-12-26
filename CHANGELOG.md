@@ -9,7 +9,9 @@
 - Cloud drive files are listed under their own names instead of the share's code.
 - Cloud drive downloads may take up to a day. They used to stop after 30 minutes.
 - A second cloud download no longer fetches the first one's files again, and the download list on disk no longer keeps the cookies of your cloud drive account.
-- Stopping a download also deletes the temporary copy in your cloud drive.
+- Stopping a cloud download, or quitting the app, ends it at once and deletes the temporary copy in your cloud drive.
+- Quark and 123Pan: LinkGet no longer deletes a file unless the service confirmed that it is the temporary copy. A copy without a download link is deleted too.
+- Mega files that take longer than 30 seconds no longer fail.
 
 ## 0.5.3 (2026-12-27)
 

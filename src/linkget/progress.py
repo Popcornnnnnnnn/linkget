@@ -131,6 +131,7 @@ class Transfer:
         self.source = source
         self.terminal = terminal
         self.samples = deque()
+        self.file = None
         self.shown = float("-inf")
         self.last = None
         if enabled():
@@ -147,8 +148,10 @@ class Transfer:
         if not whole and files == 1:
             whole = task.total
         now = time.monotonic()
-        if self.samples and size < self.samples[-1][1]:
+        # A file that resumes starts with bytes an earlier run downloaded. They are not speed.
+        if self.file != place.get("file") or self.samples and size < self.samples[-1][1]:
             self.samples.clear()
+        self.file = place.get("file")
         self.samples.append((now, size))
         while now - self.samples[0][0] > 5:
             self.samples.popleft()

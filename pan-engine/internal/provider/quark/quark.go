@@ -634,7 +634,12 @@ func (p *Provider) ResolveDownload(ctx context.Context, sess ShareSession, item 
 	stagedItem.ShareFIDToken = ""
 	stagedSpec, err := p.ResolveDirectDownload(ctx, ShareSession{}, stagedItem)
 	if err != nil {
-		return DownloadSpec{}, fmt.Errorf("quark: staged file %s ready (receipt=%s) but download URL resolution failed: %w", staged.RemotePath, staged.Receipt.ReceiptID, err)
+		cctx, done := staging.CleanupContext()
+		defer done()
+		if cerr := p.CleanupStaged(cctx, staged.Receipt, taskID); cerr != nil {
+			return DownloadSpec{}, fmt.Errorf("quark: no download link for the temporary copy, which is still at %s: %w", staged.RemotePath, err)
+		}
+		return DownloadSpec{}, fmt.Errorf("quark: no download link for the temporary copy: %w", err)
 	}
 	rcpt := staged.Receipt
 	stagedSpec.UsedStaging = true
@@ -661,6 +666,10 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 	targetDir := path.Clean(prefix + sanitizeTaskSegment(taskID))
 	targetPath := path.Clean(targetDir + "/" + sanitizeRemoteFilename(item.Name))
 
+	ctx, err := staging.CopyContext(ctx)
+	if err != nil {
+		return StageResult{}, err
+	}
 	endpoint := fmt.Sprintf("%s/1/clouddrive/share/sharepage/save?pr=ucpro&fr=pc", p.baseURL)
 	reqBody := map[string]any{
 		"fid_list":       []string{item.FID},
@@ -675,9 +684,8 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 		Data    struct {
-			TaskID      string   `json:"task_id"`
-			SavedFIDs   []string `json:"save_as_top_fids"`
-			RemotePath  string   `json:"remote_path"`
+			SavedFIDs  []string `json:"save_as_top_fids"`
+			RemotePath string   `json:"remote_path"`
 		} `json:"data"`
 	}
 	if err := p.doJSON(ctx, http.MethodPost, endpoint, reqBody, &resp); err != nil {
@@ -690,12 +698,11 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 		return StageResult{}, fmt.Errorf("quark: stage save failed (code=%d): %s", resp.Code, RedactSecrets(resp.Message))
 	}
 
-	remoteID := item.FID
-	if len(resp.Data.SavedFIDs) > 0 && resp.Data.SavedFIDs[0] != "" {
-		remoteID = resp.Data.SavedFIDs[0]
-	} else if resp.Data.TaskID != "" {
-		remoteID = "staged_" + resp.Data.TaskID
+	// Deletion goes by this ID, so it must be the one Quark gave the copy.
+	if len(resp.Data.SavedFIDs) != 1 || strings.TrimSpace(resp.Data.SavedFIDs[0]) == "" {
+		return StageResult{}, fmt.Errorf("quark: Quark did not say which file is the temporary copy, so it stays in %s", targetDir)
 	}
+	remoteID := resp.Data.SavedFIDs[0]
 	remotePath := targetPath
 	if resp.Data.RemotePath != "" {
 		remotePath = path.Clean("/" + resp.Data.RemotePath)
@@ -707,6 +714,8 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 		TaskID:     taskID,
 		RemoteID:   remoteID,
 		RemotePath: remotePath,
+		SourceID:   item.FID,
+		TaskDir:    targetDir,
 	})
 	if err != nil {
 		return StageResult{}, fmt.Errorf("quark: staged file at %s kept for safety (receipt error): %w", remotePath, err)

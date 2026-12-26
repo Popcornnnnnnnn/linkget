@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -327,6 +328,31 @@ func TestQueuePauseImmediateResumeDoesNotOverlapOrFail(t *testing.T) {
 }
 
 
+
+func TestOneCommandDownloadLeavesTheSharedQueueFileAlone(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "queue.json")
+	mgr, err := NewManager(storePath, DefaultConfig(), func(context.Context, *Task, *engine.Limiter, func(engine.Progress)) error {
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := []byte("written by another process")
+	if err := os.WriteFile(storePath, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	added, err := mgr.Add(AddTaskRequest{URL: "https://example.com/c", DestPath: "/tmp/c", Ephemeral: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForState(t, mgr, added.ID, StateCompleted, 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = mgr.Shutdown(ctx)
+	if got, _ := os.ReadFile(storePath); !bytes.Equal(got, other) {
+		t.Fatalf("queue file was rewritten: %s", got)
+	}
+}
 
 func TestQueueNeverStoresOneCommandDownloadsOrLogins(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "queue.json")

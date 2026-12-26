@@ -24,6 +24,7 @@ import (
 	"linkget-pan/internal/provider/torrent"
 	"linkget-pan/internal/queue"
 	"linkget-pan/internal/share"
+	"linkget-pan/internal/staging"
 )
 
 type activeTGSession struct {
@@ -168,11 +169,6 @@ func (b *batchProgress) metadata() map[string]any {
 		before, total = 0, 0
 	}
 	return map[string]any{"file": b.file, "files": len(b.sizes), "bytes_before": before, "bytes_total": total}
-}
-
-// cleanupContext outlives a cancelled transfer long enough to delete its temporary cloud copy.
-func cleanupContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 20*time.Second)
 }
 
 func (s *server) emitProgress(kind string, t queue.Task) {
@@ -1161,7 +1157,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 				}
 				spec, err = prov.DownloadStaged(ctx, staged, item)
 				if err != nil {
-					cctx, done := cleanupContext()
+					cctx, done := staging.CleanupContext()
 					_ = prov.CleanupStaged(cctx, staged.Receipt, taskKey)
 					done()
 				}
@@ -1182,7 +1178,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			p.Connections = origConns
 			cleaned := false
 			if spec.UsedStaging && spec.Receipt != nil {
-				cctx, done := cleanupContext()
+				cctx, done := staging.CleanupContext()
 				if cerr := prov.CleanupStaged(cctx, *spec.Receipt, taskKey); cerr == nil {
 					cleaned = true
 				}
@@ -1268,7 +1264,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			doneTask, derr := enqueueAndWait("quark", spec.URL, dst, fn, spec.Headers, ck)
 			cleaned := false
 			if spec.UsedStaging && spec.Receipt != nil {
-				cctx, done := cleanupContext()
+				cctx, done := staging.CleanupContext()
 				if cerr := prov.CleanupStaged(cctx, *spec.Receipt, taskKey); cerr == nil {
 					cleaned = true
 				}
@@ -1350,7 +1346,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			doneTask, derr := enqueueAndWait("pan123", spec.URL, dst, fn, spec.Headers, ck)
 			cleaned := false
 			if spec.UsedStaging && spec.Receipt != nil {
-				cctx, done := cleanupContext()
+				cctx, done := staging.CleanupContext()
 				if cerr := prov.CleanupStaged(cctx, *spec.Receipt, taskKey); cerr == nil {
 					cleaned = true
 				}
@@ -1461,7 +1457,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 				if acctID == "" {
 					acctID = "pikpak-default"
 				}
-				cctx, done := cleanupContext()
+				cctx, done := staging.CleanupContext()
 				if warn, cerr := client.CleanupStagedTransfer(cctx, staged.Receipt, acctID, taskKey, s.stagingStore); cerr == nil {
 					cleaned = true
 					quotaWarn = warn

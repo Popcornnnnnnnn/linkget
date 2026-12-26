@@ -656,4 +656,14 @@ func TestBaiduTransferRefusalKeepsBaidusReason(t *testing.T) {
 	if err := transfer(map[string]any{"errno": 0, "info": []map[string]any{{"errno": 0}}}); err != nil {
 		t.Fatalf("an accepted transfer failed: %v", err)
 	}
+	// The copy is deleted by its path, so a path outside this task's folder must never get a receipt.
+	err = transfer(map[string]any{"errno": 0, "extra": map[string]any{"list": []map[string]any{{"to": "/.linkget-staging/other/a.mp4", "to_fs_id": 9}}}})
+	if !errors.Is(err, staging.ErrUnverifiedOwner) {
+		t.Fatalf("a foreign path was accepted: %v", err)
+	}
+	for _, s := range []string{"bdstoken=abc123 x", "https://pan.baidu.com/share/transfer?bdstoken=abc123", `{"bdstoken":"abc123"}`, "randsk=abc123"} {
+		if got := RedactSecrets(s); strings.Contains(got, "abc123") {
+			t.Fatalf("secret left in %q", got)
+		}
+	}
 }

@@ -4,6 +4,7 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -160,6 +161,7 @@ type persistedQueue struct {
 type Manager struct {
 	mu            sync.Mutex
 	storePath     string
+	saved         []byte // what storePath last held, as far as this process knows
 	config        Config
 	globalLimiter *engine.Limiter
 	runner        TaskRunner
@@ -248,6 +250,7 @@ func (m *Manager) loadOrInit() error {
 		}
 		return fmt.Errorf("queue: read store: %w", err)
 	}
+	m.saved = raw
 	var pq persistedQueue
 	if err := json.Unmarshal(raw, &pq); err != nil {
 		return fmt.Errorf("queue: decode store: %w", err)
@@ -283,7 +286,7 @@ func (m *Manager) saveLocked() error {
 	}
 	tasks := make([]*Task, 0, len(m.order))
 	for _, id := range m.order {
-		if t, ok := m.tasks[id]; ok && !t.Ephemeral {
+		if t, ok := m.tasks[id]; ok && !t.Ephemeral && !t.carriesLogin() {
 			tasks = append(tasks, t.clone())
 		}
 	}
@@ -295,6 +298,10 @@ func (m *Manager) saveLocked() error {
 	raw, err := json.MarshalIndent(pq, "", "  ")
 	if err != nil {
 		return fmt.Errorf("queue: marshal: %w", err)
+	}
+	// Other processes share this file. Leave it alone unless this one has something to say.
+	if bytes.Equal(raw, m.saved) {
+		return nil
 	}
 	tmp := fmt.Sprintf("%s.tmp.%d.%d", m.storePath, os.Getpid(), time.Now().UnixNano())
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -319,6 +326,7 @@ func (m *Manager) saveLocked() error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("queue: rename: %w", err)
 	}
+	m.saved = raw
 	return nil
 }
 

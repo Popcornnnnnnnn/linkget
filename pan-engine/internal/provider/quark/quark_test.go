@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -277,5 +278,51 @@ func TestQuarkQRLoginAccountAndRedaction(t *testing.T) {
 	redacted := RedactSecrets("__pus=supersecret; https://dl.quark.cn/a?kps=k123&stoken=s456&ok=2")
 	if strings.Contains(redacted, "supersecret") || strings.Contains(redacted, "k123") || strings.Contains(redacted, "s456") {
 		t.Fatalf("secrets leaked: %s", redacted)
+	}
+}
+
+func TestQuarkOnlyEverDeletesItsOwnCopy(t *testing.T) {
+	saved := func(ids []string, path string) map[string]any {
+		return map[string]any{"task_id": "t1", "save_as_top_fids": ids, "remote_path": path}
+	}
+	for name, c := range map[string]struct {
+		reply map[string]any
+		want  []string
+	}{
+		"no ID":              {saved(nil, ""), nil},
+		"the shared file":    {saved([]string{"f9"}, ""), nil},
+		"another folder":     {saved([]string{"copy"}, "/.linkget-staging/other/clip.mp4"), nil},
+		"copy without a URL": {saved([]string{"copy"}, "/.linkget-staging/task/clip.mp4"), []string{"copy"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var deleted []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/1/clouddrive/file/download":
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 41020})
+				case "/1/clouddrive/share/sharepage/save":
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": c.reply})
+				case "/1/clouddrive/file/delete":
+					var req struct {
+						Files []string `json:"filelist"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					deleted = append(deleted, req.Files...)
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+				}
+			}))
+			defer srv.Close()
+			store, err := staging.NewStore(filepath.Join(t.TempDir(), "staging.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client(), Cookie: "c", AccountID: "a", StagingStore: store})
+			if _, err := p.ResolveDownload(context.Background(), ShareSession{PwdID: "p"}, ShareItem{FID: "f9", Name: "clip.mp4"}, "task"); err == nil {
+				t.Fatal("expected an error")
+			}
+			if !slices.Equal(deleted, c.want) {
+				t.Fatalf("deleted %v, want %v", deleted, c.want)
+			}
+		})
 	}
 }

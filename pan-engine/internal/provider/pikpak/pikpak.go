@@ -558,7 +558,11 @@ func (c *Client) StageTransfer(
 		DownloadURL string `json:"download_url"`
 		GCID        string `json:"gcid"`
 	}
-	err := c.doJSON(ctx, http.MethodPost, base+"/drive/v1/share/restore", map[string]any{
+	copyCtx, err := staging.CopyContext(ctx)
+	if err != nil {
+		return StagedTransfer{}, err
+	}
+	err = c.doJSON(copyCtx, http.MethodPost, base+"/drive/v1/share/restore", map[string]any{
 		"share_id":        shareID,
 		"pass_code_token": passCode,
 		"file_ids":        []string{item.ID},
@@ -567,7 +571,7 @@ func (c *Client) StageTransfer(
 	if err != nil {
 		return StagedTransfer{}, err
 	}
-	if resp.RemoteID == "" || resp.DownloadURL == "" {
+	if resp.RemoteID == "" {
 		return StagedTransfer{}, fmt.Errorf("%w: incomplete restore response", ErrAPIError)
 	}
 
@@ -577,9 +581,16 @@ func (c *Client) StageTransfer(
 		TaskID:     taskID,
 		RemoteID:   resp.RemoteID,
 		RemotePath: remotePath,
+		SourceID:   item.ID,
 	})
 	if err != nil {
 		return StagedTransfer{}, err
+	}
+	if resp.DownloadURL == "" {
+		cctx, done := staging.CleanupContext()
+		defer done()
+		_, _ = c.CleanupStagedTransfer(cctx, receipt, accountID, taskID, store)
+		return StagedTransfer{}, fmt.Errorf("%w: incomplete restore response", ErrAPIError)
 	}
 
 	gcid := strings.ToLower(strings.TrimSpace(resp.GCID))

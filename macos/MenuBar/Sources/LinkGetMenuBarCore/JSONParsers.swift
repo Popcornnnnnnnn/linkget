@@ -949,11 +949,12 @@ public enum JSONParsers {
         guard line.hasPrefix(progressPrefix),
               let event = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(progressPrefix.count).utf8)) as? [String: Any],
               let phase = event["phase"] as? String else { return nil }
-        guard phase == "Downloading" else { return ProgressUpdate(phase: phase) }
+        let progress = doubleValue(event["percent"]).map { $0 / 100 }
+        guard phase == "Downloading" else { return ProgressUpdate(progress: progress, phase: phase) }
         let done = int64Value(event["bytes"]) ?? 0, size = int64Value(event["size"]) ?? 0
         let speed = int64Value(event["speed"]) ?? 0, left = intValue(event["eta"]) ?? 0
         return ProgressUpdate(
-            progress: doubleValue(event["percent"]).map { $0 / 100 },
+            progress: progress,
             speedText: speed > 0 ? ByteFormatting.formatBytes(speed) + "/s" : nil,
             etaText: left > 0 ? String(left) : nil,
             sizeText: done > 0 ? ByteFormatting.formatBytes(done) + (size > 0 ? " / " + ByteFormatting.formatBytes(size) : "") : nil,

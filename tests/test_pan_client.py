@@ -144,6 +144,14 @@ class TestTransferProgress(unittest.TestCase):
         self.assertEqual((stalled["speed"], stalled["eta"]), (250, 6))
         self.assertEqual((done["phase"], done["percent"], done["eta"]), ("Verifying", 99, None))
 
+    def test_bytes_from_an_earlier_run_are_not_speed(self) -> None:
+        *_, resumed, moving = self.events(
+            {"downloaded": 0, "total": 0, "metadata": {"file": 0, "files": 2}},
+            {"downloaded": 5000, "total": 0, "metadata": {"file": 1, "files": 2}},
+            {"downloaded": 5100, "total": 0, "metadata": {"file": 1, "files": 2}},
+        )
+        self.assertEqual((resumed["speed"], moving["speed"]), (0, 100))
+
     def test_unknown_sizes_leave_percent_and_time_out(self) -> None:
         _, last = self.events({"downloaded": 700, "total": 0})
         self.assertEqual((last["bytes"], last["percent"], last["eta"]), (700, None, None))

@@ -529,7 +529,7 @@ struct JobRow: View {
             closeButton(model.tr("不下载了", "Remove from Queue")) { model.cancelTask(task) }
         case .running:
             if task.progress > 0 {
-                Text("\(Int(task.progress * 100))%").font(.system(size: 12.5, weight: .medium)).monospacedDigit()
+                Text("\(Int((task.progress * 100).rounded()))%").font(.system(size: 12.5, weight: .medium)).monospacedDigit()
                     .foregroundStyle(palette.textSecondary)
             }
             closeButton(model.tr("停止下载", "Stop Download"), symbol: "stop.fill") { model.cancelTask(task) }

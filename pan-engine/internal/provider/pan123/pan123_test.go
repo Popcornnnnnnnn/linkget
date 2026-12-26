@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -319,5 +320,54 @@ func TestPan123CheckAccountReportsRejectedToken(t *testing.T) {
 		if !errors.Is(err, ErrAuthRequired) {
 			t.Fatalf("code %d: want ErrAuthRequired, got %v", code, err)
 		}
+	}
+}
+
+func TestPan123OnlyEverDeletesItsOwnCopy(t *testing.T) {
+	for name, c := range map[string]struct {
+		reply map[string]any
+		want  []string
+	}{
+		"no ID":              {map[string]any{}, nil},
+		"the shared file":    {map[string]any{"fileId": 102}, nil},
+		"another folder":     {map[string]any{"fileId": 7, "remotePath": "/.linkget-staging/other/a.mp4"}, nil},
+		"copy without a URL": {map[string]any{"fileId": 7, "remotePath": "/.linkget-staging/task/a.mp4"}, []string{"7"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var deleted []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/b/api/share/download/info":
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 5110})
+				case "/b/api/file/copy":
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": c.reply})
+				case "/b/api/file/download_info":
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 1})
+				case "/b/api/file/trash":
+					var req struct {
+						Files []struct {
+							ID string `json:"fileId"`
+						} `json:"fileTrashInfoList"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					for _, f := range req.Files {
+						deleted = append(deleted, f.ID)
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+				}
+			}))
+			defer srv.Close()
+			store, err := staging.NewStore(filepath.Join(t.TempDir(), "staging.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client(), AccessToken: "t", AccountID: "a", StagingStore: store})
+			if _, err := p.ResolveDownload(context.Background(), ShareSession{ShareKey: "k"}, ShareItem{FileID: 102, Name: "a.mp4"}, "task"); err == nil {
+				t.Fatal("expected an error")
+			}
+			if !slices.Equal(deleted, c.want) {
+				t.Fatalf("deleted %v, want %v", deleted, c.want)
+			}
+		})
 	}
 }

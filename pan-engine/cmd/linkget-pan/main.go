@@ -280,6 +280,11 @@ func (s *server) stop() {
 }
 
 func (s *server) onQueueEvent(ev queue.Event) {
+	if ev.Task != nil && ev.Task.Headers != nil {
+		t := *ev.Task
+		t.Headers = nil // may hold the account's cookies
+		ev.Task = &t
+	}
 	_ = s.writeJSONLine(rpcNotification{
 		JSONRPC: "2.0",
 		Method:  "event",
@@ -1100,12 +1105,18 @@ func (s *server) serve(in io.Reader) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 
-	lineCh := make(chan string)
+	lineCh := make(chan string, 64)
 	errCh := make(chan error, 1)
 	go func() {
 		defer close(lineCh)
 		for scanner.Scan() {
-			lineCh <- scanner.Text()
+			line := scanner.Text()
+			// The loop below is busy during a download, so a request to stop has to cancel it from here.
+			var req rpcRequest
+			if json.Unmarshal([]byte(line), &req) == nil && req.Method == "shutdown" {
+				s.cancel()
+			}
+			lineCh <- line
 		}
 		if err := scanner.Err(); err != nil {
 			errCh <- err
@@ -1141,6 +1152,25 @@ func (s *server) serve(in io.Reader) error {
 			}
 			if req.Method == "shutdown" {
 				return nil
+			}
+		}
+	}
+}
+
+// watchParent stops the server once the process that started it is gone. A silent download
+// writes nothing, so it would not notice a closed pipe.
+func (s *server) watchParent(parent func() int, every time.Duration) {
+	first := parent()
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			if parent() != first {
+				s.stop()
+				return
 			}
 		}
 	}
@@ -1190,6 +1220,13 @@ func main() {
 	go func() {
 		<-sigCh
 		srv.stop()
+	}()
+	go srv.watchParent(os.Getppid, 500*time.Millisecond)
+	go func() {
+		// A write to a pipe nobody reads cannot be interrupted. Leave time for one cleanup, then go.
+		<-srv.ctx.Done()
+		time.Sleep(staging.CleanupTimeout + 5*time.Second)
+		os.Exit(1)
 	}()
 
 	serveErr := srv.serve(os.Stdin)

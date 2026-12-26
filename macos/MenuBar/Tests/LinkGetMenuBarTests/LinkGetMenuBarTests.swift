@@ -468,6 +468,7 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(state.tasks[0].etaText, "")
         try apply(#"{"phase": "Verifying", "bytes": 4194304, "percent": 99}"#)
         XCTAssertEqual(state.tasks[0].sizeText, "")
+        XCTAssertEqual(state.tasks[0].progress, 0.99)
         XCTAssertNil(JSONParsers.parseProgressLine("  Title  Save 50% today"))
         XCTAssertEqual(JSONParsers.withoutProgress("linkget-progress {}\nError: no\nlinkget-progress {}\n"), "Error: no\n")
     }
@@ -483,6 +484,8 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(refused.code, "baidu_copy_refused")
         XCTAssertTrue(refused.plainReason.hasSuffix("百度的回复：(code 111) 当前还有未完成的任务"), refused.plainReason)
         XCTAssertEqual(refused.fixAction, .retryTask)
+        XCTAssertEqual(card("baidu: Baidu refused to copy the shared file to your drive (code 4) too many attempts").code, "baidu_copy_refused")
+        XCTAssertFalse(LinkDetector.redactSensitive("transfer?bdstoken=abc123 randsk=abc123").contains("abc123"))
         XCTAssertEqual(card("JSON-RPC error -32603: baidu: your Baidu Netdisk is out of space, so the shared file cannot be copied to it").code, "baidu_drive_full")
         let unknown = card("JSON-RPC error -32603: something odd")
         XCTAssertEqual(unknown.code, "unknown_error")

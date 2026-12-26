@@ -49,7 +49,7 @@ _SECRET_KEY = (
     r'(?:access|refresh|id|auth(?:orization)?|csrf|xsec|session|bearer|hy)[_-]?token'
     r'|oauth[_-]?token(?:[_-]?secret)?|token|signature|password|passwd'
     r'|(?:api|client|consumer)[_-]?(?:key|secret|hash)|(?:private|secret)[_-]?key'
-    r'|secret|session(?:[_-]?id)?|SESSDATA|bduss|stoken|csrf|csrftoken'
+    r'|secret|session(?:[_-]?id)?|SESSDATA|bduss|(?:bd)?stoken|bdclnd|randsk|sekey|csrf|csrftoken'
     r'|authorization|proxy[_-]?authorization|cookies?|set[_-]?cookie'
     r'|x[_-]?api[_-]?key|credentials?'
 )

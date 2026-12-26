@@ -16,7 +16,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import queue
 import re
 import shutil
 import signal
@@ -773,7 +772,6 @@ class PanClient:
         self._event_callbacks: list[Callable[[PanEvent], None]] = []
         if on_event is not None:
             self._event_callbacks.append(on_event)
-        self._events: queue.Queue[PanEvent] = queue.Queue()
         self._reader_thread: threading.Thread | None = None
         self._closed = False
         self._stderr_tail: list[str] = []
@@ -786,15 +784,6 @@ class PanClient:
     def add_event_listener(self, callback: Callable[[PanEvent], None]) -> None:
         with self._lock:
             self._event_callbacks.append(callback)
-
-    def poll_events(self) -> list[PanEvent]:
-        """Drain all queued streaming events without blocking."""
-        out: list[PanEvent] = []
-        while True:
-            try:
-                out.append(self._events.get_nowait())
-            except queue.Empty:
-                return out
 
     def start(self) -> "PanClient":
         """Spawn the `linkget-pan` subprocess in its own POSIX process group."""
@@ -890,7 +879,6 @@ class PanClient:
                         ev.set()
                 elif msg.get("method") == "event" and isinstance(msg.get("params"), dict):
                     event = PanEvent.from_dict(msg["params"])
-                    self._events.put(event)
                     with self._lock:
                         callbacks = list(self._event_callbacks)
                     for cb in callbacks:
@@ -1533,7 +1521,8 @@ class PanClient:
             except OSError:
                 pass
         try:
-            proc.wait(timeout=2.0)
+            # The engine may still be deleting a temporary cloud copy (staging.CleanupTimeout).
+            proc.wait(timeout=12.0)
             return
         except subprocess.TimeoutExpired:
             pass
