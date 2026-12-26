@@ -23,7 +23,8 @@ struct PopoverView: View {
             }
             VStack(spacing: 0) {
                 Notices(model: model)
-                if model.hasLink && model.inboxPicker == nil { linkPreview.padding(.bottom, 8) }
+                if model.isBatch { BatchLinks(model: model).padding(.top, 2).padding(.bottom, 8) }
+                else if model.hasLink && model.inboxPicker == nil { linkPreview.padding(.bottom, 8) }
                 SaveOptionRows(model: model)
             }.padding(.horizontal, 14)
             DiagnosisSlot(model: model)

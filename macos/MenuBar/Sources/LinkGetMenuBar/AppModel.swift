@@ -156,7 +156,16 @@ final class AppModel: ObservableObject {
 
     // U14 Cloud / BT / TG
     @Published var telegramMode = false
-    var inboxPicker: InboxPicker? { LinkDetector.inboxPicker(for: urlInput, telegramMode: telegramMode) }
+    /// Every link in the input. With several, those that need no choice of files are saved together.
+    @Published private(set) var inputLinks: [DetectedLink] = []
+    var batchLinks: [DetectedLink] {
+        inputLinks.count > 1 ? inputLinks.filter { LinkDetector.inboxPicker(for: $0.url) == nil } : []
+    }
+    var pickerLinks: [DetectedLink] { inputLinks.filter { LinkDetector.inboxPicker(for: $0.url) != nil } }
+    var isBatch: Bool { !batchLinks.isEmpty }
+    var inboxPicker: InboxPicker? {
+        isBatch ? nil : LinkDetector.inboxPicker(for: detectedInputLink?.url ?? urlInput, telegramMode: telegramMode)
+    }
     var isSearching: Bool { LinkDetector.isSearch(urlInput, telegramMode: telegramMode) }
     var hasLink: Bool { !currentNormalizedURL.isEmpty && !isSearching }
     private var searchTask: Task<Void, Never>?
@@ -224,6 +233,8 @@ final class AppModel: ObservableObject {
     var onOpenWorkspaceWindow: (() -> Void)?
 
     private let runner = CLIRunner()
+    /// Their errors say nothing about a cloud drive session.
+    private var quickSaveIDs: Set<String> = []
     private let hotkeyManager = GlobalHotkeyManager()
     private var scannedImageChange = NSPasteboard.general.changeCount
     private var clipboardTracker = ClipboardTracker(initialChangeCount: NSPasteboard.general.changeCount)
@@ -309,7 +320,7 @@ final class AppModel: ObservableObject {
     func tr(_ zh: String, _ en: String) -> String { lang.isChinese ? zh : en }
 
     var detectedInputLink: DetectedLink? {
-        LinkDetector.detect(in: urlInput)
+        inputLinks.first
     }
 
     var currentNormalizedURL: String {
@@ -351,6 +362,7 @@ final class AppModel: ObservableObject {
     }
 
     var primarySaveButtonTitle: String {
+        if isBatch { return tr("保存这 \(batchLinks.count) 个链接", "Save These \(batchLinks.count) Links") }
         guard isInspectBoundToCurrentURL, let summary = inspectSummary else {
             return t(.startSave)
         }
@@ -373,8 +385,10 @@ final class AppModel: ObservableObject {
     }
 
     private func handleURLInputDidChange() {
+        inputLinks = LinkDetector.detectAll(in: urlInput)
         let previous = inspectSession.currentURL
-        inspectSession.setURL(urlInput)
+        // Several links share the plain options. A preview and its choices belong to one link.
+        inspectSession.setURL(isBatch ? "" : currentNormalizedURL)
         if previous != inspectSession.currentURL || (previewTask != nil && InspectSessionState.previewURL(in: urlInput) == nil) {
             previewTask?.cancel()
             previewTask = nil
@@ -414,8 +428,9 @@ final class AppModel: ObservableObject {
     }
 
     func enterInboxText(_ text: String) {
-        urlInput = text
-        guard !isHeadlessCapture, let id = inspectSession.beginAutomaticPreview(for: text) else { return }
+        // The field shows one line, so links pasted as a list go next to each other.
+        urlInput = text.contains(where: \.isNewline) ? text.split(whereSeparator: \.isNewline).joined(separator: " ") : text
+        guard !isHeadlessCapture, !isBatch, let id = inspectSession.beginAutomaticPreview(for: text) else { return }
         schedulePreview(id: id, debounce: true)
     }
 
@@ -457,9 +472,8 @@ final class AppModel: ObservableObject {
         refreshCLIResolution()
         // A link copied just before opening the panel only needs Return. Setting the text directly
         // skips the preview, so opening the panel never contacts a website.
-        if urlInput.isEmpty, !telegramMode, let pending = state.pendingClipboardLink {
-            urlInput = pending.url
-            if let code = pending.passcode { cloudPasscode = code }
+        if urlInput.isEmpty, !telegramMode, !state.pendingClipboardLinks.isEmpty {
+            urlInput = LinkDetector.inputText(for: state.pendingClipboardLinks)
             state.clearPendingClipboard()
         }
     }
@@ -575,15 +589,16 @@ final class AppModel: ObservableObject {
     func pollClipboardOnce() {
         let pasteboard = NSPasteboard.general
         let text = pasteboard.string(forType: .string)
-        if let detected = clipboardTracker.poll(changeCount: pasteboard.changeCount, contents: text) {
-            state.recordClipboardDetection(detected)
+        let copied = clipboardTracker.poll(changeCount: pasteboard.changeCount, contents: text)
+        if !copied.isEmpty {
+            state.recordClipboardDetection(copied)
         } else if pasteboard.changeCount != scannedImageChange, text == nil {
             scannedImageChange = pasteboard.changeCount
             guard let image = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) else { return }
             Task { [weak self] in
                 let link = await Task.detached { Self.qrLink(in: image) }.value
                 guard let self, let link, NSPasteboard.general.changeCount == self.scannedImageChange else { return }
-                self.state.recordClipboardDetection(link)
+                self.state.recordClipboardDetection([link])
             }
         }
     }
@@ -598,24 +613,19 @@ final class AppModel: ObservableObject {
     }
 
     func applyPendingClipboardLink() {
-        guard let pending = state.pendingClipboardLink else { return }
-        enterInboxText(pending.url)
-        if let code = pending.passcode {
-            cloudPasscode = code
-        }
+        guard !state.pendingClipboardLinks.isEmpty else { return }
+        enterInboxText(LinkDetector.inputText(for: state.pendingClipboardLinks))
         state.clearPendingClipboard()
     }
 
     func pasteFromClipboard() {
         let text = NSPasteboard.general.string(forType: .string) ?? ""
-        if let detected = LinkDetector.detect(in: text) {
+        let links = LinkDetector.detectAll(in: text)
+        if !links.isEmpty {
             if InspectSessionState.previewURL(in: text) != nil {
-                enterInboxText(detected.url)
+                enterInboxText(links[0].url)
             } else {
-                urlInput = detected.url
-            }
-            if let code = detected.passcode {
-                cloudPasscode = code
+                urlInput = LinkDetector.inputText(for: links)
             }
         } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             urlInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -646,6 +656,7 @@ final class AppModel: ObservableObject {
 
     func handleDrop(providers: [NSItemProvider]) -> Bool {
         let previewSingleDrop = providers.count == 1
+        if !previewSingleDrop { urlInput = "" }
         var accepted = false
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
@@ -680,7 +691,7 @@ final class AppModel: ObservableObject {
                         if previewSingleDrop {
                             self?.enterInboxText(url.absoluteString)
                         } else {
-                            self?.urlInput = url.absoluteString
+                            self?.addDroppedLinks(url.absoluteString)
                         }
                     }
                 }
@@ -699,16 +710,24 @@ final class AppModel: ObservableObject {
                     Task { @MainActor [weak self] in
                         if previewSingleDrop {
                             self?.enterInboxText(text)
-                        } else if let detected = LinkDetector.detect(in: text) {
-                            self?.urlInput = detected.url
                         } else {
-                            self?.urlInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            self?.addDroppedLinks(text)
                         }
                     }
                 }
             }
         }
         return accepted
+    }
+
+    /// Items dropped together arrive one by one.
+    private func addDroppedLinks(_ text: String) {
+        let links = LinkDetector.detectAll(in: text)
+        if links.isEmpty {
+            if urlInput.isEmpty { urlInput = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        } else {
+            urlInput = LinkDetector.inputText(for: inputLinks + links)
+        }
     }
 
     func handleDroppedFile(_ fileURL: URL) async {
@@ -752,6 +771,11 @@ final class AppModel: ObservableObject {
         let destLabel = effectiveOptions.savesToPhotos
             ? t(.destPhotos)
             : (effectiveOptions.folderPath.isEmpty ? "~/Downloads" : (effectiveOptions.folderPath as NSString).lastPathComponent)
+
+        if isBatch {
+            saveBatch(options: effectiveOptions, destinationLabel: destLabel)
+            return
+        }
 
         if bound,
            inspectorTab == .collection,
@@ -809,66 +833,60 @@ final class AppModel: ObservableObject {
         }
 
         let taskTitle = bound ? (inspectSummary?.title ?? targetRaw) : targetRaw
-        let taskItem = state.enqueueTask(
-            url: targetRaw,
-            title: taskTitle,
-            site: detectedInputLink?.site ?? (bound ? inspectSummary?.site : nil) ?? "Web",
-            mode: effectiveOptions.mode,
-            replayArguments: arguments,
-            destinationLabel: destLabel,
-            scopeSummary: scopeSummary,
-            proxyOverride: effectiveOptions.proxy,
-            otherFolder: effectiveOptions.otherFolder,
-            thumbnailURL: bound ? inspectSummary?.thumbnailURL : nil
-        )
+        enqueue(executable: executable, url: targetRaw, title: taskTitle,
+                site: detectedInputLink?.site ?? (bound ? inspectSummary?.site : nil) ?? "Web",
+                options: effectiveOptions, arguments: arguments, destinationLabel: destLabel, scopeSummary: scopeSummary,
+                thumbnailURL: bound ? inspectSummary?.thumbnailURL : nil)
         // The queued task keeps the link and its options for retry.
-        urlInput = ""
+        finishQuickSave(remaining: "")
+    }
+
+    /// Saves every link that needs no choice of files. The others stay in the input.
+    private func saveBatch(options batchOptions: QuickSaveOptions, destinationLabel: String) {
+        guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
+            activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
+            return
+        }
+        var remaining = pickerLinks
+        var failure: String?
+        for link in batchLinks {
+            do {
+                let arguments = try CommandBuilder.buildQuickSaveArguments(url: link.url, options: batchOptions)
+                enqueue(executable: executable, url: link.url, title: link.url, site: link.site, options: batchOptions,
+                        arguments: arguments, destinationLabel: destinationLabel,
+                        scopeSummary: L10n.qualityLabel(batchOptions.quality, lang: lang))
+            } catch {
+                remaining.append(link)
+                failure = error.localizedDescription
+            }
+        }
+        finishQuickSave(remaining: LinkDetector.inputText(for: remaining))
+        statusBanner = failure
+    }
+
+    private func finishQuickSave(remaining: String) {
+        urlInput = remaining
         options.quality = state.settings.defaultQuality
         activeDiagnosis = nil
         statusBanner = nil
+    }
 
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await self.runner.run(
-                    executable: executable,
-                    arguments: arguments,
-                    taskID: taskItem.id,
-                    proxyOverride: effectiveOptions.proxy,
-                    otherFolder: taskItem.otherFolder
-                ) { [weak self] line in
-                    if let update = JSONParsers.parseProgressLine(line) {
-                        Task { @MainActor [weak self] in
-                            self?.state.applyProgress(taskID: taskItem.id, update: update)
-                        }
-                    }
-                }
-                guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
-                if result.exitCode == 0 {
-                    let title = taskItem.title == taskItem.url ? JSONParsers.completedTitle(result.stdout) : nil
-                    self.state.completeTask(taskID: taskItem.id, title: title, folder: JSONParsers.completedFolder(result.stdout))
-                    Notifier.notify(
-                        title: "LinkGet",
-                        body: title ?? taskItem.title,
-                        enabled: self.state.settings.notificationsEnabled,
-                        playSound: self.state.settings.completionSoundEnabled,
-                        soundName: self.state.settings.soundName
-                    )
-                    await self.refreshHistory()
-                    self.scheduleAutoSync()
-                } else {
-                    let message = result.failureMessage("Exited with code \(result.exitCode)")
-                    let card = ErrorDiagnoser.diagnose(rawError: message, url: targetRaw, lang: self.lang)
-                    self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
-                let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: targetRaw, lang: self.lang)
-                self.state.failTask(taskID: taskItem.id, error: error.localizedDescription, diagnosisCode: card.code)
-            }
-        }
+    private func enqueue(executable: URL, url: String, title: String, site: String, options: QuickSaveOptions,
+                         arguments: [String], destinationLabel: String, scopeSummary: String, thumbnailURL: String? = nil) {
+        let task = state.enqueueTask(
+            url: url,
+            title: title,
+            site: site,
+            mode: options.mode,
+            replayArguments: arguments,
+            destinationLabel: destinationLabel,
+            scopeSummary: scopeSummary,
+            proxyOverride: options.proxy,
+            otherFolder: options.otherFolder,
+            thumbnailURL: thumbnailURL
+        )
+        quickSaveIDs.insert(task.id)
+        startQueuedTasks(executable: executable)
     }
 
     func executeDiagnosisFix(_ card: DiagnosisCard, forTaskID taskID: String? = nil) {
@@ -1133,8 +1151,7 @@ final class AppModel: ObservableObject {
             activeDiagnosisTaskTitle = title
             return false
         }
-        let effectiveProxy = proxyOverride ?? state.settings.proxyOverride
-        let taskItem = state.enqueueTask(
+        state.enqueueTask(
             url: url,
             title: title,
             site: site,
@@ -1142,7 +1159,7 @@ final class AppModel: ObservableObject {
             replayArguments: arguments,
             destinationLabel: destinationLabel,
             scopeSummary: scopeSummary,
-            proxyOverride: effectiveProxy,
+            proxyOverride: proxyOverride ?? state.settings.proxyOverride,
             otherFolder: otherFolder.isEmpty ? options.otherFolder : otherFolder,
             thumbnailURL: thumbnailURL
         )
@@ -1150,52 +1167,74 @@ final class AppModel: ObservableObject {
         cloudError = nil
         cloudDiagnosis = nil
         statusBanner = nil
+        startQueuedTasks(executable: executable)
+        return true
+    }
 
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await self.runner.run(
-                    executable: executable,
-                    arguments: arguments,
-                    taskID: taskItem.id,
-                    proxyOverride: effectiveProxy,
-                    otherFolder: taskItem.otherFolder
-                ) { [weak self] line in
-                    if let update = JSONParsers.parseProgressLine(line) {
-                        Task { @MainActor [weak self] in
-                            self?.state.applyProgress(taskID: taskItem.id, update: update)
-                        }
-                    }
-                }
-                guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
-                if result.exitCode == 0 {
-                    let title = taskItem.title == taskItem.url ? JSONParsers.completedTitle(result.stdout) : nil
-                    self.state.completeTask(taskID: taskItem.id, outputPath: JSONParsers.completedFilePath(result.stdout), title: title,
-                                            folder: JSONParsers.completedFolder(result.stdout))
-                    Notifier.notify(
-                        title: "LinkGet",
-                        body: title ?? taskItem.title,
-                        enabled: self.state.settings.notificationsEnabled,
-                        playSound: self.state.settings.completionSoundEnabled,
-                        soundName: self.state.settings.soundName
-                    )
-                    await self.refreshHistory()
-                    self.scheduleAutoSync()
-                } else {
-                    let message = result.failureMessage("Exited with code \(result.exitCode)")
-                    let card = ErrorDiagnoser.diagnose(rawError: message, url: url, lang: self.lang)
-                    self.state.failTask(taskID: taskItem.id, error: message, diagnosisCode: card.code)
-                    self.handlePotentialSessionExpiry(rawError: message, url: url)
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard self.state.tasks.first(where: { $0.id == taskItem.id })?.status != .cancelled else { return }
-                let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: url, lang: self.lang)
-                self.state.failTask(taskID: taskItem.id, error: error.localizedDescription, diagnosisCode: card.code)
+    /// Runs waiting tasks while there is room. Called whenever a task is added or ends.
+    private func startQueuedTasks(executable: URL? = nil) {
+        for task in state.startQueuedTasks() {
+            Task { [weak self] in
+                await self?.run(task, executable: executable)
+                self?.startQueuedTasks()
             }
         }
-        return true
+    }
+
+    private func run(_ task: DownloadTaskItem, executable: URL?) async {
+        var binary = executable
+        if binary == nil {
+            let override = state.settings.cliPathOverride
+            binary = await Task.detached { CLIRunner.resolveBinary(overridePath: override) }.value
+        }
+        func isCancelled() -> Bool { state.tasks.first { $0.id == task.id }?.status == .cancelled }
+        guard !isCancelled() else { return }
+        guard let binary else {
+            state.failTask(taskID: task.id, error: "linkget not found", diagnosisCode: "missing_dependency_tool")
+            return
+        }
+        do {
+            let result = try await runner.run(
+                executable: binary,
+                arguments: task.replayArguments,
+                taskID: task.id,
+                proxyOverride: task.proxyOverride,
+                otherFolder: task.otherFolder
+            ) { [weak self] line in
+                if let update = JSONParsers.parseProgressLine(line) {
+                    Task { @MainActor [weak self] in
+                        self?.state.applyProgress(taskID: task.id, update: update)
+                    }
+                }
+            }
+            guard !isCancelled() else { return }
+            if result.exitCode == 0 {
+                let title = task.title == task.url ? JSONParsers.completedTitle(result.stdout) : nil
+                state.completeTask(taskID: task.id, outputPath: JSONParsers.completedFilePath(result.stdout), title: title,
+                                   folder: JSONParsers.completedFolder(result.stdout))
+                // The next one need not wait for the library to reload.
+                startQueuedTasks()
+                Notifier.notify(
+                    title: "LinkGet",
+                    body: title ?? task.title,
+                    enabled: state.settings.notificationsEnabled,
+                    playSound: state.settings.completionSoundEnabled,
+                    soundName: state.settings.soundName
+                )
+                await refreshHistory()
+            } else {
+                let message = result.failureMessage("Exited with code \(result.exitCode)")
+                let card = ErrorDiagnoser.diagnose(rawError: message, url: task.url, lang: lang)
+                state.failTask(taskID: task.id, error: message, diagnosisCode: card.code)
+                if !quickSaveIDs.contains(task.id) { handlePotentialSessionExpiry(rawError: message, url: task.url) }
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !isCancelled() else { return }
+            let card = ErrorDiagnoser.diagnose(rawError: error.localizedDescription, url: task.url, lang: lang)
+            state.failTask(taskID: task.id, error: error.localizedDescription, diagnosisCode: card.code)
+        }
     }
 
     func toggleCloudFileSelection(_ file: CloudFileEntry) {
@@ -1204,6 +1243,11 @@ final class AppModel: ObservableObject {
 
     func selectAllCloudFiles() {
         selectedCloudFileIndices = cloudTree?.selectableIndices ?? []
+    }
+
+    /// Other links that wait for a choice of files come next.
+    private func dropFinishedLink() {
+        urlInput = inputLinks.count > 1 ? LinkDetector.inputText(for: Array(inputLinks.dropFirst())) : ""
     }
 
     func downloadSelectedCloudFiles() {
@@ -1230,7 +1274,7 @@ final class AppModel: ObservableObject {
                 destinationLabel: folder.isEmpty ? "~/Downloads" : (folder as NSString).lastPathComponent,
                 scopeSummary: lang.isChinese ? "网盘 \(validSelection.count) 项" : "\(validSelection.count) files"
             )
-            if queued { urlInput = "" }
+            if queued { dropFinishedLink() }
         } catch {
             cloudError = error.localizedDescription
         }
@@ -1258,7 +1302,7 @@ final class AppModel: ObservableObject {
                 destinationLabel: folder.isEmpty ? "~/Downloads" : (folder as NSString).lastPathComponent,
                 scopeSummary: lang.isChinese ? "种子 \(selectedTorrentIndices.count) 项" : "\(selectedTorrentIndices.count) files"
             )
-            if queued { urlInput = "" }
+            if queued { dropFinishedLink() }
         } catch {
             cloudError = error.localizedDescription
         }
@@ -2004,8 +2048,10 @@ final class AppModel: ObservableObject {
     // MARK: - Queue, Library, Doctor, MCP, Clipboard
 
     func cancelTask(_ task: DownloadTaskItem) {
-        runner.cancel(taskID: task.id)
+        let running = state.tasks.first { $0.id == task.id }?.status == .running
         state.cancelTask(taskID: task.id)
+        if running { runner.cancel(taskID: task.id) }
+        startQueuedTasks()
     }
 
     /// Removes one failed task, or every finished one, with the explanation that belongs to it.
@@ -2633,18 +2679,18 @@ final class AppModel: ObservableObject {
         let sampleSite = zh ? "Bilibili" : "YouTube"
         model.urlInput = samplePrimaryURL
         if zh {
-            model.state.recordClipboardDetection(DetectedLink(
+            model.state.recordClipboardDetection([DetectedLink(
                 url: "https://pan.baidu.com/s/1LinearDesignDemo?pwd=lg26",
                 kind: .panShare,
                 site: "Baidu Pan",
                 passcode: "lg26"
-            ))
+            )])
         } else {
-            model.state.recordClipboardDetection(DetectedLink(
+            model.state.recordClipboardDetection([DetectedLink(
                 url: "https://x.com/systems_weekly/article/2026-local-first",
                 kind: .socialMedia,
                 site: "X"
-            ))
+            )])
         }
 
         // 1. Real Python `inspect --json` (nested `metadata`) + `list --json` fixtures

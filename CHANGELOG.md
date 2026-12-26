@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Paste several links at once in the app and save them with one click. Links to cloud drives, torrents and Telegram stay in the input, so you can choose their files.
+- The app saves up to three links at the same time. The others wait in line and start on their own, and you can remove one before it starts.
+
 ## 0.5.2 (2026-12-25)
 
 - Mac iCloud Drive cloud sync (`linkget sync` and MenuBar Settings): sync library history, folders, notes, tags, covers, portable preferences, and optional AES-256-GCM end-to-end encrypted account logins across Macs using per-device atomic snapshots and a single-file `vault.bin`. (#71)
