@@ -190,6 +190,10 @@ def account_command(args, parser):
             parser.error("Use linkget auth to check all sites, or linkget auth SITE to connect one.")
         if args.profile and args.browser in {"auto", "none"}:
             parser.error("--profile requires an explicit --browser.")
+        if getattr(args, "use_browser", False):
+            if len(sites) != 1 or sites[0] not in accounts.SITES or args.profile or args.qr or args.browser_login or args.encrypt_sessions:
+                parser.error("Use linkget auth SITE --use-browser [--browser chrome|edge|brave].")
+            return use_browser_login(args, sites[0])
         if getattr(args, "qr", False) or getattr(args, "browser_login", False) or getattr(args, "encrypt_sessions", False):
             return commands_wave2.run_auth_extras(args, sites)
         if sites and sites[0] in {"weixin", "wechat"}:
@@ -227,6 +231,48 @@ def account_command(args, parser):
     else:
         status("Disconnected", f"{sites[0]} · saved login removed; automatic browser access disabled")
     return 0
+
+
+def use_browser_login(args, site):
+    """Save the login the user's own browser has for this site."""
+    if __package__:
+        from . import browser_login
+    else:
+        import browser_login
+    tool = find_tool("gallery-dl")
+    if not tool:
+        raise RuntimeError(installation_hint(["gallery-dl"]))
+    browser = browser_login.choose_browser("auto" if args.browser == "none" else args.browser)
+    name = browser_login.BROWSERS[browser][1]
+
+    def waiting():
+        if args.json:
+            print(json.dumps({"event": "sign_in_page_opened", "browser": browser}), file=sys.stderr, flush=True)
+        else:
+            status("Browser", f"Sign in to {site} in {name}. LinkGet continues on its own afterwards.")
+
+    if not args.json and sys.platform == "darwin":
+        status("Browser", f"macOS may ask for your Mac password so LinkGet can read the {site} login from {name}. Click Allow.")
+    state = browser_login.sign_in(tool, browser, accounts.SITES[site], on_waiting=waiting)
+    saved = state.state == "valid"
+    if args.json:
+        agent_output.emit({
+            "schema_version": agent_output.SCHEMA_VERSION,
+            "ok": saved,
+            "command": "auth",
+            "action": "use_browser",
+            "site": site,
+            "domain": accounts.SITES[site],
+            "browser": browser,
+            "saved": saved,
+            "account_state": state.state,
+            "message": state.detail,
+        })
+    elif saved:
+        status("Connected", f"{site} ({name})", "32")
+    else:
+        status("Browser", f"{site} · {state.detail}. Nothing was saved.", "33")
+    return 0 if saved else 1
 
 
 def choose_browser():
@@ -1338,7 +1384,7 @@ def configure(args, parser):
             or args.items is not None or args.no_pcdn or args.sniff or args.no_dynamic
             or args.danmaku is not None or args.danmaku_area is not None or args.danmaku_fps is not None
             or args.keep_original or args.upload_gdrive or args.trash_after_upload
-            or args.qr or args.no_poll or args.poll is not None or args.browser_login or args.encrypt_sessions or args.verify_integrity):
+            or args.qr or args.no_poll or args.poll is not None or args.browser_login or args.use_browser or args.encrypt_sessions or args.verify_integrity):
         parser.error("Use linkget config with --photos, --folder, --audio-folder, --article-folder, --reader-browser, --subfolder, --filename-template, --codec, --connections, --fragment-threads, --embed-cover, --save-subs, --embed-subs, --proxy, or --clear-proxy.")
     if args.photos:
         setting = {"mode": "photos"}
@@ -1861,6 +1907,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
                         help="auth --qr only: stream NDJSON QR lifecycle events in one process")
     parser.add_argument("--browser-login", action="store_true",
                         help="auth only: open an isolated login browser and capture cookies via CDP")
+    parser.add_argument("--use-browser", action="store_true",
+                        help="auth only: use the site login your own Chrome, Edge or Brave has, or sign in there")
     parser.add_argument("--encrypt-sessions", action="store_true",
                         help="auth only: migrate plaintext session cookie files to Keychain-encrypted storage")
     parser.add_argument("--verify-integrity", action="store_true",
@@ -1877,7 +1925,7 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
     if command_help.show(parser, tokens):
         return 0
     for action in parser._actions:
-        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply', 'no_dynamic', 'clear_proxy', 'qr', 'no_poll', 'poll', 'qr_stream', 'browser_login', 'encrypt_sessions', 'verify_integrity'}:
+        if action.dest in {'reader_browser', 'probe_browser', 'check_session', 'audio_folder', 'clear_audio_folder', 'clear_article_folder', 'x_article_photos', 'no_network', 'verify', 'item', 'redownload', 'older_than', 'dry_run', 'apply', 'no_dynamic', 'clear_proxy', 'qr', 'no_poll', 'poll', 'qr_stream', 'browser_login', 'use_browser', 'encrypt_sessions', 'verify_integrity'}:
             action.help = argparse.SUPPRESS
     args = parser.parse_intermixed_args(tokens)
     if args.non_interactive or args.json:
@@ -1974,8 +2022,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             proxy_net.normalize_proxy_url(args.proxy)
         except ValueError as error:
             parser.error(str(error))
-    if (args.qr or args.no_poll or args.poll is not None or args.qr_stream or args.browser_login or args.encrypt_sessions) and (not args.link or args.link[0] != "auth"):
-        parser.error("--qr, --no-poll, --poll, --qr-stream, --browser-login, and --encrypt-sessions apply to linkget auth only.")
+    if (args.qr or args.no_poll or args.poll is not None or args.qr_stream or args.browser_login or args.use_browser or args.encrypt_sessions) and (not args.link or args.link[0] != "auth"):
+        parser.error("--qr, --no-poll, --poll, --qr-stream, --browser-login, --use-browser, and --encrypt-sessions apply to linkget auth only.")
     if (args.no_poll or args.poll is not None or args.qr_stream) and not args.qr:
         parser.error("--no-poll, --poll, and --qr-stream require --qr.")
     if args.no_poll and args.poll is not None:

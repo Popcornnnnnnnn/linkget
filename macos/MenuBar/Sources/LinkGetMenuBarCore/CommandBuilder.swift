@@ -454,8 +454,10 @@ public enum CommandBuilder {
         return ["auth", "logout", safePlatform, "--json"]
     }
 
-    public static func buildBrowserLoginArguments(platform: String) throws -> [String] {
-        ["auth", try validateFlagValue(platform, field: "platform"), "--browser-login", "--json"]
+    /// Signs in with `browser`, or in a separate window when it is nil.
+    public static func buildBrowserLoginArguments(platform: String, browser: SignInBrowser? = nil) throws -> [String] {
+        ["auth", try validateFlagValue(platform, field: "platform")]
+            + (browser.map { ["--use-browser", "--browser", $0.rawValue] } ?? ["--browser-login"]) + ["--json"]
     }
 
     public static func buildBilibiliQRLoginArguments(

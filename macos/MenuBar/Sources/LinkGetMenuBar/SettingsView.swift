@@ -111,13 +111,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var accounts: some View {
-        if let banner = model.authActivityBanner {
-            HStack(spacing: 11) {
-                ProgressView().controlSize(.small).frame(width: 20)
-                Text(banner).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }.padding(.vertical, 6)
-        }
+        SignInActivity(model: model)
         Text(model.tr("大多数公开链接不用登录，直接粘贴就能存。", "Most public links need no sign-in. Just paste them."))
             .foregroundStyle(palette.textSecondary).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2).padding(.bottom, 6)
@@ -133,6 +127,8 @@ struct SettingsView: View {
                 ForEach(page.others) { account in
                     if account.authKind == .noLoginNeeded {
                         Text(account.displayName(lang: model.lang) + " · " + model.t(.accountNoSignInNeeded))
+                    } else if offersOwnBrowser(account) {
+                        Menu(account.displayName(lang: model.lang)) { signInChoices(account) }
                     } else {
                         Button(account.displayName(lang: model.lang)) { model.signIn(account) }
                     }
@@ -150,22 +146,43 @@ struct SettingsView: View {
                 let details = [account.accountLabel, checkText(account)].filter { !$0.isEmpty }
                 ForEach(details, id: \.self) { Text($0) }
                 if !details.isEmpty { Divider() }
-                Button(model.t(.reloginAction)) { model.signIn(account) }
+                if offersOwnBrowser(account) {
+                    Menu(model.t(.reloginAction)) { signInChoices(account) }
+                } else {
+                    Button(model.t(.reloginAction)) { model.signIn(account) }
+                }
                 Button(model.t(.disconnectAction), role: .destructive) { model.disconnectAccount(key: account.key) }
             }
+        } else if offersOwnBrowser(account) {
+            Menu { signInChoices(account) } label: { signInRow(account).menuArea(outset: 8) }
+                .menuButton(name, value: account.state == .expired ? model.tr("登录已过期", "Session expired") : signInLabel(account),
+                            shape: RoundedRectangle(cornerRadius: 10, style: .continuous), outset: 8)
         } else {
-            Button { model.signIn(account) } label: {
-                row(account.symbolName, name) {
-                    switch account.state {
-                    case .expired: Text(model.tr("登录已过期", "Session expired")).foregroundStyle(palette.amberText)
-                    case .needsSetup where !account.accountLabel.isEmpty: Text(account.accountLabel).foregroundStyle(palette.textSecondary)
-                    default: EmptyView() // The button says it.
-                    }
-                    Text(account.state == .expired ? model.t(.reloginAction) : signInLabel(account))
-                        .modifier(RowCapsule(minWidth: model.lang.isChinese ? 76 : 114))
-                }
-            }.rowButton()
+            Button { model.signIn(account) } label: { signInRow(account) }.rowButton()
         }
+    }
+
+    private func signInRow(_ account: PlatformAccountStatus) -> some View {
+        row(account.symbolName, account.displayName(lang: model.lang)) {
+            switch account.state {
+            case .expired: Text(model.tr("登录已过期", "Session expired")).foregroundStyle(palette.amberText)
+            case .needsSetup where !account.accountLabel.isEmpty: Text(account.accountLabel).foregroundStyle(palette.textSecondary)
+            default: EmptyView() // The button says it.
+            }
+            Text(account.state == .expired ? model.t(.reloginAction) : signInLabel(account))
+                .modifier(RowCapsule(minWidth: model.lang.isChinese ? 76 : 114))
+        }
+    }
+
+    private func offersOwnBrowser(_ account: PlatformAccountStatus) -> Bool {
+        account.authKind == .browserSignIn && AppModel.ownBrowser != nil
+    }
+
+    @ViewBuilder private func signInChoices(_ account: PlatformAccountStatus) -> some View {
+        if let browser = AppModel.ownBrowser {
+            Button(model.tr("用 \(browser.name) 里的登录", "Use My \(browser.name) Login")) { model.signInWithBrowser(account.key, using: browser) }
+        }
+        Button(model.tr("在单独窗口登录", "Sign In in a Separate Window")) { model.signIn(account) }
     }
 
     private func checkText(_ account: PlatformAccountStatus) -> String {

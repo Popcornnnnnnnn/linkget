@@ -1100,6 +1100,7 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertEqual(outcome(#"{"ok": false, "account_state": "guest", "has_hy_token": true}"#, 1), .notCompleted)
         XCTAssertEqual(outcome(#"{"ok": false, "account_state": "missing"}"#, 1), .notCompleted)
         XCTAssertEqual(outcome(#"{"ok": false, "account_state": "unverified"}"#, 1), .unconfirmed)
+        XCTAssertEqual(outcome(#"{"ok": false, "account_state": "unavailable"}"#, 1), .unavailable)
         XCTAssertEqual(outcome(#"{"ok": false, "error": {"message": "No supported browser"}}"#, 1), .failed("No supported browser"))
         XCTAssertEqual(outcome("", 1), .failed(""))
     }

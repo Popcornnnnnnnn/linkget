@@ -646,7 +646,7 @@ public enum JSONParsers {
     }
 
     public enum BrowserSignInOutcome: Equatable, Sendable {
-        case connected, notCompleted, unconfirmed
+        case connected, notCompleted, unconfirmed, unavailable
         case failed(String)
     }
 
@@ -665,6 +665,7 @@ public enum JSONParsers {
         switch state {
         case "": return .failed(stringValue((payload["error"] as? [String: Any])?["message"]))
         case "unverified": return .unconfirmed
+        case "unavailable": return .unavailable
         default: return .notCompleted
         }
     }

@@ -241,6 +241,7 @@ final class AppModel: ObservableObject {
     private var clipboardTimer: Timer?
     private var qrCountdownTimer: Timer?
     private var qrTask: Task<Void, Never>?
+    @Published private(set) var browserSignInTask: Task<Void, Never>?
     private var activeQRTaskID: String?
     private var activeGDriveAuthTaskID: String?
     private var gdriveAuthTask: Task<Void, Never>?
@@ -900,7 +901,7 @@ final class AppModel: ObservableObject {
         case .loginWeixin:
             retryAfterSignIn(linkedTaskID, "weixin")
             openWorkspace()
-            Task { await signInWithBrowser("weixin") }
+            signInWithBrowser("weixin")
         case .loginBilibiliQR:
             retryAfterSignIn(linkedTaskID, "bilibili")
             openWorkspace()
@@ -1431,7 +1432,7 @@ final class AppModel: ObservableObject {
 
     func signIn(_ account: PlatformAccountStatus) {
         switch account.authKind {
-        case .weixinZeroF12, .browserSignIn: Task { await signInWithBrowser(account.key) }
+        case .weixinZeroF12, .browserSignIn: signInWithBrowser(account.key)
         case .qrLogin: startQRLogin(for: account.key)
         case .accountSignIn: Task { await startPikPakAccountSignIn() }
         case .telegramDual:
@@ -1441,8 +1442,44 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func signInWithBrowser(_ key: String) async {
-        guard authActivityBanner == nil else { return }
+    /// The user's own browser for sign-ins, or nil if none of the supported ones is installed.
+    static let ownBrowser = SignInBrowser.preferred(
+        defaultBundleID: URL(string: "https://example.com").flatMap(NSWorkspace.shared.urlForApplication(toOpen:))
+            .flatMap(Bundle.init(url:))?.bundleIdentifier,
+        isInstalled: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil })
+
+    /// Uses the login in `browser`, or opens a separate window when it is nil.
+    func signInWithBrowser(_ key: String, using browser: SignInBrowser? = nil) {
+        guard authActivityBanner == nil, browserSignInTask == nil else { return }
+        browserSignInTask = Task {
+            await runBrowserSignIn(key, using: browser)
+            browserSignInTask = nil
+        }
+    }
+
+    /// Hands the keyboard to the sign-in window. macOS does not bring forward an app started by a helper process.
+    private func bringSignInWindowForward() async {
+        let running = { NSWorkspace.shared.runningApplications.filter { app in
+            SignInBrowser.allCases.contains { $0.bundleID == app.bundleIdentifier }
+        } }
+        let before = Set(running().map(\.processIdentifier))
+        for _ in 0..<60 {
+            guard (try? await Task.sleep(nanoseconds: 250_000_000)) != nil else { return }
+            guard let window = running().first(where: { !before.contains($0.processIdentifier) }), window.isFinishedLaunching else { continue }
+            // Once the user has moved to another app, leave it in front.
+            if window.isActive || !NSApp.isActive { return }
+            if #available(macOS 14, *) {
+                NSApp.yieldActivation(to: window)
+                window.activate(from: .current)
+            } else {
+                window.activate(options: .activateIgnoringOtherApps)
+            }
+        }
+    }
+
+    func cancelBrowserSignIn() { browserSignInTask?.cancel() }
+
+    private func runBrowserSignIn(_ key: String, using browser: SignInBrowser?) async {
         let weixin = key == "weixin"
         let name = accounts.first { $0.key == key }?.displayName(lang: lang) ?? key
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
@@ -1450,20 +1487,36 @@ final class AppModel: ObservableObject {
             return
         }
         isBusy = true
-        authActivityBanner = weixin
+        authActivityBanner = browser.map {
+            tr("正在读取 \($0.name) 里的 \(name) 登录。macOS 要密码时，输入开机密码再点「允许」…",
+               "Reading the \(name) login from \($0.name). If macOS asks, enter your Mac password and click Allow…")
+        } ?? (weixin
             ? tr("请在打开的窗口里用微信扫码。没看到二维码就点右上角「登录」，登录成功后窗口会自动关闭…",
                  "Scan the QR code with WeChat in the window that opens. No QR code? Click Log In at the top right. The window closes on its own after you sign in…")
             : tr("请在打开的窗口里登录 \(name)，成功后窗口会自动关闭…",
-                 "Sign in to \(name) in the window that opens. It closes on its own after you sign in…")
+                 "Sign in to \(name) in the window that opens. It closes on its own after you sign in…"))
+        let forward = browser == nil ? Task { await bringSignInWindowForward() } : nil
         defer {
+            forward?.cancel()
             isBusy = false
             authActivityBanner = nil
         }
         do {
             let result = try await runner.run(
                 executable: executable,
-                arguments: CommandBuilder.buildBrowserLoginArguments(platform: key),
-                proxyOverride: weixin ? "" : state.settings.proxyOverride
+                arguments: CommandBuilder.buildBrowserLoginArguments(platform: key, browser: browser),
+                proxyOverride: weixin ? "" : state.settings.proxyOverride,
+                // Lets the CLI close its window and delete the cookies it was checking.
+                interruptOnCancel: true,
+                onLine: { [weak self] line in
+                    guard let browser, line.contains("\"sign_in_page_opened\"") else { return }
+                    Task { @MainActor in
+                        guard let self, self.authActivityBanner != nil else { return }
+                        self.authActivityBanner = self.tr(
+                            "\(browser.name) 里还没有登录 \(name)。请在刚打开的网页里登录，登录后这里会自动完成…",
+                            "\(browser.name) is not signed in to \(name). Sign in on the page that just opened, and LinkGet will continue on its own…")
+                    }
+                }
             )
             await refreshAccountsStatus()
             switch JSONParsers.browserSignInOutcome(result.stdout, exitCode: result.exitCode) {
@@ -1477,9 +1530,16 @@ final class AppModel: ObservableObject {
                     : tr("没有完成登录，\(name) 未登录", "Not signed in to \(name): the sign-in was not completed")
             case .unconfirmed:
                 statusBanner = lang.isChinese ? "暂时无法确认登录状态，请检查网络后重试" : "Could not confirm the sign-in. Check your network and try again"
+            case .unavailable:
+                statusBanner = browser.map {
+                    tr("没能读取 \($0.name) 里的登录。请重试并点「允许」，或改用单独窗口登录",
+                       "Could not read the login from \($0.name). Try again and click Allow, or sign in in a separate window")
+                } ?? tr("没能保存 \(name) 的登录，请重试", "Could not save the \(name) sign-in. Try again")
             case .failed(let message):
                 activeDiagnosis = ErrorDiagnoser.diagnose(rawError: message.isEmpty ? result.stderr : message, url: weixin ? "https://yuanbao.tencent.com" : "", lang: lang)
             }
+        } catch is CancellationError {
+            statusBanner = tr("已取消登录", "Sign-in cancelled")
         } catch {
             statusBanner = LinkDetector.redactSensitive(error.localizedDescription)
         }
