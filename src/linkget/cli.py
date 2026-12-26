@@ -191,7 +191,7 @@ def account_command(args, parser):
         if args.profile and args.browser in {"auto", "none"}:
             parser.error("--profile requires an explicit --browser.")
         if getattr(args, "use_browser", False):
-            if len(sites) != 1 or sites[0] not in accounts.SITES or args.profile or args.qr or args.browser_login or args.encrypt_sessions:
+            if len(sites) != 1 or sites[0] not in accounts.SITES or args.browser == "none" or args.profile or args.qr or args.browser_login or args.encrypt_sessions:
                 parser.error("Use linkget auth SITE --use-browser [--browser chrome|edge|brave].")
             return use_browser_login(args, sites[0])
         if getattr(args, "qr", False) or getattr(args, "browser_login", False) or getattr(args, "encrypt_sessions", False):
@@ -242,7 +242,7 @@ def use_browser_login(args, site):
     tool = find_tool("gallery-dl")
     if not tool:
         raise RuntimeError(installation_hint(["gallery-dl"]))
-    browser = browser_login.choose_browser("auto" if args.browser == "none" else args.browser)
+    browser = browser_login.choose_browser(args.browser)
     name = browser_login.BROWSERS[browser][1]
 
     def waiting():
@@ -369,7 +369,7 @@ def recover_login_interactive(args, domain, reason, proactive=False):
     browser = args.browser if args.browser != "auto" else settings.get("browser")
     profile = args.profile if args.browser != "auto" else settings.get("profile")
     source = settings.get("sources", {}).get(domain)
-    if args.browser == "auto" and source:
+    if args.browser == "auto" and source and source != "none":
         head, _, saved_profile = source.partition(":")
         browser = head.split("/", 1)[0]
         profile = saved_profile or None

@@ -318,6 +318,7 @@ class _AppProcess:
 
     def __init__(self, bundle: Path, args: Sequence[str]):
         self._arguments = list(args[1:])
+        self._bundle = bundle
         # `open -W` runs until the app quits.
         self._opener = ManagedProcessGroup(
             ["/usr/bin/open", "-n", "-W", "-a", str(bundle), "--args", *self._arguments],
@@ -329,14 +330,15 @@ class _AppProcess:
 
     @property
     def pid(self) -> int | None:
-        """The main browser process. Its helper processes do not get the debugging port."""
-        port = next(item for item in self._arguments if item.startswith("--remote-debugging-port="))
+        """The main browser process, recognized by its app, profile and debugging port."""
+        given = [f" {item} " for item in self._arguments if item.startswith(("--remote-debugging-port=", "--user-data-dir="))]
         listing = subprocess.run(
             ["/bin/ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, errors="replace", timeout=10,
         ).stdout
         for line in listing.splitlines():
             number, _, command = line.strip().partition(" ")
-            if port in command.split() and " --type=" not in command and not command.lstrip().startswith("/usr/bin/open "):
+            if (command.lstrip().startswith(f"{self._bundle}/Contents/MacOS/") and " --type=" not in command
+                    and all(item in command + " " for item in given)):
                 return int(number)
         return None
 
@@ -344,11 +346,11 @@ class _AppProcess:
         return self._opener.is_running()
 
     def terminate(self, grace_seconds: float = 2.0) -> None:
-        # The browser may not have started yet.
-        started_by = time.monotonic() + 3.0
-        while (pid := self.pid) is None and self.is_running() and time.monotonic() < started_by:
-            time.sleep(0.1)
         try:
+            # The browser may not have started yet.
+            started_by = time.monotonic() + 5.0
+            while (pid := self.pid) is None and self.is_running() and time.monotonic() < started_by:
+                time.sleep(0.1)
             for sig in (signal.SIGTERM, signal.SIGKILL):
                 if pid is None or not self.is_running():
                     break
@@ -356,7 +358,7 @@ class _AppProcess:
                 deadline = time.monotonic() + max(0.0, grace_seconds)
                 while self.is_running() and time.monotonic() < deadline:
                     time.sleep(0.05)
-        except ProcessLookupError:
+        except (ProcessLookupError, subprocess.SubprocessError):
             pass
         finally:
             self._opener.terminate(grace_seconds=grace_seconds)

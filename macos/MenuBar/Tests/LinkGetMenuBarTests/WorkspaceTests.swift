@@ -173,6 +173,16 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    func testReadsTheCommandLineOfAProcess() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["5"]
+        try process.run()
+        defer { process.terminate() }
+        XCTAssertEqual(RunningProcess.arguments(of: process.processIdentifier).last, "5")
+        XCTAssertEqual(RunningProcess.arguments(of: -5), [])
+    }
+
     func testEverySiteWithASignInCanBeReachedFromAFailedLink() throws {
         let links = ["https://www.instagram.com/p/a/": "instagram", "https://youtu.be/a": "youtube", "https://mobile.twitter.com/a": "x",
                      "https://xhslink.com/a": "xiaohongshu", "https://v.douyin.com/a": "douyin", "https://t.cn/a": "weibo",

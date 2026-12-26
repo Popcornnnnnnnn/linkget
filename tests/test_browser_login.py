@@ -33,7 +33,9 @@ class BrowserLoginTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.closing(sqlite3.connect(path)) as database, database:
             database.execute("CREATE TABLE IF NOT EXISTS cookies (host_key, name, value, encrypted_value, path)")
+            database.execute("CREATE TABLE IF NOT EXISTS meta (key, value)")
             database.execute("DELETE FROM cookies")
+            database.execute("INSERT INTO cookies VALUES ('.bank.example', 'secret', '', 'other site', '/')")
             if value:
                 database.execute("INSERT INTO cookies VALUES (?, ?, '', ?, '/')", (host, cookie, value))
         return path
@@ -47,7 +49,8 @@ class BrowserLoginTests(unittest.TestCase):
             browser, _, profile = specification.partition(":")
             files = [item.relative_to(profile).as_posix() for item in Path(profile).rglob("*") if item.is_file()]
             with contextlib.closing(sqlite3.connect(Path(profile) / "Cookies")) as database:
-                value = database.execute("SELECT encrypted_value FROM cookies").fetchone()[0]
+                (value,), = database.execute("SELECT encrypted_value FROM cookies").fetchall()
+            self.assertNotIn(b"other site", (Path(profile) / "Cookies").read_bytes())
             self.reads.append((browser, files, value))
             target.write_text(f"# Netscape HTTP Cookie File\n.{domain}\tTRUE\t/\tTRUE\t0\tsessionid\tplain-{value}\n")
             return Session(answers[len(self.reads) - 1], "")
@@ -61,6 +64,7 @@ class BrowserLoginTests(unittest.TestCase):
                                          sleep=sleep, clock=lambda: now[0], timeout=20.0).state
 
     def test_an_existing_login_is_saved_without_opening_the_browser(self):
+        accounts.set_preferences(browser="edge", sources={SITE: "edge/" + SITE, "x.com": "edge/x.com"}, blocked=[SITE])
         self.profile("Default", "a", host=".notinstagram.com")
         self.profile("Profile 1", "b", cookie="csrftoken")
         self.profile("Profile 2", "c", folder="Network")
@@ -70,8 +74,13 @@ class BrowserLoginTests(unittest.TestCase):
         self.assertEqual(self.reads, [("chrome/.instagram.com", ["Cookies"], "c")])
         self.assertEqual(self.opened, [])
         self.assertIn("plain-c", accounts.path_for(SITE).read_text())
-        # A remembered browser would be read again later, with an unexpected password prompt.
-        self.assertNotIn("sources", accounts.preferences())
+        # Another browser could hold a different account, and reading it asks for the password.
+        with patch.object(accounts, "export_browser", side_effect=AssertionError), \
+                patch.object(accounts, "import_browser", side_effect=AssertionError):
+            self.assertEqual(accounts.import_auto("gallery-dl", SITE)[0].state, "missing")
+            self.assertEqual(accounts.refresh_saved("gallery-dl", [SITE]), {})
+        self.assertEqual(accounts.preferences()["sources"]["x.com"], "edge/x.com")
+        self.assertEqual(accounts.preferences()["blocked"], [])
 
     def test_the_last_used_profile_is_asked_first(self):
         for name in ("Default", "Profile 1", "Profile 2"):
@@ -96,10 +105,21 @@ class BrowserLoginTests(unittest.TestCase):
         for name in ("Default", "Profile 1"):
             self.profile(name, name)
         # Without the Keychain key the cookie value comes out empty, which looks like no login.
-        for answer, result in (("missing", "unavailable"), ("unavailable", "unavailable"), ("unverified", "unverified")):
+        for answer, result in (("missing", "unavailable"), ("unavailable", "unavailable"),
+                               ("unverified", "unverified"), ("attention", "attention")):
             with self.subTest(answer=answer):
                 self.assertEqual(self.sign_in([answer]), result)
                 self.assertEqual((len(self.reads), self.opened), (1, []))
+
+    def test_a_new_sign_in_is_read_after_several_old_ones_failed(self):
+        for name in ("Default", "Profile 1", "Profile 2"):
+            self.profile(name, name)
+        self.assertEqual(self.sign_in(["invalid", "invalid", "valid"], lambda count: self.profile("Profile 2", "new")), "valid")
+        self.assertEqual((self.reads[2][2], len(self.opened)), ("new", 1))
+
+    def test_youtube_is_found_by_any_of_its_login_cookies(self):
+        path = self.profile("Default", "a", host=".youtube.com", cookie="__Secure-3PAPISID")
+        self.assertIsNotNone(browser_login.login_mark(path, "youtube.com"))
 
     def test_password_prompts_are_limited(self):
         self.profile("Default", "0")
@@ -139,8 +159,9 @@ class BrowserLoginTests(unittest.TestCase):
         self.assertEqual(event["event"], "sign_in_page_opened")
         code, payload, _ = run("instagram", state="unavailable")
         self.assertEqual((code, payload["ok"], payload["saved"]), (1, False, False))
-        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            cli.main(["auth", "--use-browser"])
+        for arguments in (["auth", "--use-browser"], ["auth", "x", "--use-browser", "--browser", "none"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                cli.main(arguments)
 
 
 if __name__ == "__main__":

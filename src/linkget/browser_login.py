@@ -10,7 +10,6 @@ import contextlib
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -18,10 +17,10 @@ import time
 
 if __package__:
     from . import accounts
-    from .session import AUTH_COOKIE, LOGIN_URLS, Session, prepare_session
+    from .session import LOGIN_URLS, Session, login_cookie_names, prepare_session
 else:
     import accounts
-    from session import AUTH_COOKIE, LOGIN_URLS, Session, prepare_session
+    from session import LOGIN_URLS, Session, login_cookie_names, prepare_session
 
 SUPPORT = Path.home() / "Library/Application Support"
 # Browser name -> data folder, application name.
@@ -30,8 +29,9 @@ BROWSERS = {
     "edge": (SUPPORT / "Microsoft Edge", "Microsoft Edge"),
     "brave": (SUPPORT / "BraveSoftware/Brave-Browser", "Brave Browser"),
 }
-# Each read can make macOS ask for the Mac password.
+# Each read can make macOS ask for the Mac password. One is kept for a new sign-in.
 MAX_READS = 3
+SITE_ROWS = "FROM {table} WHERE (host_key = ? OR host_key LIKE ?)"
 
 
 def choose_browser(name="auto"):
@@ -76,17 +76,30 @@ def cookie_files(root):
     return {name: found[name] for name in sorted(found, key=order)}
 
 
+def source_uri(path):
+    # The browser keeps its own lock on the file, so read it without taking one.
+    return path.absolute().as_uri() + "?mode=ro&immutable=1"
+
+
 def login_mark(path, domain):
     """A fingerprint of the site's login cookies in this profile, or None if there are none."""
     try:
-        with contextlib.closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)) as database:
-            rows = database.execute(
-                "SELECT host_key, name, value, encrypted_value FROM cookies"
-                " WHERE name = ? AND (host_key = ? OR host_key LIKE ?) ORDER BY host_key, path",
-                (AUTH_COOKIE[domain], domain, "%." + domain)).fetchall()
+        with contextlib.closing(sqlite3.connect(source_uri(path), uri=True)) as database:
+            rows = [row for row in database.execute(
+                "SELECT name, host_key, value, encrypted_value " + SITE_ROWS.format(table="cookies")
+                + " ORDER BY name, host_key, path", (domain, "%." + domain)) if row[0] in login_cookie_names(domain)]
     except sqlite3.Error:
         return None  # The browser is writing; the next look reads it.
     return hashlib.sha256(repr(rows).encode()).hexdigest() if rows else None
+
+
+def copy_site(path, target, domain):
+    """Copy only this site's still encrypted cookies."""
+    target.touch(mode=0o600)
+    with contextlib.closing(sqlite3.connect(target, uri=True)) as database, database:
+        database.execute("ATTACH ? AS source", (source_uri(path),))
+        database.execute("CREATE TABLE meta AS SELECT * FROM source.meta")
+        database.execute("CREATE TABLE cookies AS SELECT * " + SITE_ROWS.format(table="source.cookies"), (domain, "%." + domain))
 
 
 def read_login(tool, browser, path, domain):
@@ -96,8 +109,7 @@ def read_login(tool, browser, path, domain):
         # which can belong to an extension or a built-in side panel.
         profile = Path(temporary) / "profile"
         profile.mkdir(mode=0o700)
-        shutil.copyfile(path, profile / "Cookies")
-        (profile / "Cookies").chmod(0o600)
+        copy_site(path, profile / "Cookies", domain)
         target = Path(temporary) / "cookies.txt"
         state = prepare_session(tool, f"{browser}/.{domain}:{profile}", target, domain)
         if state.state == "missing":
@@ -105,9 +117,12 @@ def read_login(tool, browser, path, domain):
             return Session("unavailable", f"macOS did not allow reading the login from {BROWSERS[browser][1]}")
         if state.state != "valid":
             return state
-        # Not remembered as a source: a later refresh would ask for the Mac password unprompted.
         saved = accounts.replace_session(target, domain)
-        return state if saved.state == "unverified" else saved
+        if saved.state != "unverified":
+            return saved
+        # A later refresh would ask for the Mac password without the user having done anything.
+        accounts.forget_source(domain)
+        return state
 
 
 def open_in_browser(browser, url):
@@ -128,21 +143,26 @@ def sign_in(tool, browser, domain, *, on_waiting: Callable[[], None] = lambda: N
             mark = login_mark(path, domain)
             if mark is None or tried.get(name) == mark:
                 continue
-            if reads >= MAX_READS:
-                return state
+            if reads >= (MAX_READS - 1 if deadline is None else MAX_READS):
+                break
             tried[name] = mark
             reads += 1
             try:
                 state = read_login(tool, browser, path, domain)
+            except sqlite3.Error:  # The browser is writing; try again on the next look.
+                del tried[name]
+                reads -= 1
+                continue
             except OSError:
                 state = Session("unavailable", "Could not read browser data")
-            # Refused access or no answer from the site: another try would only ask again.
-            if state.state in {"valid", "unavailable", "unverified"}:
+            # Only a signed-out profile is worth another try. Anything else would ask for the
+            # password again, or move on to a different account.
+            if state.state != "invalid":
                 return state
         if deadline is None:
             open_page(browser, LOGIN_URLS[domain])
             on_waiting()
             deadline = clock() + timeout
-        elif clock() >= deadline:
+        elif clock() >= deadline or reads >= MAX_READS:
             return state
         sleep(poll_interval)

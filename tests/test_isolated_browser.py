@@ -300,19 +300,21 @@ class IsolatedBrowserTests(unittest.TestCase):
         listing = "\n".join((
             f"  10 {app}/Contents/MacOS/Google Chrome",
             f"  11 /usr/bin/open -n -W -a {app} --args --remote-debugging-port=9333",
-            f"  12 {app}/Contents/MacOS/Google Chrome --user-data-dir=/p q --remote-debugging-port=9333 https://x.com/",
+            f"   9 {app}/Contents/MacOS/Google Chrome --user-data-dir=/other --remote-debugging-port=9333 https://x.com/",
+            f"  12 {app}/Contents/MacOS/Google Chrome --user-data-dir=PROFILE --remote-debugging-port=9333 https://x.com/",
             f"  13 {app}/Contents/Helper --type=renderer --remote-debugging-port=9333",
             f"  14 {app}/Contents/MacOS/Google Chrome --remote-debugging-port=93331",
         ))
         killed = []
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(isolated_browser, "ManagedProcessGroup", Opener), \
-                patch.object(isolated_browser.subprocess, "run", return_value=Mock(stdout=listing)), \
+                patch.object(isolated_browser.subprocess, "run") as listed, \
                 patch.object(isolated_browser.os, "kill", side_effect=lambda pid, sig: killed.append((pid, sig))):
             session = launch_login_window(
                 "https://x.com/", browser="chrome", profile_base_dir=Path(tmp) / "profiles",
                 executable=f"{app}/Contents/MacOS/Google Chrome", cdp_port=9333,
             )
+            listed.return_value = Mock(stdout=listing.replace("PROFILE", str(session.profile_dir)))
             opener = session._process_group._opener
             self.assertEqual(opener.args[:6], ["/usr/bin/open", "-n", "-W", "-a", app, "--args"])
             self.assertEqual(opener.args[6:], list(session.launch_args[1:]))

@@ -1459,13 +1459,12 @@ final class AppModel: ObservableObject {
 
     /// Hands the keyboard to the sign-in window. macOS does not bring forward an app started by a helper process.
     private func bringSignInWindowForward() async {
-        let running = { NSWorkspace.shared.runningApplications.filter { app in
-            SignInBrowser.allCases.contains { $0.bundleID == app.bundleIdentifier }
-        } }
-        let before = Set(running().map(\.processIdentifier))
         for _ in 0..<60 {
             guard (try? await Task.sleep(nanoseconds: 250_000_000)) != nil else { return }
-            guard let window = running().first(where: { !before.contains($0.processIdentifier) }), window.isFinishedLaunching else { continue }
+            guard let window = NSWorkspace.shared.runningApplications.first(where: { app in
+                SignInBrowser.allCases.contains { $0.bundleID == app.bundleIdentifier }
+                    && RunningProcess.arguments(of: app.processIdentifier).contains { $0.hasPrefix("--user-data-dir=") && $0.contains("/browser-profile/") }
+            }), window.isFinishedLaunching else { continue }
             // Once the user has moved to another app, leave it in front.
             if window.isActive || !NSApp.isActive { return }
             if #available(macOS 14, *) {
@@ -1546,6 +1545,7 @@ final class AppModel: ObservableObject {
     }
 
     func startPikPakAccountSignIn() async {
+        guard authActivityBanner == nil else { return }
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else {
             activeDiagnosis = ErrorDiagnoser.card(for: "missing_dependency_tool", lang: lang)
             return
