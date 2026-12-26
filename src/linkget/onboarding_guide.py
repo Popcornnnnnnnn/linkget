@@ -171,6 +171,8 @@ DIAGNOSIS_CODES: tuple[str, ...] = (
     "telegram_flood_wait",
     "telegram_api_credentials_missing",
     "telegram_private_dm_refused",
+    "baidu_drive_full",
+    "baidu_copy_refused",
     "baidu_captcha_or_svip_slow",
     "pan_passcode_required",
     "ytdlp_outdated_extractor",
@@ -2762,6 +2764,49 @@ def explain_error_for_human(
             suggested_command='linkget pan get "<URL>" --passcode <CODE>',
             docs_url=None,
             retryable=False,
+            lang=chosen,
+        )
+
+    # 13a. Baidu would not copy the shared file into the user's own drive, the first step for most accounts
+    if "netdisk is out of space" in lowered:
+        return _make_diagnosis(
+            code="baidu_drive_full",
+            title=LocalizedText(zh="你的百度网盘空间不够", en="Your Baidu Netdisk is full"),
+            plain_reason=LocalizedText(
+                zh="普通账号下载分享的文件时，要先把它临时存到自己的网盘，现在剩余空间放不下。下载结束后会自动删掉这份临时文件。",
+                en="Without SVIP, a shared file is first copied to your own drive, and there is not enough room. The copy is deleted after the download.",
+            ),
+            steps=(
+                LocalizedText(
+                    zh="在百度网盘里删掉一些文件，并清空回收站。",
+                    en="Delete some files in Baidu Netdisk and empty its recycle bin.",
+                ),
+                LocalizedText(zh="然后重试。", en="Then try again."),
+            ),
+            suggested_command="linkget pan get <URL>",
+            docs_url=None,
+            retryable=True,
+            lang=chosen,
+        )
+    if "refused to copy the shared file" in lowered:
+        said = failures.redact(error_or_category).partition("your drive ")[2].strip()
+        return _make_diagnosis(
+            code="baidu_copy_refused",
+            title=LocalizedText(zh="百度网盘不让转存这个文件", en="Baidu Netdisk refused to copy this file"),
+            plain_reason=LocalizedText(
+                zh=f"普通账号下载分享的文件时，要先把它临时存到自己的网盘，百度拒绝了这一步。百度的回复：{said}",
+                en=f"Without SVIP, a shared file is first copied to your own drive, and Baidu refused that step. Baidu's reply: {said}",
+            ),
+            steps=(
+                LocalizedText(zh="过几分钟再试一次。", en="Try again in a few minutes."),
+                LocalizedText(
+                    zh="还是不行，就在浏览器里打开这个分享，看看能不能手动保存到网盘。",
+                    en="If it still fails, open the share in a browser and check whether you can save it to your drive there.",
+                ),
+            ),
+            suggested_command="linkget pan get <URL>",
+            docs_url=None,
+            retryable=True,
             lang=chosen,
         )
 

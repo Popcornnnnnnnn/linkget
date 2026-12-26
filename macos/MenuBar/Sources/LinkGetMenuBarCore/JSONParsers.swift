@@ -784,12 +784,10 @@ public enum JSONParsers {
         }
         let provider = stringValue(dict["provider"])
         let rawTitle = stringValue(dict["title"] ?? dict["share_title"])
-        let shareID = stringValue(dict["share_id"])
         let parsedURL = stringValue(dict["url"] ?? dict["share_url"]).trimmingCharacters(in: .whitespacesAndNewlines)
         let shareURL = parsedURL.isEmpty ? sourceURL.trimmingCharacters(in: .whitespacesAndNewlines) : parsedURL
         let parsedPasscode = stringValue(dict["passcode"]).trimmingCharacters(in: .whitespacesAndNewlines)
         let passcode = parsedPasscode.isEmpty ? sourcePasscode.trimmingCharacters(in: .whitespacesAndNewlines) : parsedPasscode
-        let shareTitle = firstNonEmpty(rawTitle, shareID, shareURL)
         let rawFiles = (dict["files"] ?? dict["entries"] ?? dict["items"]) as? [[String: Any]] ?? []
         var nextFileSelectIndex = 1
         let files = rawFiles.enumerated().map { idx, row -> CloudFileEntry in
@@ -824,7 +822,7 @@ public enum JSONParsers {
         }
         return CloudTreeResult(
             provider: provider.isEmpty ? "Cloud" : provider,
-            shareTitle: shareTitle,
+            shareTitle: rawTitle,
             shareURL: shareURL,
             passcode: passcode,
             files: files
@@ -944,57 +942,30 @@ public enum JSONParsers {
         return nil
     }
 
+    /// Starts every line the CLI prints to stderr about a running save.
+    public static let progressPrefix = "linkget-progress "
+
     public static func parseProgressLine(_ line: String) -> ProgressUpdate? {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        // 1. Structured JSON progress event line
-        if trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8),
-           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let pct = doubleValue(dict["percent"] ?? dict["progress"])
-            let normalized = pct.map { $0 > 1.0 ? min(1.0, $0 / 100.0) : max(0.0, $0) }
-            let speed = dict["speed"] as? String ?? dict["speed_text"] as? String
-            let eta = dict["eta"] as? String ?? dict["eta_text"] as? String
-            let rawStatus = (dict["status"] as? String)?.lowercased()
-            let status = rawStatus.flatMap(TaskStatus.init(rawValue:))
-            let path = (dict["output_path"] ?? dict["path"]) as? String
-            if normalized != nil || speed != nil || eta != nil || status != nil || path != nil {
-                return ProgressUpdate(
-                    progress: normalized,
-                    speedText: speed,
-                    etaText: eta,
-                    status: status,
-                    outputPath: path
-                )
-            }
-        }
-
-        // 2. Fallback percentage extraction from CLI output (e.g. "42.5% 3.2MB/s ETA 00:12")
-        if let regex = try? NSRegularExpression(pattern: #"(\d{1,3}(?:\.\d+)?)\s*%"#),
-           let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)),
-           let pctRange = Range(match.range(at: 1), in: trimmed),
-           let pctVal = Double(trimmed[pctRange]) {
-            let speed = extractMatch(pattern: #"(\d+(?:\.\d+)?\s*(?:[KMG]i?B/s|MB/s|KB/s))"#, in: trimmed)
-            let eta = extractMatch(pattern: #"ETA\s+([0-9:]+|[0-9]+s)"#, in: trimmed)
-            return ProgressUpdate(
-                progress: min(max(pctVal / 100.0, 0), 1),
-                speedText: speed,
-                etaText: eta,
-                status: .running
-            )
-        }
-
-        return nil
+        guard line.hasPrefix(progressPrefix),
+              let event = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(progressPrefix.count).utf8)) as? [String: Any],
+              let phase = event["phase"] as? String else { return nil }
+        guard phase == "Downloading" else { return ProgressUpdate(phase: phase) }
+        let done = int64Value(event["bytes"]) ?? 0, size = int64Value(event["size"]) ?? 0
+        let speed = int64Value(event["speed"]) ?? 0, left = intValue(event["eta"]) ?? 0
+        return ProgressUpdate(
+            progress: doubleValue(event["percent"]).map { $0 / 100 },
+            speedText: speed > 0 ? ByteFormatting.formatBytes(speed) + "/s" : nil,
+            etaText: left > 0 ? String(left) : nil,
+            sizeText: done > 0 ? ByteFormatting.formatBytes(done) + (size > 0 ? " / " + ByteFormatting.formatBytes(size) : "") : nil,
+            phase: phase
+        )
     }
 
-    private static func extractMatch(pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)),
-              match.numberOfRanges >= 2,
-              let range = Range(match.range(at: 1), in: text) else {
-            return nil
-        }
-        return String(text[range])
+    /// What the CLI said on stderr, without its progress lines.
+    public static func withoutProgress(_ stderr: String) -> String {
+        guard stderr.contains(progressPrefix) else { return stderr }
+        return stderr.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.hasPrefix(progressPrefix) }.joined(separator: "\n")
     }
 
     // MARK: - Cloud Sync & Upgrade Check

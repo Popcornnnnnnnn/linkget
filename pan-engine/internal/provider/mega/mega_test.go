@@ -140,7 +140,7 @@ func TestGetFileInfoDownloadDecryptAndTamperDetection(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	dst := filepath.Join(tmpDir, "lecture.mp4")
-	res, err := client.DownloadAndDecrypt(context.Background(), item, dst)
+	res, err := client.DownloadAndDecrypt(context.Background(), item, dst, nil)
 	if err != nil {
 		t.Fatalf("DownloadAndDecrypt valid: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestGetFileInfoDownloadDecryptAndTamperDetection(t *testing.T) {
 	// Tampered ciphertext must fail MAC verification and leave no output file behind.
 	tamper = true
 	tamperedDst := filepath.Join(tmpDir, "tampered.mp4")
-	_, err = client.DownloadAndDecrypt(context.Background(), item, tamperedDst)
+	_, err = client.DownloadAndDecrypt(context.Background(), item, tamperedDst, nil)
 	if !errors.Is(err, engine.ErrMegaMACMismatch) {
 		t.Fatalf("expected ErrMegaMACMismatch, got %v", err)
 	}

@@ -778,6 +778,8 @@ class HumanErrorDoctorTests(unittest.TestCase):
             ("FLOOD_WAIT_42: Too many attempts on Telegram", "https://t.me/channel/9", "telegram_flood_wait"),
             ("telegram: explicit api_id and api_hash are required", None, "telegram_api_credentials_missing"),
             ("JSON-RPC error -32005: Private 1:1 Telegram DMs are refused", "tg://user?id=42", "telegram_private_dm_refused"),
+            ("JSON-RPC error -32603: baidu: your Baidu Netdisk is out of space, so the shared file cannot be copied to it", "https://pan.baidu.com/s/1abc", "baidu_drive_full"),
+            ("JSON-RPC error -32603: baidu: Baidu refused to copy the shared file to your drive (code 111) operation", "https://pan.baidu.com/s/1abc", "baidu_copy_refused"),
             ("Baidu Netdisk errno -20 vcode captcha triggered", "https://pan.baidu.com/s/1abc", "baidu_captcha_or_svip_slow"),
             ("JSON-RPC error -32004: PanPasscodeRequiredError missing 提取码", "https://pan.baidu.com/s/1abc", "pan_passcode_required"),
             ("ERROR: Unable to extract uploader id; please update yt-dlp", "https://www.youtube.com/watch?v=xyz", "ytdlp_outdated_extractor"),

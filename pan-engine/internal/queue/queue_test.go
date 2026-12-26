@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -326,3 +327,39 @@ func TestQueuePauseImmediateResumeDoesNotOverlapOrFail(t *testing.T) {
 }
 
 
+
+func TestQueueNeverStoresOneCommandDownloadsOrLogins(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "queue.json")
+	old := persistedQueue{Version: 1, Config: DefaultConfig(), Tasks: []*Task{
+		{ID: "old", URL: "https://example.com/a", DestPath: "/tmp/a", State: StateRunning, Headers: map[string]string{"cookie": "secret"}},
+		{ID: "kept", URL: "https://example.com/b", DestPath: "/tmp/b", State: StatePaused},
+	}}
+	raw, _ := json.Marshal(old)
+	if err := os.WriteFile(storePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(storePath, DefaultConfig(), func(context.Context, *Task, *engine.Limiter, func(engine.Progress)) error {
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := mgr.Get("old"); ok {
+		t.Fatal("a stored task with account cookies was resumed")
+	}
+	added, err := mgr.Add(AddTaskRequest{URL: "https://example.com/c", DestPath: "/tmp/c", Headers: map[string]string{"Cookie": "secret"}, Ephemeral: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForState(t, mgr, added.ID, StateCompleted, 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = mgr.Shutdown(ctx)
+	saved, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "secret") || strings.Contains(string(saved), added.ID) || !strings.Contains(string(saved), "kept") {
+		t.Fatalf("unexpected queue file: %s", saved)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -616,7 +617,8 @@ func TestFormatVersionLineReflectsTelegramBuiltin(t *testing.T) {
 func TestRPCBaiduRealWireListAndStagedDownload(t *testing.T) {
 	filePayload := bytes.Repeat([]byte("baidu-staged-mp4-bytes-"), 2048)
 	var mockURL string
-	var sawDelete bool
+	var sawDelete, hang atomic.Bool
+	hanging := make(chan struct{}, 8)
 
 	mockAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -686,12 +688,19 @@ func TestRPCBaiduRealWireListAndStagedDownload(t *testing.T) {
 				},
 			})
 		case "/api/filemanager":
-			sawDelete = true
+			sawDelete.Store(true)
 			_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0})
 		case "/cdn/004.mp4":
 			w.Header().Set("Content-Length", strconv.Itoa(len(filePayload)))
 			if r.Method == http.MethodHead {
 				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if hang.Load() {
+				_, _ = w.Write(filePayload[:1024])
+				w.(http.Flusher).Flush()
+				hanging <- struct{}{}
+				<-r.Context().Done()
 				return
 			}
 			_, _ = w.Write(filePayload)
@@ -702,7 +711,8 @@ func TestRPCBaiduRealWireListAndStagedDownload(t *testing.T) {
 	defer mockAPI.Close()
 	mockURL = mockAPI.URL
 
-	srv, err := newServer(t.TempDir(), queue.DefaultConfig(), io.Discard)
+	stateDir := t.TempDir()
+	srv, err := newServer(stateDir, queue.DefaultConfig(), io.Discard)
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
 	}
@@ -750,8 +760,36 @@ func TestRPCBaiduRealWireListAndStagedDownload(t *testing.T) {
 	if err != nil || !bytes.Equal(got, filePayload) {
 		t.Fatalf("downloaded 004.猜名字.mp4 mismatch: err=%v len=%d", err, len(got))
 	}
-	if !sawDelete {
+	if !sawDelete.Load() {
 		t.Fatalf("expected cryptographic staging cleanup to delete temporary remote copy")
+	}
+	stored, err := os.ReadFile(filepath.Join(stateDir, "queue.json"))
+	if err != nil || bytes.Contains(stored, []byte("valid_bduss")) || bytes.Contains(stored, []byte("/cdn/004.mp4")) {
+		t.Fatalf("a finished download stayed in the queue file: err=%v %s", err, stored)
+	}
+
+	// 4. Stopping in the middle still deletes the temporary copy.
+	hang.Store(true)
+	sawDelete.Store(false)
+	done := make(chan rpcResponse, 1)
+	go func() {
+		done <- callRPC(t, srv, "pan_download", map[string]any{
+			"url":      "https://pan.baidu.com/s/1X11q3knRdqqJFgWAunHrIQ",
+			"passcode": "fzK6",
+			"dest_dir": t.TempDir(),
+			"bduss":    "valid_bduss",
+			"base_url": mockAPI.URL,
+		})
+	}()
+	<-hanging
+	srv.stop()
+	select {
+	case resp := <-done:
+		if resp.Error == nil || !sawDelete.Load() {
+			t.Fatalf("stopped download: error=%+v deleted=%v", resp.Error, sawDelete.Load())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a stopped download kept running")
 	}
 }
 
@@ -792,5 +830,20 @@ func TestBaiduLoginPollReusesTheVisitorThatRequestedTheQRCode(t *testing.T) {
 	}
 	if len(srv.baiduQRSessions) != 0 {
 		t.Fatal("finished sign-in session was kept")
+	}
+}
+
+func TestBatchProgressPlacesAFileWithinTheWholeSelection(t *testing.T) {
+	sizes := []int64{100, 999, 300}
+	batch := newBatch([]int{0, 2}, func(i int) int64 { return sizes[i] })
+	batch.file = 1
+	got := batch.metadata()
+	if got["file"] != 1 || got["files"] != 2 || got["bytes_before"] != int64(100) || got["bytes_total"] != int64(400) {
+		t.Fatalf("unexpected metadata: %+v", got)
+	}
+	sizes[0] = 0
+	batch = newBatch([]int{0, 2}, func(i int) int64 { return sizes[i] })
+	if got := batch.metadata(); got["bytes_total"] != int64(0) {
+		t.Fatalf("an unknown size must leave the total unknown: %+v", got)
 	}
 }

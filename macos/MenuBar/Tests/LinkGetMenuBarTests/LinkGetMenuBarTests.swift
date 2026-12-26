@@ -445,9 +445,55 @@ final class LinkGetMenuBarTests: XCTestCase {
         XCTAssertTrue(tg.privateDMRefused)
         XCTAssertEqual(tg.items[0].durationText, "00:30")
 
-        let progText = JSONParsers.parseProgressLine("[download] 78.0% of 12.3MiB at 3.5MB/s ETA 00:04")
-        XCTAssertEqual(progText?.progress ?? 0, 0.78, accuracy: 0.001)
-        XCTAssertEqual(progText?.etaText, "00:04")
+    }
+
+    func testProgressLinesMoveTheTaskAndStayOutOfErrors() throws {
+        var state = MenuBarState()
+        state.enqueueTask(id: "a", url: "https://pan.baidu.com/s/1abc")
+        _ = state.startQueuedTasks()
+        func apply(_ json: String) throws {
+            state.applyProgress(taskID: "a", update: try XCTUnwrap(JSONParsers.parseProgressLine("linkget-progress " + json)))
+        }
+        try apply(#"{"phase": "Preparing", "bytes": 0, "percent": null}"#)
+        XCTAssertEqual(state.tasks[0].progress, 0)
+        XCTAssertEqual(ByteFormatting.activity(state.tasks[0].phase, lang: .zh), "正在准备…")
+        try apply(#"{"phase": "Downloading", "bytes": 1048576, "size": 4194304, "percent": 25, "speed": 524288, "eta": 75}"#)
+        XCTAssertEqual(state.tasks[0].progress, 0.25)
+        XCTAssertEqual(state.tasks[0].speedText, "512.0 KB/s")
+        XCTAssertEqual(state.tasks[0].sizeText, "1.0 MB / 4.0 MB")
+        XCTAssertEqual(ByteFormatting.remaining(state.tasks[0].etaText, lang: .zh), "剩 1 分钟")
+        // The sound of a video downloads second and must not pull the bar back.
+        try apply(#"{"phase": "Downloading", "bytes": 1048576, "percent": 1, "speed": 0}"#)
+        XCTAssertEqual(state.tasks[0].progress, 0.25)
+        XCTAssertEqual(state.tasks[0].etaText, "")
+        try apply(#"{"phase": "Verifying", "bytes": 4194304, "percent": 99}"#)
+        XCTAssertEqual(state.tasks[0].sizeText, "")
+        XCTAssertNil(JSONParsers.parseProgressLine("  Title  Save 50% today"))
+        XCTAssertEqual(JSONParsers.withoutProgress("linkget-progress {}\nError: no\nlinkget-progress {}\n"), "Error: no\n")
+    }
+
+    func testBaiduRefusalQuotesBaiduAndNamesTheFile() {
+        func card(_ message: String) -> DiagnosisCard {
+            var state = MenuBarState()
+            state.enqueueTask(id: "a", url: "https://pan.baidu.com/s/1abc")
+            state.failTask(taskID: "a", error: message)
+            return ErrorDiagnoser.card(for: state.tasks[0], lang: .zh)
+        }
+        let refused = card("JSON-RPC error -32603: baidu: Baidu refused to copy the shared file to your drive (code 111) 当前还有未完成的任务")
+        XCTAssertEqual(refused.code, "baidu_copy_refused")
+        XCTAssertTrue(refused.plainReason.hasSuffix("百度的回复：(code 111) 当前还有未完成的任务"), refused.plainReason)
+        XCTAssertEqual(refused.fixAction, .retryTask)
+        XCTAssertEqual(card("JSON-RPC error -32603: baidu: your Baidu Netdisk is out of space, so the shared file cannot be copied to it").code, "baidu_drive_full")
+        let unknown = card("JSON-RPC error -32603: something odd")
+        XCTAssertEqual(unknown.code, "unknown_error")
+        XCTAssertEqual(unknown.plainReason, "LinkGet 收到的原因：something odd")
+        XCTAssertEqual(unknown.fixAction, .retryTask)
+
+        let files = ["a.mp4", "b.mp4"].enumerated().map { CloudFileEntry(index: $0, selectIndex: $0 + 1, name: $1, path: "/" + $1, isDir: false, sizeBytes: 1, modifiedAt: "") }
+        let tree = CloudTreeResult(provider: "baidu", shareTitle: "", shareURL: "", passcode: "", files: files)
+        XCTAssertEqual(tree.saveTitle(for: [2], lang: .zh), "b.mp4")
+        XCTAssertEqual(tree.displayTitle(lang: .en), "a.mp4 and 1 more")
+        XCTAssertEqual(tree.saveTitle(for: [1, 2], lang: .zh), "a.mp4 等 2 个文件")
     }
 
     // MARK: - Clipboard Dedup, Compact Range & State Store

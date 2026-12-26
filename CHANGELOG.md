@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The app shows how far a download is, its speed and the time left. Before, the bar never moved. Until the size is known, it shows that work is going on.
+- `linkget pan get`, `bt get` and `tg get` show the same in the terminal, across all the files you chose.
+- When Baidu Netdisk refuses to copy a shared file to your drive, which free accounts need before a download, the app shows Baidu's own reply and offers a retry. A full drive gets its own message.
+- An error LinkGet cannot explain now shows what went wrong and offers a retry instead of a system check.
+- Cloud drive files are listed under their own names instead of the share's code.
+- Cloud drive downloads may take up to a day. They used to stop after 30 minutes.
+- A second cloud download no longer fetches the first one's files again, and the download list on disk no longer keeps the cookies of your cloud drive account.
+- Stopping a download also deletes the temporary copy in your cloud drive.
+
 ## 0.5.3 (2026-12-27)
 
 - Paste several links at once in the app and save them with one click. Links to cloud drives, torrents and Telegram stay in the input, so you can choose their files.

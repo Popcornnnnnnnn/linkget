@@ -76,6 +76,19 @@ type Task struct {
 	CreatedAt     time.Time            `json:"created_at"`
 	UpdatedAt     time.Time            `json:"updated_at"`
 	CompletedAt   *time.Time           `json:"completed_at,omitempty"`
+
+	// Ephemeral tasks belong to one running command and never reach the store.
+	Ephemeral bool `json:"-"`
+}
+
+// carriesLogin reports whether the task's request headers hold account credentials.
+func (t *Task) carriesLogin() bool {
+	for k := range t.Headers {
+		if strings.EqualFold(k, "Cookie") || strings.EqualFold(k, "Authorization") {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *Task) clone() *Task {
@@ -121,6 +134,7 @@ type AddTaskRequest struct {
 	SelectedFiles []int                `json:"selected_files,omitempty"`
 	Metadata      map[string]any       `json:"metadata,omitempty"`
 	StartPaused   bool                 `json:"start_paused,omitempty"`
+	Ephemeral     bool                 `json:"-"`
 }
 
 // Event is emitted for task lifecycle and progress updates.
@@ -247,6 +261,10 @@ func (m *Manager) loadOrInit() error {
 		if t == nil || t.ID == "" {
 			continue
 		}
+		// Older versions stored cloud downloads here with the account's cookies. Their links have expired.
+		if t.carriesLogin() {
+			continue
+		}
 		// Auto-resume tasks that were actively running when the process exited/crashed.
 		if t.State == StateRunning {
 			t.State = StateQueued
@@ -265,7 +283,7 @@ func (m *Manager) saveLocked() error {
 	}
 	tasks := make([]*Task, 0, len(m.order))
 	for _, id := range m.order {
-		if t, ok := m.tasks[id]; ok {
+		if t, ok := m.tasks[id]; ok && !t.Ephemeral {
 			tasks = append(tasks, t.clone())
 		}
 	}
@@ -510,6 +528,7 @@ func (m *Manager) Add(req AddTaskRequest) (*Task, error) {
 		SelectedFiles: req.SelectedFiles,
 		State:         state,
 		Metadata:      req.Metadata,
+		Ephemeral:     req.Ephemeral,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}

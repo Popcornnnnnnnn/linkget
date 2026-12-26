@@ -788,9 +788,11 @@ struct LinearHairlineDivider: View {
     }
 }
 
+/// Without a value, a short piece moves back and forth: work goes on, but its length is unknown.
 struct LinearProgressBar: View {
     @Environment(\.lgPalette) private var palette
-    let progress: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let progress: Double?
     var tint: Color? = nil
 
     var body: some View {
@@ -798,12 +800,23 @@ struct LinearProgressBar: View {
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: LGRadius.pill)
                     .fill(palette.hover)
-                RoundedRectangle(cornerRadius: LGRadius.pill)
-                    .fill(tint ?? palette.accent)
-                    .frame(width: max(2, geo.size.width * min(max(progress, 0), 1)))
+                if let progress {
+                    piece.frame(width: max(2, geo.size.width * min(max(progress, 0), 1)))
+                        .animation(reduceMotion ? nil : .linear(duration: 0.5), value: progress)
+                } else if reduceMotion {
+                    piece.opacity(0.3) // A still piece would look like a share of the work.
+                } else {
+                    // The system control animates outside the app. Drawing each frame here took a fifth of a CPU core.
+                    ProgressView().progressViewStyle(.linear).controlSize(.small).tint(tint ?? palette.accent)
+                        .labelsHidden().frame(width: geo.size.width, height: 4).clipShape(RoundedRectangle(cornerRadius: LGRadius.pill))
+                }
             }
         }
         .frame(height: 4)
+    }
+
+    private var piece: some View {
+        RoundedRectangle(cornerRadius: LGRadius.pill).fill(tint ?? palette.accent)
     }
 }
 

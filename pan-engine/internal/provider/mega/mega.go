@@ -596,7 +596,8 @@ func (c *Client) SearchFolder(ctx context.Context, ref ShareRef, keyword string)
 
 // DownloadAndDecrypt downloads an encrypted Mega file stream and runs engine.VerifyFile
 // with `mega-aes-ctr-mac` for streaming AES-128-CTR decryption and CBC-MAC authentication.
-func (c *Client) DownloadAndDecrypt(ctx context.Context, item NodeItem, dstPath string) (engine.ChecksumResult, error) {
+// onProgress, if set, receives the bytes written so far.
+func (c *Client) DownloadAndDecrypt(ctx context.Context, item NodeItem, dstPath string, onProgress func(int64)) (engine.ChecksumResult, error) {
 	if item.IsDir || strings.TrimSpace(item.DownloadURL) == "" || strings.TrimSpace(item.PackedKey) == "" {
 		return engine.ChecksumResult{}, fmt.Errorf("%w: item missing download URL or decryption key", ErrInvalidShareURL)
 	}
@@ -624,7 +625,7 @@ func (c *Client) DownloadAndDecrypt(ctx context.Context, item NodeItem, dstPath 
 	encTmpPath := encTmp.Name()
 	defer os.Remove(encTmpPath)
 
-	if _, err := io.Copy(encTmp, resp.Body); err != nil {
+	if _, err := io.Copy(encTmp, &progressReader{r: resp.Body, report: onProgress}); err != nil {
 		_ = encTmp.Close()
 		return engine.ChecksumResult{}, err
 	}
@@ -638,4 +639,22 @@ func (c *Client) DownloadAndDecrypt(ctx context.Context, item NodeItem, dstPath 
 		DecryptOutputPath: dstPath,
 	}
 	return engine.VerifyFile(encTmpPath, spec)
+}
+
+// progressReader reports the running byte count at most five times a second.
+type progressReader struct {
+	r      io.Reader
+	n      int64
+	last   time.Time
+	report func(int64)
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.n += int64(n)
+	if p.report != nil && time.Since(p.last) >= 200*time.Millisecond {
+		p.last = time.Now()
+		p.report(p.n)
+	}
+	return n, err
 }

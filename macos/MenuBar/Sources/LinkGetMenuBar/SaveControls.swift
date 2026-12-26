@@ -473,8 +473,7 @@ struct JobRow: View {
     private var record: HistoryEntry? { task.status == .completed ? model.state.historyEntry(for: task) : nil }
 
     private var card: DiagnosisCard {
-        task.diagnosisCode.map { ErrorDiagnoser.card(for: $0, lang: model.lang) }
-            ?? ErrorDiagnoser.diagnose(rawError: task.errorMessage ?? "", url: task.url, lang: model.lang)
+        ErrorDiagnoser.card(for: task, lang: model.lang)
     }
 
     private var title: String {
@@ -490,7 +489,7 @@ struct JobRow: View {
         default:
             let eta = ByteFormatting.remaining(task.etaText, lang: model.lang)
             let parts = (large ? [task.sizeText, task.speedText, eta] : [task.speedText, eta]).filter { !$0.isEmpty }
-            return parts.isEmpty ? model.tr("正在读取…", "Reading…") : parts.joined(separator: " · ")
+            return parts.isEmpty ? ByteFormatting.activity(task.phase, lang: model.lang) : parts.joined(separator: " · ")
         }
     }
 
@@ -507,7 +506,7 @@ struct JobRow: View {
                 Text(detail).font(.system(size: large ? 12 : 11.5)).monospacedDigit().lineLimit(1)
                     .foregroundStyle(failed ? palette.amberText : palette.textSecondary)
                     .help(failed ? card.plainReason : "")
-                if task.status == .running { LinearProgressBar(progress: task.progress).padding(.top, 1) }
+                if task.status == .running { LinearProgressBar(progress: task.progress > 0 ? task.progress : nil).padding(.top, 1) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             trailing(path)
         }

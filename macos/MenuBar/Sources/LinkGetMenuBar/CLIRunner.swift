@@ -478,6 +478,7 @@ final class CLIRunner: @unchecked Sendable {
                 }
                 env["LINKGET_NON_INTERACTIVE"] = "1"
                 env["PYTHONUNBUFFERED"] = "1"
+                if onLine != nil { env["LINKGET_PROGRESS"] = "1" }
                 if !otherFolder.isEmpty { env["LINKGET_OTHER_FOLDER"] = otherFolder }
                 // Prefer the bundled Go pan-engine inside LinkGet.app/Contents/Resources/bin/linkget-pan when present.
                 if (env["LINKGET_PAN_BIN"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -528,7 +529,7 @@ final class CLIRunner: @unchecked Sendable {
                         once.resume(.success(CLIExecutionResult(
                             exitCode: finished.terminationStatus,
                             stdout: finalOut,
-                            stderr: LinkDetector.redactSensitive(finalErr)
+                            stderr: LinkDetector.redactSensitive(JSONParsers.withoutProgress(finalErr))
                         )))
                     }
                 }

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import asdict
 import getpass
 import json
@@ -12,10 +13,10 @@ import time
 from typing import Any
 
 if __package__:
-    from . import accounts, agent_output, bilibili_auth, commands_onboarding, failures, onboarding_guide, pan_client, runtime, secure_store
+    from . import accounts, agent_output, bilibili_auth, commands_onboarding, failures, onboarding_guide, pan_client, progress, runtime, secure_store
     from .output import status
 else:
-    import accounts, agent_output, bilibili_auth, commands_onboarding, failures, onboarding_guide, pan_client, runtime, secure_store
+    import accounts, agent_output, bilibili_auth, commands_onboarding, failures, onboarding_guide, pan_client, progress, runtime, secure_store
     from output import status
 
 PAN_COMMANDS = frozenset({"pan", "tg", "bt"})
@@ -454,9 +455,21 @@ def _require_ready_binary(*, auto_build: bool = True) -> Path:
     )
 
 
-def _open_pan_client(*, auto_build: bool = True) -> pan_client.PanClient:
+def _open_pan_client(*, auto_build: bool = True, on_event=None) -> pan_client.PanClient:
     binary = _require_ready_binary(auto_build=auto_build)
-    return pan_client.PanClient(binary_path=binary, state_dir=_pan_state_dir())
+    return pan_client.PanClient(binary_path=binary, state_dir=_pan_state_dir(), on_event=on_event)
+
+
+@contextmanager
+def _transfer_client(args, source: str):
+    """A client that shows how far its downloads are."""
+    terminal = not (args.json or args.non_interactive or runtime.json_mode()) and sys.stderr.isatty()
+    shown = progress.Transfer(source, terminal)
+    try:
+        with _open_pan_client(auto_build=True, on_event=shown) as client:
+            yield client
+    finally:
+        shown.close()
 
 
 def _setup_modes(args) -> None:
@@ -886,7 +899,7 @@ def _handle_pan_get(args) -> int:
     dest_dir = _resolve_folder(args.folder)
     provider, creds = _resolve_cloud_creds_for_url(args.url)
     try:
-        with _open_pan_client(auto_build=True) as client:
+        with _transfer_client(args, provider or "direct") as client:
             res = client.pan_download(
                 args.url,
                 dest_dir,
@@ -1635,7 +1648,7 @@ def cmd_tg(argv: list[str]) -> int:
             selected = _parse_explicit_select(args.select)
             dest_dir = _resolve_folder(args.folder)
             tgp = _resolve_tg_params(args)
-            with _open_pan_client(auto_build=True) as client:
+            with _transfer_client(args, "telegram") as client:
                 res = client.tg_download(
                     args.target,
                     dest_dir,
@@ -1731,7 +1744,7 @@ def cmd_bt(argv: list[str]) -> int:
         if args.subcommand == "get":
             selected = _parse_explicit_select(args.select)
             dest_dir = _resolve_folder(args.folder)
-            with _open_pan_client(auto_build=True) as client:
+            with _transfer_client(args, "torrent") as client:
                 res = client.bt_download(
                     target,
                     dest_dir,

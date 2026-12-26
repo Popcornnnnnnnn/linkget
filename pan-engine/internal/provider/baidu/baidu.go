@@ -40,6 +40,7 @@ var (
 	ErrAuthRequired              = errors.New("baidu: authentication required")
 	ErrRateLimited               = errors.New("baidu: rate limited")
 	ErrDirectDownloadUnavailable = errors.New("baidu: direct download unavailable; staging transfer required")
+	ErrDriveFull                 = errors.New("baidu: your Baidu Netdisk is out of space, so the shared file cannot be copied to it")
 	ErrStagingNotConfigured      = errors.New("baidu: staging store and account_id required for temporary cloud staging")
 )
 
@@ -1207,7 +1208,10 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 		ErrMsg    string `json:"err_msg"`
 		ErrMsgAlt string `json:"errmsg"`
 		ShowMsg   string `json:"show_msg"`
-		Extra     struct {
+		Info      []struct {
+			Errno int `json:"errno"`
+		} `json:"info"`
+		Extra struct {
 			List []struct {
 				From     string    `json:"from"`
 				To       string    `json:"to"`
@@ -1228,17 +1232,25 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 		return StageResult{}, err
 	}
 
-	msg := pickErrMsg(resp.ErrMsg, resp.ErrMsgAlt, resp.ShowMsg)
-	switch resp.Errno {
+	code := resp.Errno
+	if (code == 0 || code == 12) && len(resp.Info) > 0 && resp.Info[0].Errno != 0 {
+		// 12 only says that some file failed; the file's own entry has the reason.
+		code = resp.Info[0].Errno
+	}
+	switch code {
 	case 0:
 	case -6:
 		return StageResult{}, ErrAuthRequired
-	case -7, -8, 105, 140:
+	case -10, 20:
+		return StageResult{}, ErrDriveFull
+	case 105, 140:
 		return StageResult{}, ErrShareExpired
 	case 31034:
 		return StageResult{}, ErrRateLimited
 	default:
-		return StageResult{}, fmt.Errorf("baidu: stage transfer failed (errno=%d): %s", resp.Errno, RedactSecrets(msg))
+		// show_msg is the sentence Baidu's own page shows.
+		msg := pickErrMsg(resp.ShowMsg, resp.ErrMsg, resp.ErrMsgAlt)
+		return StageResult{}, fmt.Errorf("baidu: Baidu refused to copy the shared file to your drive (code %d) %s", code, RedactSecrets(msg))
 	}
 
 	remoteID := strconv.FormatInt(item.FSID, 10)

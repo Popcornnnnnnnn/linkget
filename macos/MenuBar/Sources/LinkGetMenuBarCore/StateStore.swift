@@ -118,19 +118,15 @@ public struct MenuBarState: Equatable, Sendable {
         guard let idx = tasks.firstIndex(where: { $0.id == taskID }) else { return }
         guard !tasks[idx].status.isTerminal else { return }
         if let p = update.progress {
-            tasks[idx].progress = min(max(p, 0), 1)
+            // Sound comes after the picture as a second download. The bar must not start over.
+            tasks[idx].progress = max(tasks[idx].progress, min(max(p, 0), 1))
         }
-        if let s = update.speedText, !s.isEmpty {
-            tasks[idx].speedText = s
-        }
-        if let e = update.etaText, !e.isEmpty {
-            tasks[idx].etaText = e
-        }
+        tasks[idx].speedText = update.speedText ?? ""
+        tasks[idx].etaText = update.etaText ?? ""
+        tasks[idx].sizeText = update.sizeText ?? ""
+        tasks[idx].phase = update.phase ?? ""
         if let st = update.status, st != .queued {
             tasks[idx].status = st
-        }
-        if let out = update.outputPath, !out.isEmpty {
-            tasks[idx].outputPath = out
         }
         tasks[idx].updatedAt = now
     }

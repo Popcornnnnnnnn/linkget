@@ -88,7 +88,7 @@ struct CloudBtTgView: View {
                                 tint: palette.accentText,
                                 background: palette.accentSoft
                             )
-                            Text(tree.shareTitle)
+                            Text(tree.displayTitle(lang: model.lang))
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(palette.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)

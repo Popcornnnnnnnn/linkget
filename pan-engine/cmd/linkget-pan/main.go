@@ -218,6 +218,8 @@ type server struct {
 	out                io.Writer
 	shutdownCh         chan struct{}
 	shutdownOnce       sync.Once
+	ctx                context.Context // ends when the server stops
+	cancel             context.CancelFunc
 	tgMu               sync.Mutex
 	tgSessions         map[string]*activeTGSession
 	baiduQRMu          sync.Mutex
@@ -234,7 +236,10 @@ func newServer(stateDir string, cfg queue.Config, out io.Writer) (*server, error
 		return nil, err
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	s := &server{
+		ctx:                ctx,
+		cancel:             cancel,
 		stateDir:           stateDir,
 		stagingStore:       stStore,
 		downloader:         engine.NewDownloader(nil),
@@ -262,9 +267,16 @@ func (s *server) writeJSONLine(v any) error {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
 	if _, err := s.out.Write(append(raw, '\n')); err != nil {
+		s.stop() // whoever asked is gone
 		return err
 	}
 	return nil
+}
+
+// stop ends running transfers, so they can remove their temporary cloud copies, and then the server.
+func (s *server) stop() {
+	s.cancel()
+	s.shutdownOnce.Do(func() { close(s.shutdownCh) })
 }
 
 func (s *server) onQueueEvent(ev queue.Event) {
@@ -591,7 +603,7 @@ func (s *server) handleRequest(req rpcRequest) rpcResponse {
 		return resp
 
 	case "shutdown":
-		s.shutdownOnce.Do(func() { close(s.shutdownCh) })
+		s.stop()
 		resp.Result = map[string]any{"status": "shutting_down"}
 		return resp
 
@@ -1173,10 +1185,11 @@ func main() {
 	}
 
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	// Without SIGPIPE here, a write after the parent exits would kill the process before any cleanup.
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE)
 	go func() {
 		<-sigCh
-		srv.shutdownOnce.Do(func() { close(srv.shutdownCh) })
+		srv.stop()
 	}()
 
 	serveErr := srv.serve(os.Stdin)

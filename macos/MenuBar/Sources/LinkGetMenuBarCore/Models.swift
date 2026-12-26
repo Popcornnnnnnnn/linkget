@@ -218,6 +218,8 @@ public struct DownloadTaskItem: Identifiable, Equatable, Codable, Sendable {
     public var speedText: String
     public var etaText: String
     public var sizeText: String
+    /// The step the CLI is on while the task runs, such as "Downloading". Not stored.
+    public var phase = ""
     public var outputPath: String?
     public var errorMessage: String?
     public var diagnosisCode: String?
@@ -642,6 +644,22 @@ public struct CloudTreeResult: Equatable, Codable, Sendable {
 
     public var selectableIndices: Set<Int> {
         Set(files.compactMap { $0.isSelectable ? $0.selectIndex : nil })
+    }
+
+    /// Most shares have no title of their own, so they go by the names of their files.
+    public func displayTitle(lang: ResolvedLanguage) -> String {
+        shareTitle.isEmpty ? Self.title(of: files, lang: lang) : shareTitle
+    }
+
+    public func saveTitle(for selection: Set<Int>, lang: ResolvedLanguage) -> String {
+        Self.title(of: files.filter { $0.selectIndex.map(selection.contains) ?? false }, lang: lang)
+    }
+
+    private static func title(of files: [CloudFileEntry], lang: ResolvedLanguage) -> String {
+        let names = files.map(\.name)
+        guard let first = names.first else { return "" }
+        if names.count == 1 { return first }
+        return lang.isChinese ? "\(first) 等 \(names.count) 个文件" : "\(first) and \(names.count - 1) more"
     }
 
     public func visibleFiles(query: String, expanded: Set<String>) -> [CloudFileEntry] {
@@ -1176,21 +1194,24 @@ public struct ProgressUpdate: Equatable, Sendable {
     public let progress: Double?
     public let speedText: String?
     public let etaText: String?
+    public let sizeText: String?
+    public let phase: String?
     public let status: TaskStatus?
-    public let outputPath: String?
 
     public init(
         progress: Double? = nil,
         speedText: String? = nil,
         etaText: String? = nil,
-        status: TaskStatus? = nil,
-        outputPath: String? = nil
+        sizeText: String? = nil,
+        phase: String? = nil,
+        status: TaskStatus? = nil
     ) {
         self.progress = progress
         self.speedText = speedText
         self.etaText = etaText
+        self.sizeText = sizeText
+        self.phase = phase
         self.status = status
-        self.outputPath = outputPath
     }
 }
 
@@ -1428,6 +1449,19 @@ public enum ByteFormatting {
             return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%02d:%02d", m, s)
+    }
+
+    /// What a running task is doing while there are no download numbers to show.
+    public static func activity(_ phase: String, lang: ResolvedLanguage) -> String {
+        let zh = lang.isChinese
+        switch phase {
+        case "Downloading": return zh ? "正在下载…" : "Downloading…"
+        case "Verifying": return zh ? "正在核对文件…" : "Verifying…"
+        case "Saving", "Importing": return zh ? "正在存入…" : "Saving…"
+        case "Preparing": return zh ? "正在准备…" : "Preparing…"
+        case "Preparing audio", "Clipping", "Clipping (frame-accurate)", "Pairing Live Photos": return zh ? "正在处理…" : "Processing…"
+        default: return zh ? "正在读取…" : "Reading…"
+        }
     }
 
     /// "00:09" from the downloader reads as "剩 9 秒".

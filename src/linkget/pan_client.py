@@ -27,6 +27,10 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 
+# The engine gives up a little earlier and says why.
+TRANSFER_TIMEOUT = 24 * 3600 + 60.0
+
+
 class PanEngineError(Exception):
     """Base error for LinkGet Go transfer engine operations."""
 
@@ -1246,7 +1250,7 @@ class PanClient:
         base_url: str = "",
         dir_path: str = "",
         parent_id: str = "",
-        timeout: float | None = 1800.0,
+        timeout: float | None = TRANSFER_TIMEOUT,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "url": url,
@@ -1291,7 +1295,7 @@ class PanClient:
         disable_dht: bool = False,
         metadata_timeout_seconds: int | None = None,
         fetch_metadata_only: bool = False,
-        timeout: float | None = 3600.0,
+        timeout: float | None = TRANSFER_TIMEOUT,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "target": target,
@@ -1445,7 +1449,7 @@ class PanClient:
         api_hash: str = "",
         proxy_url: str = "",
         session_b64: str = "",
-        timeout: float | None = 3600.0,
+        timeout: float | None = TRANSFER_TIMEOUT,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "target": target,
