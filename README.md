@@ -194,7 +194,7 @@ linkget cloud status
 | `linkget qr IMAGE\|--clipboard` | Decode QR codes with Apple Vision and classify links |
 | `linkget search` / `history` / `folders` / `info` | Query and organize the local SQLite FTS5 media library |
 | `linkget batch` / `tasks` / `retry` / `recover` | Concurrent downloads, task inspection, checkpointed retry, and staged recovery |
-| `linkget auth [SITE]` / `linkget logout [SITE\|all]` | Connect/disconnect logins, QR auth (`--qr`), zero-F12 browser login (`--browser-login`), Keychain encryption (`--encrypt-sessions`) |
+| `linkget auth [SITE]` / `linkget logout [SITE\|all]` | Connect/disconnect logins, QR auth (`--qr`), zero-F12 browser login (`--browser-login`), the login already in your Chrome, Edge or Brave (`--use-browser`), Keychain encryption (`--encrypt-sessions`) |
 | `linkget config` / `doctor` / `clean` / `cloud` / `upgrade` | Defaults, local diagnostics, dry-run stage cleanup, Google Drive backup, and self-upgrade |
 
 > Automation / AI agents: pass `--non-interactive --json` (or `--stdout` on `read`), or connect directly over `linkget mcp`. See [Agent Skill](docs/AGENT_SKILL.md).

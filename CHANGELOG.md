@@ -12,6 +12,8 @@
 - Stopping a cloud download, or quitting the app, ends it at once and deletes the temporary copy in your cloud drive.
 - Quark and 123Pan: LinkGet no longer deletes a file unless the service confirmed that it is the temporary copy. A copy without a download link is deleted too.
 - Mega files that take longer than 30 seconds no longer fail.
+- The browser window for signing in to a site opens like any other app. It could stay gray and ignore clicks and typing. You now have ten minutes to sign in instead of three.
+- Sign in with the login your own Chrome, Edge or Brave already has, from the account's menu in the app or with `linkget auth SITE --use-browser`. LinkGet reads only that site's login, after macOS asks you for permission. If the browser is not signed in yet, LinkGet opens the site there and continues once you are.
 
 ## 0.5.3 (2026-12-27)
 

@@ -830,6 +830,26 @@ public enum PlatformAuthKind: String, Codable, Sendable, Equatable {
     case gdriveWizard
 }
 
+/// The user's own browser, whose site logins LinkGet can use. Safari and Firefox are not supported.
+public enum SignInBrowser: String, CaseIterable, Sendable {
+    case chrome, edge, brave
+
+    public var bundleID: String {
+        switch self {
+        case .chrome: return "com.google.Chrome"
+        case .edge: return "com.microsoft.edgemac"
+        case .brave: return "com.brave.Browser"
+        }
+    }
+
+    public var name: String { rawValue.capitalized }
+
+    /// The default browser if it is supported, otherwise the first one installed.
+    public static func preferred(defaultBundleID: String?, isInstalled: (SignInBrowser) -> Bool) -> SignInBrowser? {
+        allCases.first { $0.bundleID.caseInsensitiveCompare(defaultBundleID ?? "") == .orderedSame } ?? allCases.first(where: isInstalled)
+    }
+}
+
 public enum PlatformCategory: String, CaseIterable, Codable, Sendable, Identifiable {
     case content
     case cloudDrive

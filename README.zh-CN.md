@@ -194,7 +194,7 @@ linkget cloud status
 | `linkget qr IMAGE\|--clipboard` | 通过 Apple Vision 识别本地图片或剪贴板中的二维码 |
 | `linkget search` / `history` / `folders` / `info` | 检索与管理本地 SQLite FTS5 媒体库 |
 | `linkget batch` / `tasks` / `retry` / `recover` | 并发批量下载、任务查询、断点续传与已校验暂存恢复 |
-| `linkget auth [SITE]` / `linkget logout [SITE\|all]` | 管理站点登录、扫码登录（`--qr`）、零 F12 浏览器登录（`--browser-login`）与钥匙串加密（`--encrypt-sessions`） |
+| `linkget auth [SITE]` / `linkget logout [SITE\|all]` | 管理站点登录、扫码登录（`--qr`）、零 F12 浏览器登录（`--browser-login`）、直接用 Chrome、Edge、Brave 里已有的登录（`--use-browser`）与钥匙串加密（`--encrypt-sessions`） |
 | `linkget config` / `doctor` / `clean` / `cloud` / `upgrade` | 默认配置、本地体检、只读预览清理、Google Drive 备份与版本升级 |
 
 > 自动化 / AI 智能体调用：可传入 `--non-interactive --json`（或在 `read` 中使用 `--stdout`），或直接接入 `linkget mcp`。详见 [智能体技能说明](docs/AGENT_SKILL.md)。

@@ -10,9 +10,11 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import socket
 import struct
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -300,6 +302,68 @@ class BrowserSession:
         self.close()
 
 
+def _app_bundle(executable: Path) -> Path | None:
+    """The .app that holds a macOS browser executable."""
+    if sys.platform != "darwin":
+        return None
+    return next((parent for parent in executable.parents if parent.suffix == ".app"), None)
+
+
+class _AppProcess:
+    """A browser window opened by macOS, like one opened from the Dock.
+
+    A browser started directly by a background process can be marked frontmost before it is
+    ready to become active. Its window then stays gray and ignores clicks and typing.
+    """
+
+    def __init__(self, bundle: Path, args: Sequence[str]):
+        self._arguments = list(args[1:])
+        self._bundle = bundle
+        # `open -W` runs until the app quits.
+        self._opener = ManagedProcessGroup(
+            ["/usr/bin/open", "-n", "-W", "-a", str(bundle), "--args", *self._arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._opener.start()
+
+    @property
+    def pid(self) -> int | None:
+        """The main browser process, recognized by its app, profile and debugging port."""
+        given = [f" {item} " for item in self._arguments if item.startswith(("--remote-debugging-port=", "--user-data-dir="))]
+        listing = subprocess.run(
+            ["/bin/ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, errors="replace", timeout=2,
+        ).stdout
+        for line in listing.splitlines():
+            number, _, command = line.strip().partition(" ")
+            if (command.lstrip().startswith(f"{self._bundle}/Contents/MacOS/") and " --type=" not in command
+                    and all(item in command + " " for item in given)):
+                return int(number)
+        return None
+
+    def is_running(self) -> bool:
+        return self._opener.is_running()
+
+    def terminate(self, grace_seconds: float = 2.0) -> None:
+        try:
+            # The browser may not have started yet.
+            started_by = time.monotonic() + 3.0
+            while (pid := self.pid) is None and self.is_running() and time.monotonic() < started_by:
+                time.sleep(0.1)
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                if pid is None or not self.is_running():
+                    break
+                os.kill(pid, sig)
+                deadline = time.monotonic() + max(0.0, grace_seconds)
+                while self.is_running() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+        except (ProcessLookupError, subprocess.SubprocessError):
+            pass
+        finally:
+            self._opener.terminate(grace_seconds=grace_seconds)
+
+
 def launch_login_window(
     url: str,
     *,
@@ -330,6 +394,8 @@ def launch_login_window(
     )
     if process_launcher is not None:
         group = process_launcher(args)
+    elif bundle := _app_bundle(candidate.executable):
+        group = _AppProcess(bundle, args)
     else:
         group = ManagedProcessGroup(
             args,
@@ -717,7 +783,7 @@ def wait_for_account(
     check: Callable[[list[BrowserCookie]], str],
     *,
     poll_interval: float = 1.5,
-    timeout: float = 180.0,
+    timeout: float = 600.0,
     recheck_polls: int = 5,
     page_open: Callable[[], bool | None] | None = None,
     sleep: Callable[[float], None] = time.sleep,

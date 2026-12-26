@@ -122,7 +122,7 @@ def default_browser():
         with path.open("rb") as source:
             handlers = plistlib.load(source).get("LSHandlers", [])
         names = {"com.google.chrome": "chrome", "org.mozilla.firefox": "firefox",
-                 "com.microsoft.edgemac": "edge", "com.apple.safari": "safari",
+                 "com.microsoft.edgemac": "edge", "com.brave.browser": "brave", "com.apple.safari": "safari",
                  "com.browseros.browserclaw": "neo"}
         for scheme in ("https", "http"):
             for item in handlers:
@@ -139,6 +139,11 @@ def remember_source(domain, specification):
     sources[domain] = specification
     blocked = [item for item in settings.get("blocked", []) if item != domain]
     set_preferences(sources=sources, blocked=blocked)
+
+
+def forget_source(domain):
+    """Never refresh this site from a browser on its own; that could bring back another account."""
+    set_preferences(sources={**preferences().get("sources", {}), domain: "none"})
 
 
 def connect_browser(tool, browser, profile=None, domains=None):
@@ -464,6 +469,8 @@ def import_auto(tool, domain):
     if not specification:
         return Session("missing", "No browser connected"), None
     browser = specification.split("/", 1)[0]
+    if browser == "none":
+        return Session("missing", "No browser connected"), None
     return import_browser(tool, specification, domain), browser
 
 

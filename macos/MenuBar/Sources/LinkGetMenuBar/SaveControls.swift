@@ -583,6 +583,25 @@ struct NoticeRow: View {
     }
 }
 
+/// What a running sign-in is waiting for.
+struct SignInActivity: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if let banner = model.authActivityBanner {
+            HStack(spacing: 11) {
+                ProgressView().controlSize(.small).frame(width: 20)
+                Text(banner).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if model.browserSignInTask != nil {
+                    Button { model.cancelBrowserSignIn() } label: { Text(model.t(.cancelAction)).modifier(RowCapsule()) }
+                        .shapedButton(Capsule())
+                }
+            }.frame(minHeight: 34)
+        }
+    }
+}
+
 struct Notices: View {
     @ObservedObject var model: AppModel
     var inWindow = false
@@ -601,13 +620,7 @@ struct Notices: View {
                           : model.tr("剪贴板里有\(site)链接", "\(site) link on the clipboard"),
                       button: model.tr("填入", "Paste")) { model.applyPendingClipboardLink() }
         }
-        if let banner = model.authActivityBanner {
-            HStack(spacing: 11) {
-                ProgressView().controlSize(.small).frame(width: 20)
-                Text(banner).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }.frame(minHeight: 30)
-        }
+        SignInActivity(model: model)
     }
 }
 
