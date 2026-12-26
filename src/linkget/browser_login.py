@@ -117,12 +117,10 @@ def read_login(tool, browser, path, domain):
             return Session("unavailable", f"macOS did not allow reading the login from {BROWSERS[browser][1]}")
         if state.state != "valid":
             return state
-        saved = accounts.replace_session(target, domain)
-        if saved.state != "unverified":
-            return saved
         # A later refresh would ask for the Mac password without the user having done anything.
         accounts.forget_source(domain)
-        return state
+        saved = accounts.replace_session(target, domain)
+        return state if saved.state == "unverified" else saved
 
 
 def open_in_browser(browser, url):
@@ -143,9 +141,11 @@ def sign_in(tool, browser, domain, *, on_waiting: Callable[[], None] = lambda: N
             mark = login_mark(path, domain)
             if mark is None or tried.get(name) == mark:
                 continue
-            if reads >= (MAX_READS - 1 if deadline is None else MAX_READS):
+            if reads >= MAX_READS:
                 break
             tried[name] = mark
+            if deadline is None and reads == MAX_READS - 1:
+                continue  # Kept for the new sign-in, which changes the mark.
             reads += 1
             try:
                 state = read_login(tool, browser, path, domain)

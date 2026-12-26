@@ -114,8 +114,14 @@ class BrowserLoginTests(unittest.TestCase):
     def test_a_new_sign_in_is_read_after_several_old_ones_failed(self):
         for name in ("Default", "Profile 1", "Profile 2"):
             self.profile(name, name)
-        self.assertEqual(self.sign_in(["invalid", "invalid", "valid"], lambda count: self.profile("Profile 2", "new")), "valid")
+        self.assertEqual(self.sign_in(["invalid", "invalid", "valid"], lambda count: count == 3 and self.profile("Profile 2", "new")), "valid")
         self.assertEqual((self.reads[2][2], len(self.opened)), ("new", 1))
+
+    def test_nothing_is_saved_if_the_old_browser_cannot_be_forgotten(self):
+        self.profile("Default", "a")
+        with patch.object(accounts, "set_preferences", side_effect=OSError):
+            self.assertEqual(self.sign_in(["valid"]), "unavailable")
+        self.assertFalse(accounts.path_for(SITE).exists())
 
     def test_youtube_is_found_by_any_of_its_login_cookies(self):
         path = self.profile("Default", "a", host=".youtube.com", cookie="__Secure-3PAPISID")

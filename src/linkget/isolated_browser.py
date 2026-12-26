@@ -333,7 +333,7 @@ class _AppProcess:
         """The main browser process, recognized by its app, profile and debugging port."""
         given = [f" {item} " for item in self._arguments if item.startswith(("--remote-debugging-port=", "--user-data-dir="))]
         listing = subprocess.run(
-            ["/bin/ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, errors="replace", timeout=10,
+            ["/bin/ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, errors="replace", timeout=2,
         ).stdout
         for line in listing.splitlines():
             number, _, command = line.strip().partition(" ")
@@ -348,7 +348,7 @@ class _AppProcess:
     def terminate(self, grace_seconds: float = 2.0) -> None:
         try:
             # The browser may not have started yet.
-            started_by = time.monotonic() + 5.0
+            started_by = time.monotonic() + 3.0
             while (pid := self.pid) is None and self.is_running() and time.monotonic() < started_by:
                 time.sleep(0.1)
             for sig in (signal.SIGTERM, signal.SIGKILL):

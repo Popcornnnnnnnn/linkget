@@ -43,6 +43,14 @@ class RefreshTests(unittest.TestCase):
         jar.save(ignore_discard=True)
         return jar, None
 
+    def test_a_site_without_a_remembered_browser_asks_which_one_to_use(self):
+        accounts.forget_source("instagram.com")
+        args = type("Args", (), {"browser": "auto", "profile": None, "json": False})()
+        with patch.object(cli, "choose_browser", return_value=None) as choose, \
+                patch.object(accounts, "export_browser", side_effect=AssertionError), contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(cli.recover_login_interactive(args, "instagram.com", "Connect", proactive=True))
+        choose.assert_called_once()
+
     def test_all_channels_refresh_rejected_snapshots_without_signin_prompts(self):
         for site, domain in accounts.SITES.items():
             with self.subTest(site=site):

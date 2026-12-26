@@ -1463,7 +1463,7 @@ final class AppModel: ObservableObject {
             guard (try? await Task.sleep(nanoseconds: 250_000_000)) != nil else { return }
             guard let window = NSWorkspace.shared.runningApplications.first(where: { app in
                 SignInBrowser.allCases.contains { $0.bundleID == app.bundleIdentifier }
-                    && RunningProcess.arguments(of: app.processIdentifier).contains { $0.hasPrefix("--user-data-dir=") && $0.contains("/browser-profile/") }
+                    && RunningProcess.arguments(of: app.processIdentifier).contains { $0.hasPrefix("--user-data-dir=") && $0.contains("/Application Support/linkget/browser-profile/") }
             }), window.isFinishedLaunching else { continue }
             // Once the user has moved to another app, leave it in front.
             if window.isActive || !NSApp.isActive { return }

@@ -369,7 +369,9 @@ def recover_login_interactive(args, domain, reason, proactive=False):
     browser = args.browser if args.browser != "auto" else settings.get("browser")
     profile = args.profile if args.browser != "auto" else settings.get("profile")
     source = settings.get("sources", {}).get(domain)
-    if args.browser == "auto" and source and source != "none":
+    if args.browser == "auto" and source == "none":
+        browser = profile = None
+    elif args.browser == "auto" and source:
         head, _, saved_profile = source.partition(":")
         browser = head.split("/", 1)[0]
         profile = saved_profile or None
