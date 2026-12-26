@@ -173,6 +173,16 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    func testReadsTheCommandLineOfAProcess() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["5"]
+        try process.run()
+        defer { process.terminate() }
+        XCTAssertEqual(RunningProcess.arguments(of: process.processIdentifier).last, "5")
+        XCTAssertEqual(RunningProcess.arguments(of: -5), [])
+    }
+
     func testEverySiteWithASignInCanBeReachedFromAFailedLink() throws {
         let links = ["https://www.instagram.com/p/a/": "instagram", "https://youtu.be/a": "youtube", "https://mobile.twitter.com/a": "x",
                      "https://xhslink.com/a": "xiaohongshu", "https://v.douyin.com/a": "douyin", "https://t.cn/a": "weibo",
@@ -182,7 +192,12 @@ final class WorkspaceTests: XCTestCase {
         for site in PlatformAccountStatus.defaultCatalog() where site.authKind == .browserSignIn {
             XCTAssertTrue(links.values.contains(site.key), site.key)
             XCTAssertEqual(try CommandBuilder.buildBrowserLoginArguments(platform: site.key), ["auth", site.key, "--browser-login", "--json"])
+            XCTAssertEqual(try CommandBuilder.buildBrowserLoginArguments(platform: site.key, browser: .edge),
+                           ["auth", site.key, "--use-browser", "--browser", "edge", "--json"])
         }
+        XCTAssertEqual(SignInBrowser.preferred(defaultBundleID: "com.brave.browser") { _ in true }, .brave)
+        XCTAssertEqual(SignInBrowser.preferred(defaultBundleID: "com.apple.Safari") { $0 == .edge }, .edge)
+        XCTAssertNil(SignInBrowser.preferred(defaultBundleID: nil) { _ in false })
         let closed = ErrorDiagnoser.diagnose(rawError: "Login required: vidio.com shows this only to its own members. LinkGet cannot sign in to vidio.com.", lang: .en)
         XCTAssertEqual(closed.code, "site_members_only")
         XCTAssertEqual(closed.fixAction, .openOriginal)

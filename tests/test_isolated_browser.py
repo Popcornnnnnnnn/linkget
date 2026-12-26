@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import stat
 import struct
@@ -15,9 +16,10 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import urllib.request
 
+from linkget import isolated_browser
 from linkget.isolated_browser import (
     BrowserCookie,
     BrowserNotFoundError,
@@ -276,6 +278,50 @@ class IsolatedBrowserTests(unittest.TestCase):
         self.assertTrue(needs_refresh(0, now=now))
         self.assertFalse(needs_refresh(now - 1199.0, min_interval_seconds=1200.0, now=now))
         self.assertTrue(needs_refresh(now - 1200.0, min_interval_seconds=1200.0, now=now))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS opens the window")
+    def test_macos_opens_the_window_like_the_dock_and_quits_only_that_browser(self):
+        class Opener:
+            running = True
+
+            def __init__(self, args, **_):
+                self.args = args
+
+            def start(self):
+                pass
+
+            def is_running(self):
+                return self.running
+
+            def terminate(self, grace_seconds=2.0):
+                self.running = False
+
+        app = "/Applications/Google Chrome.app"
+        listing = "\n".join((
+            f"  10 {app}/Contents/MacOS/Google Chrome",
+            f"  11 /usr/bin/open -n -W -a {app} --args --remote-debugging-port=9333",
+            f"   9 {app}/Contents/MacOS/Google Chrome --user-data-dir=/other --remote-debugging-port=9333 https://x.com/",
+            f"  12 {app}/Contents/MacOS/Google Chrome --user-data-dir=PROFILE --remote-debugging-port=9333 https://x.com/",
+            f"  13 {app}/Contents/Helper --type=renderer --remote-debugging-port=9333",
+            f"  14 {app}/Contents/MacOS/Google Chrome --remote-debugging-port=93331",
+        ))
+        killed = []
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(isolated_browser, "ManagedProcessGroup", Opener), \
+                patch.object(isolated_browser.subprocess, "run") as listed, \
+                patch.object(isolated_browser.os, "kill", side_effect=lambda pid, sig: killed.append((pid, sig))):
+            session = launch_login_window(
+                "https://x.com/", browser="chrome", profile_base_dir=Path(tmp) / "profiles",
+                executable=f"{app}/Contents/MacOS/Google Chrome", cdp_port=9333,
+            )
+            listed.return_value = Mock(stdout=listing.replace("PROFILE", str(session.profile_dir)))
+            opener = session._process_group._opener
+            self.assertEqual(opener.args[:6], ["/usr/bin/open", "-n", "-W", "-a", app, "--args"])
+            self.assertEqual(opener.args[6:], list(session.launch_args[1:]))
+            self.assertEqual(session.pid, 12)
+            session.close(grace_seconds=0)
+        self.assertEqual(killed, [(12, signal.SIGTERM), (12, signal.SIGKILL)])
+        self.assertFalse(session.is_running())
 
     def test_wait_for_account_rechecks_and_stops_when_the_window_is_closed(self):
         class Session:

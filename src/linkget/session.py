@@ -64,10 +64,15 @@ AUTH_COOKIE = {"instagram.com": "sessionid", "x.com": "auth_token", "bilibili.co
                "lofter.com": "NTES_LF_SI", "pixiv.net": "PHPSESSID", "pinterest.com": "_pinterest_sess"}
 
 
-def login_cookies(jar, domain):
+def login_cookie_names(domain):
     names = {AUTH_COOKIE[domain]}
     if domain == "youtube.com":
         names.update({"__Secure-1PAPISID", "__Secure-3PAPISID"})
+    return names
+
+
+def login_cookies(jar, domain):
+    names = login_cookie_names(domain)
     return [cookie for cookie in jar if cookie.name in names and cookie.value
             and (cookie.domain.lstrip(".") == domain or cookie.domain.endswith("." + domain))]
 
