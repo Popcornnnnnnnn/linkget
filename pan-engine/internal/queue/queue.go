@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -76,6 +77,19 @@ type Task struct {
 	CreatedAt     time.Time            `json:"created_at"`
 	UpdatedAt     time.Time            `json:"updated_at"`
 	CompletedAt   *time.Time           `json:"completed_at,omitempty"`
+}
+
+// carriesLogin reports whether an older version stored this cloud download with the account's cookies.
+func (t *Task) carriesLogin() bool {
+	if t.Provider != "baidu" && t.Provider != "quark" && t.Provider != "pan123" {
+		return false
+	}
+	for k := range t.Headers {
+		if strings.EqualFold(k, "Cookie") || strings.EqualFold(k, "Authorization") {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *Task) clone() *Task {
@@ -145,7 +159,7 @@ type persistedQueue struct {
 // Manager coordinates the persistent task queue and bounded worker execution.
 type Manager struct {
 	mu            sync.Mutex
-	storePath     string
+	storePath     string // empty: in memory only
 	config        Config
 	globalLimiter *engine.Limiter
 	runner        TaskRunner
@@ -164,12 +178,9 @@ type Manager struct {
 	loopDone   chan struct{}
 }
 
-// NewManager opens (or initializes) a persistent queue at storePath.
+// NewManager opens (or initializes) a persistent queue at storePath, or one in memory if storePath is empty.
 // If runner is nil, the default multi-connection HTTP engine.Downloader is used.
 func NewManager(storePath string, cfg Config, runner TaskRunner, onEvent func(Event)) (*Manager, error) {
-	if strings.TrimSpace(storePath) == "" {
-		return nil, errors.New("queue: storePath is required")
-	}
 	if cfg.MaxConcurrent <= 0 {
 		cfg.MaxConcurrent = DefaultConfig().MaxConcurrent
 	}
@@ -226,7 +237,32 @@ func NewManager(storePath string, cfg Config, runner TaskRunner, onEvent func(Ev
 	return m, nil
 }
 
+// DropStoredLogins removes cloud downloads that older versions stored with account cookies. Their links
+// have expired. It leaves a file without such tasks alone, because other processes share it.
+func DropStoredLogins(storePath string) error {
+	raw, err := os.ReadFile(storePath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("queue: read store: %w", err)
+	}
+	var pq persistedQueue
+	if json.Unmarshal(raw, &pq) != nil {
+		return nil // whoever opens the queue reports it
+	}
+	kept := slices.DeleteFunc(slices.Clone(pq.Tasks), func(t *Task) bool { return t != nil && t.carriesLogin() })
+	if len(kept) == len(pq.Tasks) {
+		return nil
+	}
+	pq.Tasks = kept
+	return pq.write(storePath)
+}
+
 func (m *Manager) loadOrInit() error {
+	if m.storePath == "" {
+		return nil
+	}
 	raw, err := os.ReadFile(m.storePath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -260,8 +296,8 @@ func (m *Manager) loadOrInit() error {
 }
 
 func (m *Manager) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(m.storePath), 0o700); err != nil {
-		return fmt.Errorf("queue: mkdir: %w", err)
+	if m.storePath == "" {
+		return nil
 	}
 	tasks := make([]*Task, 0, len(m.order))
 	for _, id := range m.order {
@@ -274,11 +310,18 @@ func (m *Manager) saveLocked() error {
 		Config:  m.config,
 		Tasks:   tasks,
 	}
+	return pq.write(m.storePath)
+}
+
+func (pq persistedQueue) write(storePath string) error {
+	if err := os.MkdirAll(filepath.Dir(storePath), 0o700); err != nil {
+		return fmt.Errorf("queue: mkdir: %w", err)
+	}
 	raw, err := json.MarshalIndent(pq, "", "  ")
 	if err != nil {
 		return fmt.Errorf("queue: marshal: %w", err)
 	}
-	tmp := fmt.Sprintf("%s.tmp.%d.%d", m.storePath, os.Getpid(), time.Now().UnixNano())
+	tmp := fmt.Sprintf("%s.tmp.%d.%d", storePath, os.Getpid(), time.Now().UnixNano())
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("queue: create temp: %w", err)
@@ -297,7 +340,7 @@ func (m *Manager) saveLocked() error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("queue: close temp: %w", err)
 	}
-	if err := os.Rename(tmp, m.storePath); err != nil {
+	if err := os.Rename(tmp, storePath); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("queue: rename: %w", err)
 	}

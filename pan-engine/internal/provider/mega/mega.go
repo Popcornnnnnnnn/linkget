@@ -4,6 +4,7 @@ package mega
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -596,7 +597,8 @@ func (c *Client) SearchFolder(ctx context.Context, ref ShareRef, keyword string)
 
 // DownloadAndDecrypt downloads an encrypted Mega file stream and runs engine.VerifyFile
 // with `mega-aes-ctr-mac` for streaming AES-128-CTR decryption and CBC-MAC authentication.
-func (c *Client) DownloadAndDecrypt(ctx context.Context, item NodeItem, dstPath string) (engine.ChecksumResult, error) {
+// onProgress, if set, receives the bytes written so far.
+func (c *Client) DownloadAndDecrypt(ctx context.Context, item NodeItem, dstPath string, onProgress func(int64)) (engine.ChecksumResult, error) {
 	if item.IsDir || strings.TrimSpace(item.DownloadURL) == "" || strings.TrimSpace(item.PackedKey) == "" {
 		return engine.ChecksumResult{}, fmt.Errorf("%w: item missing download URL or decryption key", ErrInvalidShareURL)
 	}
@@ -604,13 +606,20 @@ func (c *Client) DownloadAndDecrypt(ctx context.Context, item NodeItem, dstPath 
 		return engine.ChecksumResult{}, err
 	}
 
+	// The client's time limit covers the whole body, so a large file needs one for silence instead.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stalled := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
+	defer stalled.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.DownloadURL, nil)
 	if err != nil {
 		return engine.ChecksumResult{}, err
 	}
-	resp, err := c.HTTPClient.Do(req)
+	transfer := *c.HTTPClient
+	transfer.Timeout = 0
+	resp, err := transfer.Do(req)
 	if err != nil {
-		return engine.ChecksumResult{}, fmt.Errorf("mega: download failed: %w", err)
+		return engine.ChecksumResult{}, fmt.Errorf("mega: download failed: %w", cmp.Or(context.Cause(ctx), err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -624,9 +633,9 @@ func (c *Client) DownloadAndDecrypt(ctx context.Context, item NodeItem, dstPath 
 	encTmpPath := encTmp.Name()
 	defer os.Remove(encTmpPath)
 
-	if _, err := io.Copy(encTmp, resp.Body); err != nil {
+	if _, err := io.Copy(encTmp, &progressReader{r: resp.Body, report: onProgress, stalled: stalled}); err != nil {
 		_ = encTmp.Close()
-		return engine.ChecksumResult{}, err
+		return engine.ChecksumResult{}, fmt.Errorf("mega: download failed: %w", cmp.Or(context.Cause(ctx), err))
 	}
 	if err := encTmp.Close(); err != nil {
 		return engine.ChecksumResult{}, err
@@ -638,4 +647,30 @@ func (c *Client) DownloadAndDecrypt(ctx context.Context, item NodeItem, dstPath 
 		DecryptOutputPath: dstPath,
 	}
 	return engine.VerifyFile(encTmpPath, spec)
+}
+
+const stallTimeout = time.Minute
+
+var errStalled = errors.New("Mega sent nothing for a minute")
+
+// progressReader reports the running byte count at most five times a second.
+type progressReader struct {
+	r       io.Reader
+	n       int64
+	last    time.Time
+	report  func(int64)
+	stalled *time.Timer
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.stalled.Reset(stallTimeout)
+	}
+	p.n += int64(n)
+	if p.report != nil && time.Since(p.last) >= 200*time.Millisecond {
+		p.last = time.Now()
+		p.report(p.n)
+	}
+	return n, err
 }

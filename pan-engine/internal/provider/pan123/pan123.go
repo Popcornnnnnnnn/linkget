@@ -583,6 +583,35 @@ func (p *Provider) ResolveDownload(ctx context.Context, sess ShareSession, item 
 		return DownloadSpec{}, err
 	}
 
+	downloadURL, err := p.stagedURL(ctx, staged, item)
+	if err != nil {
+		cctx, done := staging.CleanupContext()
+		defer done()
+		if cerr := p.CleanupStaged(cctx, staged.Receipt, taskID); cerr != nil {
+			return DownloadSpec{}, fmt.Errorf("123pan: no download link for the temporary copy, which is still at %s: %w", staged.RemotePath, err)
+		}
+		return DownloadSpec{}, fmt.Errorf("123pan: no download link for the temporary copy: %w", err)
+	}
+
+	rcpt := staged.Receipt
+	headers := map[string]string{"User-Agent": p.userAgent}
+	if tok := p.currentToken(); tok != "" {
+		headers["Authorization"] = "Bearer " + tok
+	}
+	return DownloadSpec{
+		URL:               downloadURL,
+		Headers:           headers,
+		Filename:          item.Name,
+		Size:              item.Size,
+		ChecksumType:      engine.AlgoMD5,
+		Checksum:          item.MD5,
+		UsedStaging:       true,
+		UsedSharerTraffic: false,
+		Receipt:           &rcpt,
+	}, nil
+}
+
+func (p *Provider) stagedURL(ctx context.Context, staged StageResult, item ShareItem) (string, error) {
 	endpoint := fmt.Sprintf("%s/b/api/file/download_info", p.baseURL)
 	reqBody := map[string]any{
 		"fileId":    staged.RemoteID,
@@ -598,28 +627,12 @@ func (p *Provider) ResolveDownload(ctx context.Context, sess ShareSession, item 
 		} `json:"data"`
 	}
 	if err := p.doJSON(ctx, http.MethodPost, endpoint, reqBody, &resp); err != nil {
-		return DownloadSpec{}, err
+		return "", err
 	}
 	if resp.Code != 0 || strings.TrimSpace(resp.Data.DownloadURL) == "" {
-		return DownloadSpec{}, fmt.Errorf("123pan: staged download URL resolution failed (code=%d): %s", resp.Code, RedactSecrets(resp.Message))
+		return "", fmt.Errorf("123pan: staged download URL resolution failed (code=%d): %s", resp.Code, RedactSecrets(resp.Message))
 	}
-
-	rcpt := staged.Receipt
-	headers := map[string]string{"User-Agent": p.userAgent}
-	if tok := p.currentToken(); tok != "" {
-		headers["Authorization"] = "Bearer " + tok
-	}
-	return DownloadSpec{
-		URL:               resp.Data.DownloadURL,
-		Headers:           headers,
-		Filename:          item.Name,
-		Size:              item.Size,
-		ChecksumType:      engine.AlgoMD5,
-		Checksum:          item.MD5,
-		UsedStaging:       true,
-		UsedSharerTraffic: false,
-		Receipt:           &rcpt,
-	}, nil
+	return resp.Data.DownloadURL, nil
 }
 
 // StageTransfer copies a shared file into /.linkget-staging/<taskID>/ and issues an
@@ -641,6 +654,11 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 	targetDir := path.Clean(prefix + sanitizeTaskSegment(taskID))
 	targetPath := path.Clean(targetDir + "/" + sanitizeRemoteFilename(item.Name))
 
+	ctx, cancel, err := staging.CopyContext(ctx)
+	if err != nil {
+		return StageResult{}, err
+	}
+	defer cancel()
 	endpoint := fmt.Sprintf("%s/b/api/file/copy", p.baseURL)
 	reqBody := map[string]any{
 		"shareKey":   sess.ShareKey,
@@ -670,11 +688,13 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 		return StageResult{}, fmt.Errorf("123pan: stage copy failed (code=%d): %s", resp.Code, RedactSecrets(resp.Message))
 	}
 
-	remoteID := strconv.FormatInt(item.FileID, 10)
+	// Deletion goes by this ID, so it must be the one 123Pan gave the copy.
+	remoteID := strings.TrimSpace(resp.Data.RemoteID)
 	if resp.Data.FileID > 0 {
 		remoteID = strconv.FormatInt(resp.Data.FileID, 10)
-	} else if resp.Data.RemoteID != "" {
-		remoteID = resp.Data.RemoteID
+	}
+	if remoteID == "" {
+		return StageResult{}, fmt.Errorf("123pan: 123Pan did not say which file is the temporary copy, so it stays in %s", targetDir)
 	}
 	remotePath := targetPath
 	if resp.Data.RemotePath != "" {
@@ -687,6 +707,8 @@ func (p *Provider) StageTransfer(ctx context.Context, sess ShareSession, item Sh
 		TaskID:     taskID,
 		RemoteID:   remoteID,
 		RemotePath: remotePath,
+		SourceID:   strconv.FormatInt(item.FileID, 10),
+		TaskDir:    targetDir,
 	})
 	if err != nil {
 		return StageResult{}, fmt.Errorf("123pan: staged copy at %s kept for safety (receipt error): %w", remotePath, err)

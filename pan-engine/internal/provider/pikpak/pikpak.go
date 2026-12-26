@@ -558,7 +558,12 @@ func (c *Client) StageTransfer(
 		DownloadURL string `json:"download_url"`
 		GCID        string `json:"gcid"`
 	}
-	err := c.doJSON(ctx, http.MethodPost, base+"/drive/v1/share/restore", map[string]any{
+	copyCtx, cancel, err := staging.CopyContext(ctx)
+	if err != nil {
+		return StagedTransfer{}, err
+	}
+	defer cancel()
+	err = c.doJSON(copyCtx, http.MethodPost, base+"/drive/v1/share/restore", map[string]any{
 		"share_id":        shareID,
 		"pass_code_token": passCode,
 		"file_ids":        []string{item.ID},
@@ -567,8 +572,8 @@ func (c *Client) StageTransfer(
 	if err != nil {
 		return StagedTransfer{}, err
 	}
-	if resp.RemoteID == "" || resp.DownloadURL == "" {
-		return StagedTransfer{}, fmt.Errorf("%w: incomplete restore response", ErrAPIError)
+	if resp.RemoteID == "" {
+		return StagedTransfer{}, fmt.Errorf("%w: PikPak did not say which file is the temporary copy, so it stays in %s", ErrAPIError, path.Dir(remotePath))
 	}
 
 	receipt, err := store.Issue(staging.IssueRequest{
@@ -577,9 +582,16 @@ func (c *Client) StageTransfer(
 		TaskID:     taskID,
 		RemoteID:   resp.RemoteID,
 		RemotePath: remotePath,
+		SourceID:   item.ID,
 	})
 	if err != nil {
 		return StagedTransfer{}, err
+	}
+	if resp.DownloadURL == "" {
+		cctx, done := staging.CleanupContext()
+		defer done()
+		_, _ = c.CleanupStagedTransfer(cctx, receipt, accountID, taskID, store)
+		return StagedTransfer{}, fmt.Errorf("%w: incomplete restore response", ErrAPIError)
 	}
 
 	gcid := strings.ToLower(strings.TrimSpace(resp.GCID))

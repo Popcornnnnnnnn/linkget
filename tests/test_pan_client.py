@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import os
 from pathlib import Path
@@ -15,7 +17,9 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
+from linkget import progress
 from linkget.pan_client import (
     DetectedLink,
     PAN_ENGINE_BUILD_TAGS,
@@ -111,6 +115,48 @@ class TestPurePythonFallbackDetector(unittest.TestCase):
             decode_thunder_uri("thunder://" + base64.b64encode(b"missing-envelope").decode())
         with self.assertRaises(PanBinaryNotFoundError):
             locate_pan_binary("/nonexistent/path/to/linkget-pan")
+
+
+class TestTransferProgress(unittest.TestCase):
+    def events(self, *rows: dict) -> list[dict]:
+        """Progress lines for engine events one second apart."""
+        out = io.StringIO()
+        clock = iter(range(100))
+        with patch.dict(os.environ, {"LINKGET_PROGRESS": "1"}), contextlib.redirect_stderr(out), \
+                patch.object(progress.time, "monotonic", lambda: next(clock)):
+            transfer = progress.Transfer("baidu")
+            for row in rows:
+                transfer(PanEvent.from_dict({"type": "task_progress", "task": row}))
+        return [json.loads(line.removeprefix("linkget-progress ")) for line in out.getvalue().splitlines()]
+
+    def test_reports_percent_speed_and_time_left_across_the_chosen_files(self) -> None:
+        place = {"file": 1, "files": 2, "bytes_before": 1000, "bytes_total": 3000}
+        first, _, moving, stalled, *_, done = self.events(
+            {"downloaded": 0, "total": 2000, "metadata": place},
+            {"downloaded": 500, "total": 2000, "metadata": place},
+            *[{"downloaded": 500, "total": 2000, "metadata": place}] * 8,
+            {"downloaded": 2000, "total": 2000, "metadata": place},
+        )
+        self.assertEqual((first["phase"], first["percent"]), ("Preparing", None))
+        self.assertEqual((moving["bytes"], moving["size"], moving["percent"]), (1500, 3000, 50))
+        self.assertEqual((moving["speed"], moving["eta"]), (500, 3))
+        self.assertEqual((moving["done"], moving["total"]), (1, 2))
+        self.assertEqual((stalled["speed"], stalled["eta"]), (250, 6))
+        self.assertEqual((done["phase"], done["percent"], done["eta"]), ("Verifying", 99, None))
+
+    def test_bytes_from_an_earlier_run_are_not_speed(self) -> None:
+        *_, resumed, moving = self.events(
+            {"downloaded": 0, "total": 0, "metadata": {"file": 0, "files": 2}},
+            {"downloaded": 5000, "total": 0, "metadata": {"file": 1, "files": 2}},
+            {"downloaded": 5100, "total": 0, "metadata": {"file": 1, "files": 2}},
+        )
+        self.assertEqual((resumed["speed"], moving["speed"]), (0, 100))
+
+    def test_unknown_sizes_leave_percent_and_time_out(self) -> None:
+        _, last = self.events({"downloaded": 700, "total": 0})
+        self.assertEqual((last["bytes"], last["percent"], last["eta"]), (700, None, None))
+        _, last = self.events({"downloaded": 700, "total": 900, "metadata": {"files": 3, "bytes_total": 0}})
+        self.assertIsNone(last["percent"])
 
 
 class TestMockJSONRPCSubprocessClient(unittest.TestCase):

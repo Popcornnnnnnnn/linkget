@@ -101,13 +101,19 @@ enum ScreenCaptureRunner {
             batchModel.state.enqueueTask(id: id, url: "https://www.bilibili.com/video/\(id)")
             _ = batchModel.state.startQueuedTasks()
             if progress > 0 {
-                batchModel.state.applyProgress(taskID: id, update: ProgressUpdate(progress: progress, speedText: "6.2 MB/s", etaText: "00:12"))
+                batchModel.state.applyProgress(taskID: id, update: ProgressUpdate(progress: progress, speedText: "6.2 MB/s", etaText: "12"))
             }
         }
+        batchModel.state.enqueueTask(id: "pan", url: "https://pan.baidu.com/s/1LinearDemo", title: config.lang.isChinese ? "课程录像 01.mp4" : "Lecture 01.mp4")
+        batchModel.state.failTask(taskID: "pan", error: "baidu: Baidu refused to copy the shared file to your drive (code 111) 当前还有未完成的任务，需完成后才能操作")
         batchModel.urlInput = "https://b23.tv/CraftLab https://v.douyin.com/iRNBho6/ https://youtu.be/LocalCraft2 https://pan.baidu.com/s/1LinearDemo"
         save("03-popover-batch.png", width: 360, view: PopoverView(model: batchModel, forcedPalette: primaryPalette))
         batchModel.workspaceSection = .inbox
         saveWorkspace("04-workspace-batch.png", model: batchModel)
+        if let refused = batchModel.state.tasks.first(where: { $0.id == "pan" }) {
+            batchModel.explainFailure(of: refused, card: ErrorDiagnoser.card(for: refused, lang: config.lang))
+            saveWorkspace("04-workspace-failure.png", model: batchModel)
+        }
 
         // 04. Workspace Inbox (driven by real inspect + list CLI JSON fixtures)
         let inboxModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)

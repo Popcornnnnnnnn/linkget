@@ -618,3 +618,52 @@ func TestBaiduQRSignInKeepsOneVisitorThroughout(t *testing.T) {
 		t.Fatal("visitor cookie must not be stored with the credentials")
 	}
 }
+
+func TestBaiduTransferRefusalKeepsBaidusReason(t *testing.T) {
+	var reply map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/share/transfer" {
+			_ = json.NewEncoder(w).Encode(reply)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"errno": 0})
+	}))
+	defer srv.Close()
+	store, err := staging.NewStore(filepath.Join(t.TempDir(), "staging.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client(), BDUSS: "b", AccountID: "a", StagingStore: store})
+	transfer := func(r map[string]any) error {
+		reply = r
+		_, err := p.StageTransfer(context.Background(), ShareSession{ShareID: 1, UK: 2}, ShareItem{FSID: 3, Name: "a.mp4"}, "task")
+		return err
+	}
+	for _, r := range []map[string]any{
+		{"errno": -10},
+		{"errno": 20},
+		{"errno": 12, "info": []map[string]any{{"errno": -10}}},
+		{"errno": 0, "info": []map[string]any{{"errno": -10}}},
+	} {
+		if err := transfer(r); !errors.Is(err, ErrDriveFull) {
+			t.Fatalf("%v: expected ErrDriveFull, got %v", r, err)
+		}
+	}
+	err = transfer(map[string]any{"errno": 111, "show_msg": "当前还有未完成的任务"})
+	if err == nil || !strings.Contains(err.Error(), "(code 111) 当前还有未完成的任务") {
+		t.Fatalf("Baidu's own message was lost: %v", err)
+	}
+	if err := transfer(map[string]any{"errno": 0, "info": []map[string]any{{"errno": 0}}}); err != nil {
+		t.Fatalf("an accepted transfer failed: %v", err)
+	}
+	// The copy is deleted by its path, so a path outside this task's folder must never get a receipt.
+	err = transfer(map[string]any{"errno": 0, "extra": map[string]any{"list": []map[string]any{{"to": "/.linkget-staging/other/a.mp4", "to_fs_id": 9}}}})
+	if !errors.Is(err, staging.ErrUnverifiedOwner) {
+		t.Fatalf("a foreign path was accepted: %v", err)
+	}
+	for _, s := range []string{"bdstoken=abc123 x", "https://pan.baidu.com/share/transfer?bdstoken=abc123", `{"bdstoken":"abc123"}`, "randsk=abc123"} {
+		if got := RedactSecrets(s); strings.Contains(got, "abc123") {
+			t.Fatalf("secret left in %q", got)
+		}
+	}
+}

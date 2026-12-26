@@ -1269,7 +1269,7 @@ final class AppModel: ObservableObject {
             )
             let queued = runDedicatedTransfer(
                 url: shareURL,
-                title: "\(tree.shareTitle) (\(validSelection.count))",
+                title: tree.saveTitle(for: validSelection, lang: lang),
                 site: tree.provider,
                 arguments: args,
                 destinationLabel: folder.isEmpty ? "~/Downloads" : (folder as NSString).lastPathComponent,

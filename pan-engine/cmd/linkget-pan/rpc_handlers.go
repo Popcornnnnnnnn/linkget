@@ -24,6 +24,7 @@ import (
 	"linkget-pan/internal/provider/torrent"
 	"linkget-pan/internal/queue"
 	"linkget-pan/internal/share"
+	"linkget-pan/internal/staging"
 )
 
 type activeTGSession struct {
@@ -132,11 +133,57 @@ func selectFileIndices(total int, selected []int) ([]int, error) {
 	return out, nil
 }
 
+// transferTimeout only bounds a transfer that never ends. The engine itself drops stalled
+// connections, and a large file from a throttled free account can take many hours.
+const transferTimeout = 24 * time.Hour
+
+// batchProgress places one file within all the files a command downloads.
+type batchProgress struct {
+	sizes []int64
+	file  int
+}
+
+func newBatch(indices []int, size func(int) int64) *batchProgress {
+	b := &batchProgress{file: -1}
+	for _, idx := range indices {
+		b.sizes = append(b.sizes, size(idx))
+	}
+	return b
+}
+
+// metadata describes the current file for progress events. bytes_total is 0 if a size is unknown.
+func (b *batchProgress) metadata() map[string]any {
+	if b == nil {
+		return nil
+	}
+	var before, total int64
+	known := true
+	for i, n := range b.sizes {
+		known = known && n > 0
+		total += n
+		if i < b.file {
+			before += n
+		}
+	}
+	if !known {
+		before, total = 0, 0
+	}
+	return map[string]any{"file": b.file, "files": len(b.sizes), "bytes_before": before, "bytes_total": total}
+}
+
+func (s *server) emitProgress(kind string, t queue.Task) {
+	t.State = queue.StateRunning
+	if t.Percent == 0 && t.Total > 0 {
+		t.Percent = float64(t.Downloaded) * 100 / float64(t.Total)
+	}
+	s.onQueueEvent(queue.Event{Type: kind, TaskID: t.ID, State: t.State, Task: &t, Timestamp: time.Now().UTC()})
+}
+
 func (s *server) waitForQueueTask(ctx context.Context, taskID string) (*queue.Task, error) {
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		t, ok := s.queueMgr.Get(taskID)
+		t, ok := s.downloads.Get(taskID)
 		if !ok {
 			return nil, queue.ErrTaskNotFound
 		}
@@ -153,7 +200,7 @@ func (s *server) waitForQueueTask(ctx context.Context, taskID string) (*queue.Ta
 		}
 		select {
 		case <-ctx.Done():
-			_, _ = s.queueMgr.Cancel(taskID)
+			_, _ = s.downloads.Cancel(taskID)
 			return t, ctx.Err()
 		case <-ticker.C:
 		}
@@ -902,7 +949,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 		det.Passcode = p.Passcode
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(s.ctx, transferTimeout)
 	defer cancel()
 
 	type dlEntry struct {
@@ -917,8 +964,9 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 		QuotaWarning string `json:"quota_warning,omitempty"`
 	}
 
+	var batch *batchProgress
 	enqueueAndWait := func(provider, fileURL, destPath, filename string, headers map[string]string, checksum *engine.ChecksumSpec) (*queue.Task, error) {
-		task, err := s.queueMgr.Add(queue.AddTaskRequest{
+		task, err := s.downloads.Add(queue.AddTaskRequest{
 			URL:         fileURL,
 			Provider:    provider,
 			DestPath:    destPath,
@@ -927,6 +975,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			Checksum:    checksum,
 			Connections: p.Connections,
 			SpeedLimit:  p.SpeedLimit,
+			Metadata:    batch.metadata(),
 		})
 		if err != nil {
 			return nil, err
@@ -996,8 +1045,10 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			resp.Error = &rpcError{Code: errCodeInvalidParams, Message: err.Error()}
 			return resp
 		}
+		batch = newBatch(indices, func(i int) int64 { return files[i].Size })
 		results := make([]dlEntry, 0, len(indices))
 		for _, idx := range indices {
+			batch.file++
 			item := files[idx]
 			if ref.Kind == "folder" && item.DownloadURL == "" {
 				resolved, err := client.ResolveFolderFileDownload(ctx, ref.ID, item)
@@ -1009,7 +1060,11 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			}
 			fn := sanitizeLocalName(item.Name, item.ID)
 			dst := filepath.Join(destDir, fn)
-			if _, err := client.DownloadAndDecrypt(ctx, item, dst); err != nil {
+			report := func(done int64) {
+				s.emitProgress("task_progress", queue.Task{ID: item.ID, Provider: "mega", Filename: fn, DestPath: dst,
+					Downloaded: done, Total: item.Size, Metadata: batch.metadata()})
+			}
+			if _, err := client.DownloadAndDecrypt(ctx, item, dst, report); err != nil {
 				resp.Error = &rpcError{Code: errCodeInternal, Message: err.Error()}
 				return resp
 			}
@@ -1080,6 +1135,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			resp.Error = &rpcError{Code: errCodeInvalidParams, Message: err.Error()}
 			return resp
 		}
+		batch = newBatch(indices, func(i int) int64 { return files[i].Size })
 		results := make([]dlEntry, 0, len(indices))
 		effectiveConns := p.Connections
 		if effectiveConns <= 0 && !isSVIP {
@@ -1088,6 +1144,7 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			effectiveConns = 2
 		}
 		for _, idx := range indices {
+			batch.file++
 			item := files[idx]
 			taskKey := newSessionToken("bd")
 			spec, err := prov.ResolveDirectDownload(ctx, sess, item, isSVIP)
@@ -1098,6 +1155,11 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 					return resp
 				}
 				spec, err = prov.DownloadStaged(ctx, staged, item)
+				if err != nil {
+					cctx, done := staging.CleanupContext()
+					_ = prov.CleanupStaged(cctx, staged.Receipt, taskKey)
+					done()
+				}
 			}
 			if err != nil {
 				resp.Error = mapProviderErr("baidu", err)
@@ -1115,9 +1177,11 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			p.Connections = origConns
 			cleaned := false
 			if spec.UsedStaging && spec.Receipt != nil {
-				if cerr := prov.CleanupStaged(ctx, *spec.Receipt, taskKey); cerr == nil {
+				cctx, done := staging.CleanupContext()
+				if cerr := prov.CleanupStaged(cctx, *spec.Receipt, taskKey); cerr == nil {
 					cleaned = true
 				}
+				done()
 			}
 			if derr != nil {
 				resp.Error = &rpcError{Code: errCodeInternal, Message: derr.Error()}
@@ -1179,8 +1243,10 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			resp.Error = &rpcError{Code: errCodeInvalidParams, Message: err.Error()}
 			return resp
 		}
+		batch = newBatch(indices, func(i int) int64 { return files[i].Size })
 		results := make([]dlEntry, 0, len(indices))
 		for _, idx := range indices {
+			batch.file++
 			item := files[idx]
 			taskKey := newSessionToken("qk")
 			spec, err := prov.ResolveDownload(ctx, sess, item, taskKey)
@@ -1197,9 +1263,11 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			doneTask, derr := enqueueAndWait("quark", spec.URL, dst, fn, spec.Headers, ck)
 			cleaned := false
 			if spec.UsedStaging && spec.Receipt != nil {
-				if cerr := prov.CleanupStaged(ctx, *spec.Receipt, taskKey); cerr == nil {
+				cctx, done := staging.CleanupContext()
+				if cerr := prov.CleanupStaged(cctx, *spec.Receipt, taskKey); cerr == nil {
 					cleaned = true
 				}
+				done()
 			}
 			if derr != nil {
 				resp.Error = &rpcError{Code: errCodeInternal, Message: derr.Error()}
@@ -1257,8 +1325,10 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			resp.Error = &rpcError{Code: errCodeInvalidParams, Message: err.Error()}
 			return resp
 		}
+		batch = newBatch(indices, func(i int) int64 { return files[i].Size })
 		results := make([]dlEntry, 0, len(indices))
 		for _, idx := range indices {
+			batch.file++
 			item := files[idx]
 			taskKey := newSessionToken("p123")
 			spec, err := prov.ResolveDownload(ctx, sess, item, taskKey)
@@ -1275,9 +1345,11 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			doneTask, derr := enqueueAndWait("pan123", spec.URL, dst, fn, spec.Headers, ck)
 			cleaned := false
 			if spec.UsedStaging && spec.Receipt != nil {
-				if cerr := prov.CleanupStaged(ctx, *spec.Receipt, taskKey); cerr == nil {
+				cctx, done := staging.CleanupContext()
+				if cerr := prov.CleanupStaged(cctx, *spec.Receipt, taskKey); cerr == nil {
 					cleaned = true
 				}
+				done()
 			}
 			if derr != nil {
 				resp.Error = &rpcError{Code: errCodeInternal, Message: derr.Error()}
@@ -1344,8 +1416,10 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 			resp.Error = &rpcError{Code: errCodeInvalidParams, Message: err.Error()}
 			return resp
 		}
+		batch = newBatch(indices, func(i int) int64 { return files[i].Size })
 		results := make([]dlEntry, 0, len(indices))
 		for _, idx := range indices {
+			batch.file++
 			item := files[idx]
 			taskKey := newSessionToken("pp")
 			dlURL := item.DirectURL
@@ -1382,10 +1456,12 @@ func (s *server) handlePanDownload(req rpcRequest) rpcResponse {
 				if acctID == "" {
 					acctID = "pikpak-default"
 				}
-				if warn, cerr := client.CleanupStagedTransfer(ctx, staged.Receipt, acctID, taskKey, s.stagingStore); cerr == nil {
+				cctx, done := staging.CleanupContext()
+				if warn, cerr := client.CleanupStagedTransfer(cctx, staged.Receipt, acctID, taskKey, s.stagingStore); cerr == nil {
 					cleaned = true
 					quotaWarn = warn
 				}
+				done()
 			}
 			if derr != nil {
 				resp.Error = &rpcError{Code: errCodeInternal, Message: derr.Error()}
@@ -1477,7 +1553,7 @@ func (s *server) handleBTDownload(req rpcRequest) rpcResponse {
 		MetadataTimeout: metaTimeout,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+	ctx, cancel := context.WithTimeout(s.ctx, transferTimeout)
 	defer cancel()
 
 	if p.FetchMetadataOnly {
@@ -1501,23 +1577,8 @@ func (s *server) handleBTDownload(req rpcRequest) rpcResponse {
 
 	taskID := newSessionToken("bt")
 	opts.OnProgress = func(prog engine.Progress) {
-		s.onQueueEvent(queue.Event{
-			Type:   "bt_progress",
-			TaskID: taskID,
-			State:  queue.StateRunning,
-			Task: &queue.Task{
-				ID:         taskID,
-				URL:        target,
-				Provider:   "torrent",
-				DestPath:   destDir,
-				State:      queue.StateRunning,
-				Downloaded: prog.Downloaded,
-				Total:      prog.Total,
-				Speed:      prog.SpeedBytesPerSc,
-				Percent:    prog.Percent,
-			},
-			Timestamp: time.Now().UTC(),
-		})
+		s.emitProgress("bt_progress", queue.Task{ID: taskID, URL: target, Provider: "torrent", DestPath: destDir,
+			Downloaded: prog.Downloaded, Total: prog.Total, Speed: prog.SpeedBytesPerSc, Percent: prog.Percent})
 	}
 
 	report, err := torrent.DownloadLive(ctx, target, opts)
@@ -2044,7 +2105,7 @@ func (s *server) handleTGDownload(req rpcRequest) rpcResponse {
 		}
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+	ctx, cancel := context.WithTimeout(s.ctx, transferTimeout)
 	defer cancel()
 
 	dialog, err := sess.client.ResolveDialog(ctx, ref)
@@ -2114,33 +2175,17 @@ func (s *server) handleTGDownload(req rpcRequest) rpcResponse {
 		TotalChunks   int    `json:"total_chunks"`
 	}
 	downloaded := make([]tgDLEntry, 0, len(indices))
+	batch := newBatch(indices, func(i int) int64 { return items[i].Size })
 	for _, idx := range indices {
+		batch.file++
 		it := items[idx]
 		fn := sanitizeLocalName(it.FileName, fmt.Sprintf("tg_%d.bin", it.MessageID))
 		dst := filepath.Join(destDir, fn)
 		res, err := sess.client.DownloadMedia(ctx, it, dst, telegram.DownloadOptions{
 			Lanes: p.Lanes,
 			OnProgress: func(done, total int64) {
-				pct := 0.0
-				if total > 0 {
-					pct = float64(done) * 100.0 / float64(total)
-				}
-				s.onQueueEvent(queue.Event{
-					Type:   "tg_progress",
-					TaskID: fmt.Sprintf("tg_%d", it.MessageID),
-					State:  queue.StateRunning,
-					Task: &queue.Task{
-						ID:         fmt.Sprintf("tg_%d", it.MessageID),
-						Provider:   "telegram",
-						Filename:   fn,
-						DestPath:   dst,
-						State:      queue.StateRunning,
-						Downloaded: done,
-						Total:      total,
-						Percent:    pct,
-					},
-					Timestamp: time.Now().UTC(),
-				})
+				s.emitProgress("tg_progress", queue.Task{ID: fmt.Sprintf("tg_%d", it.MessageID), Provider: "telegram",
+					Filename: fn, DestPath: dst, Downloaded: done, Total: total, Metadata: batch.metadata()})
 			},
 		})
 		if err != nil {

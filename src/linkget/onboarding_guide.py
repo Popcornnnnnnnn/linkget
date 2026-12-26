@@ -145,7 +145,7 @@ _HEADER_LINE_RE = re.compile(
 )
 _EXTRA_SECRET_KV_RE = re.compile(
     r"(?i)\b("
-    r"hy_token|hy_user|hy_source|sessdata|bili_jct|dedeuserid|bduss|stoken|api_hash|"
+    r"hy_token|hy_user|hy_source|sessdata|bili_jct|dedeuserid|bduss|(?:bd)?stoken|bdclnd|randsk|sekey|api_hash|"
     r"access_token|refresh_token|client_secret|auth_token|id_token|"
     r"code_verifier|password|passwd|secret|token|cookie|set-cookie|"
     r"authorization|proxy-authorization"
@@ -156,7 +156,7 @@ _URL_RE = re.compile(r"https?://[^\s<>'\"`]+", re.I)
 _MEGA_FRAGMENT_RE = re.compile(r"(https?://(?:www\.)?mega\.(?:nz|co\.nz)/[^\s#]+)#[^\s<>'\"`]+", re.I)
 _PROXY_AUTH_RE = re.compile(r"((?:https?|socks[45]h?)://)([^:@/\s]+):([^@/\s]+)@", re.I)
 _JSON_SECRET_RE = re.compile(
-    r'(?i)"(hy_token|hy_user|hy_source|api_hash|access_token|refresh_token|client_secret|sessdata|bduss|stoken|password|cookie|authorization)"\s*:\s*"[^"]*"'
+    r'(?i)"(hy_token|hy_user|hy_source|api_hash|access_token|refresh_token|client_secret|sessdata|bduss|(?:bd)?stoken|bdclnd|randsk|sekey|password|cookie|authorization)"\s*:\s*"[^"]*"'
 )
 
 DIAGNOSIS_CODES: tuple[str, ...] = (
@@ -171,6 +171,8 @@ DIAGNOSIS_CODES: tuple[str, ...] = (
     "telegram_flood_wait",
     "telegram_api_credentials_missing",
     "telegram_private_dm_refused",
+    "baidu_drive_full",
+    "baidu_copy_refused",
     "baidu_captcha_or_svip_slow",
     "pan_passcode_required",
     "ytdlp_outdated_extractor",
@@ -2401,6 +2403,50 @@ def explain_error_for_human(
             suggested_command="linkget tg scan saved",
             docs_url=None,
             retryable=False,
+            lang=chosen,
+        )
+
+    # 3a. Baidu would not copy the shared file into the user's own drive, the first step for most accounts.
+    # Its reply can hold any words, so this comes before the checks that look for one.
+    if category_hint == "baidu_drive_full" or "netdisk is out of space" in lowered:
+        return _make_diagnosis(
+            code="baidu_drive_full",
+            title=LocalizedText(zh="你的百度网盘空间不够", en="Your Baidu Netdisk is full"),
+            plain_reason=LocalizedText(
+                zh="普通账号下载分享的文件时，要先把它临时存到自己的网盘，现在剩余空间放不下。下载结束后会自动删掉这份临时文件。",
+                en="Without SVIP, a shared file is first copied to your own drive, and there is not enough room. The copy is deleted after the download.",
+            ),
+            steps=(
+                LocalizedText(
+                    zh="在百度网盘里删掉一些文件，并清空回收站。",
+                    en="Delete some files in Baidu Netdisk and empty its recycle bin.",
+                ),
+                LocalizedText(zh="然后重试。", en="Then try again."),
+            ),
+            suggested_command="linkget pan get <URL>",
+            docs_url=None,
+            retryable=True,
+            lang=chosen,
+        )
+    if category_hint == "baidu_copy_refused" or "refused to copy the shared file" in lowered:
+        said = failures.redact(error_or_category).partition("your drive ")[2].strip()
+        return _make_diagnosis(
+            code="baidu_copy_refused",
+            title=LocalizedText(zh="百度网盘不让转存这个文件", en="Baidu Netdisk refused to copy this file"),
+            plain_reason=LocalizedText(
+                zh="普通账号下载分享的文件时，要先把它临时存到自己的网盘，百度拒绝了这一步。" + (f"百度的回复：{said}" if said else ""),
+                en="Without SVIP, a shared file is first copied to your own drive, and Baidu refused that step." + (f" Baidu's reply: {said}" if said else ""),
+            ),
+            steps=(
+                LocalizedText(zh="过几分钟再试一次。", en="Try again in a few minutes."),
+                LocalizedText(
+                    zh="还是不行，就在浏览器里打开这个分享，看看能不能手动保存到网盘。",
+                    en="If it still fails, open the share in a browser and check whether you can save it to your drive there.",
+                ),
+            ),
+            suggested_command="linkget pan get <URL>",
+            docs_url=None,
+            retryable=True,
             lang=chosen,
         )
 

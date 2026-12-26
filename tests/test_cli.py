@@ -179,6 +179,10 @@ class CommandTests(unittest.TestCase):
             log.write(b"\n")
             log.flush()
             self.assertEqual(meter.percent(60, 0), 50)
+            self.assertEqual(meter.remaining, 60)
+            log.write(b"LG-P 40 100\n")  # gallery-dl: a percentage
+            log.flush()
+            self.assertEqual((meter.percent(60, 0), meter.remaining), (40, None))
         with progress.Meter() as meter:
             progress.plan(3)
             self.assertEqual(meter.percent(120, 1), 33)

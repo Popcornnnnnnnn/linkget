@@ -129,6 +129,8 @@ public enum ErrorDiagnoser {
         "telegram_flood_wait",
         "telegram_api_credentials_missing",
         "telegram_private_dm_refused",
+        "baidu_drive_full",
+        "baidu_copy_refused",
         "baidu_captcha_or_svip_slow",
         "pan_passcode_required",
         "ytdlp_outdated_extractor",
@@ -146,6 +148,30 @@ public enum ErrorDiagnoser {
         "unknown_error",
     ]
 
+    private static let copyRefused = "refused to copy the shared file to your drive "
+
+    /// The card for a failed task. When LinkGet has no explanation of its own, it quotes the one it got.
+    public static func card(for task: DownloadTaskItem, lang: ResolvedLanguage) -> DiagnosisCard {
+        let error = task.errorMessage ?? ""
+        let card = task.diagnosisCode.map { self.card(for: $0, lang: lang) } ?? diagnose(rawError: error, url: task.url, lang: lang)
+        let zh = lang.isChinese
+        var said = error.replacingOccurrences(of: #"^JSON-RPC error -?\d+: "#, with: "", options: .regularExpression)
+        let reason: String
+        switch card.code {
+        case "baidu_copy_refused":
+            said = said.range(of: copyRefused).map { String(said[$0.upperBound...]) } ?? said
+            reason = card.plainReason + (zh ? "百度的回复：" : " Baidu's reply: ")
+        case "unknown_error":
+            reason = zh ? "LinkGet 收到的原因：" : "LinkGet was told: "
+        default: return card
+        }
+        said = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !said.isEmpty else { return card }
+        return DiagnosisCard(code: card.code, title: card.title, plainReason: reason + (said.count > 300 ? said.prefix(300) + "…" : said),
+                             steps: card.code == "unknown_error" ? [zh ? "先重试一次。还是不行，就到「设置」里运行环境体检。" : "Try again. If it still fails, run the checks in Settings."] : card.steps,
+                             suggestedCommand: card.suggestedCommand, docsURL: card.docsURL, retryable: true, fixAction: .retryTask)
+    }
+
     public static func diagnose(rawError: String, url: String = "", lang: ResolvedLanguage) -> DiagnosisCard {
         // Keep only hosts: digits or words inside a link are not evidence of a failure.
         let lower = hostsOnly("\(rawError) \(url)").lowercased()
@@ -158,6 +184,12 @@ public enum ErrorDiagnoser {
         let signIn = url.isEmpty || PlatformAccountStatus.key(forURL: host) != nil
             ? "generic_login_required_or_expired" : "site_members_only"
 
+        if lower.contains("netdisk is out of space") {
+            return card(for: "baidu_drive_full", lang: lang)
+        }
+        if lower.contains(copyRefused) {
+            return card(for: "baidu_copy_refused", lang: lang)
+        }
         if lower.contains("no downloadable media") || lower.contains("no photos or videos were downloaded") || lower.contains("no audio was downloaded") {
             return card(for: "no_media_found", lang: lang)
         }
@@ -385,6 +417,30 @@ public enum ErrorDiagnoser {
                 retryable: false,
                 fixAction: .copySuggestedCommand
             )
+        case "baidu_drive_full":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "你的百度网盘空间不够" : "Your Baidu Netdisk Is Full",
+                plainReason: zh ? "普通账号下载分享的文件时，要先把它临时存到自己的网盘，现在剩余空间放不下。下载结束后会自动删掉这份临时文件。" : "Without SVIP, a shared file is first copied to your own drive, and there is not enough room. The copy is deleted after the download.",
+                steps: zh
+                    ? ["在百度网盘里删掉一些文件，并清空回收站。", "然后回来点「重试」。"]
+                    : ["Delete some files in Baidu Netdisk and empty its recycle bin.", "Then click Retry here."],
+                suggestedCommand: "linkget pan get URL",
+                retryable: true,
+                fixAction: .retryTask
+            )
+        case "baidu_copy_refused":
+            return DiagnosisCard(
+                code: code,
+                title: zh ? "百度网盘不让转存这个文件" : "Baidu Netdisk Refused to Copy This File",
+                plainReason: zh ? "普通账号下载分享的文件时，要先把它临时存到自己的网盘，百度拒绝了这一步。" : "Without SVIP, a shared file is first copied to your own drive, and Baidu refused that step.",
+                steps: zh
+                    ? ["过几分钟再点「重试」。", "还是不行，就在浏览器里打开这个分享，看看能不能手动保存到网盘。"]
+                    : ["Click Retry in a few minutes.", "If it still fails, open the share in a browser and check whether you can save it to your drive there."],
+                suggestedCommand: "linkget pan get URL",
+                retryable: true,
+                fixAction: .retryTask
+            )
         case "baidu_captcha_or_svip_slow":
             return DiagnosisCard(
                 code: code,
@@ -576,6 +632,8 @@ public enum ErrorDiagnoser {
         case "weixin_hy_token_expired": return zh ? "微信授权已过期" : "WeChat session expired"
         case "bilibili_vip_or_4k_login": return zh ? "需要 B站扫码登录" : "Bilibili sign-in needed"
         case "proxy_overseas_timeout", "proxy_gfw_timeout": return zh ? "连接超时 · 建议代理" : "Timed out · Check proxy"
+        case "baidu_drive_full": return zh ? "你的百度网盘空间不够" : "Your Baidu Netdisk is full"
+        case "baidu_copy_refused": return zh ? "百度网盘不让转存" : "Baidu refused to copy it"
         case "pan_passcode_required": return zh ? "缺少提取码" : "Passcode required"
         case "missing_dependency_tool": return zh ? "缺少下载组件" : "Missing tool"
         case "generic_login_required_or_expired": return zh ? "需要登录" : "Sign-in required"

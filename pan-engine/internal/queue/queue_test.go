@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -326,3 +327,30 @@ func TestQueuePauseImmediateResumeDoesNotOverlapOrFail(t *testing.T) {
 }
 
 
+
+func TestDropStoredLoginsRemovesOnlyOldCloudDownloads(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "queue.json")
+	write := func(tasks ...*Task) {
+		raw, _ := json.Marshal(persistedQueue{Version: 1, Config: DefaultConfig(), Tasks: tasks})
+		if err := os.WriteFile(storePath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() string {
+		raw, _ := os.ReadFile(storePath)
+		return string(raw)
+	}
+	own := &Task{ID: "own", URL: "https://example.com/b", Provider: "direct", State: StateRunning, Headers: map[string]string{"Authorization": "mine"}}
+	write(&Task{ID: "old", URL: "https://example.com/a", Provider: "baidu", Headers: map[string]string{"cookie": "secret"}}, own)
+	if err := DropStoredLogins(storePath); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); strings.Contains(got, "secret") || !strings.Contains(got, "mine") || !strings.Contains(got, `"running"`) {
+		t.Fatalf("unexpected queue file: %s", got)
+	}
+	write(own)
+	before := read()
+	if err := DropStoredLogins(storePath); err != nil || read() != before {
+		t.Fatalf("a file without stored logins was changed (err=%v)", err)
+	}
+}

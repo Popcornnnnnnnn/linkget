@@ -211,13 +211,16 @@ type rpcNotification struct {
 
 type server struct {
 	stateDir           string
-	queueMgr           *queue.Manager
+	downloads          *queue.Manager // of the running command; never stored
+	queueMgr           *queue.Manager // stored and shared by all processes; opened on first use
 	stagingStore       *staging.Store
 	downloader         *engine.Downloader
-	outMu              sync.Mutex
 	out                io.Writer
+	lines              chan outLine
 	shutdownCh         chan struct{}
 	shutdownOnce       sync.Once
+	ctx                context.Context // ends when the server stops
+	cancel             context.CancelFunc
 	tgMu               sync.Mutex
 	tgSessions         map[string]*activeTGSession
 	baiduQRMu          sync.Mutex
@@ -234,24 +237,71 @@ func newServer(stateDir string, cfg queue.Config, out io.Writer) (*server, error
 		return nil, err
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	s := &server{
+		ctx:                ctx,
+		cancel:             cancel,
 		stateDir:           stateDir,
 		stagingStore:       stStore,
 		downloader:         engine.NewDownloader(nil),
 		out:                out,
+		lines:              make(chan outLine, 1024),
 		shutdownCh:         make(chan struct{}),
 		tgSessions:         make(map[string]*activeTGSession),
 		baiduQRSessions:    make(map[string]*baidu.Provider),
 		tgTransportFactory: defaultTGTransportFactory,
 	}
 
-	qPath := filepath.Join(stateDir, "queue.json")
-	mgr, err := queue.NewManager(qPath, cfg, s.executeTask, s.onQueueEvent)
-	if err != nil {
+	if err := queue.DropStoredLogins(s.queuePath()); err != nil {
 		return nil, err
 	}
-	s.queueMgr = mgr
+	if s.downloads, err = queue.NewManager("", cfg, s.executeTask, s.onQueueEvent); err != nil {
+		return nil, err
+	}
+	go s.writeLines()
 	return s, nil
+}
+
+func (s *server) queuePath() string { return filepath.Join(s.stateDir, "queue.json") }
+
+// openQueue loads the stored queue, which also resumes its tasks. A command that only downloads
+// something must not do that: another process may be running those tasks.
+func (s *server) openQueue() error {
+	if s.queueMgr != nil {
+		return nil
+	}
+	mgr, err := queue.NewManager(s.queuePath(), s.downloads.Config(), s.executeTask, s.onQueueEvent)
+	if err != nil {
+		return err
+	}
+	s.queueMgr = mgr
+	s.downloads.SetConfig(mgr.Config())
+	return nil
+}
+
+func (s *server) closeQueues(ctx context.Context) {
+	_ = s.downloads.Shutdown(ctx)
+	if s.queueMgr != nil {
+		_ = s.queueMgr.Shutdown(ctx)
+	}
+}
+
+type outLine struct {
+	raw     []byte
+	written chan error // nil if nobody waits
+}
+
+// writeLines is the only writer, so a reader that stops reading cannot block a download or its cleanup.
+func (s *server) writeLines() {
+	for line := range s.lines {
+		_, err := s.out.Write(line.raw)
+		if err != nil {
+			s.stop() // whoever asked is gone
+		}
+		if line.written != nil {
+			line.written <- err
+		}
+	}
 }
 
 func (s *server) writeJSONLine(v any) error {
@@ -259,20 +309,35 @@ func (s *server) writeJSONLine(v any) error {
 	if err != nil {
 		return err
 	}
-	s.outMu.Lock()
-	defer s.outMu.Unlock()
-	if _, err := s.out.Write(append(raw, '\n')); err != nil {
-		return err
-	}
-	return nil
+	line := outLine{append(raw, '\n'), make(chan error, 1)}
+	s.lines <- line
+	return <-line.written
+}
+
+// stop ends running transfers, so they can remove their temporary cloud copies, and then the server.
+func (s *server) stop() {
+	s.cancel()
+	s.shutdownOnce.Do(func() { close(s.shutdownCh) })
 }
 
 func (s *server) onQueueEvent(ev queue.Event) {
-	_ = s.writeJSONLine(rpcNotification{
+	if ev.Task != nil && ev.Task.Headers != nil {
+		t := *ev.Task
+		t.Headers = nil // may hold the account's cookies
+		ev.Task = &t
+	}
+	raw, err := json.Marshal(rpcNotification{
 		JSONRPC: "2.0",
 		Method:  "event",
 		Params:  ev,
 	})
+	if err != nil {
+		return
+	}
+	select {
+	case s.lines <- outLine{raw: append(raw, '\n')}:
+	default: // nobody has read the last thousand events
+	}
 }
 
 func (s *server) executeTask(ctx context.Context, task *queue.Task, globalLimiter *engine.Limiter, onProgress func(engine.Progress)) error {
@@ -320,7 +385,7 @@ func (s *server) executeTask(ctx context.Context, task *queue.Task, globalLimite
 	if strings.HasPrefix(strings.ToLower(targetURL), "http://") || strings.HasPrefix(strings.ToLower(targetURL), "https://") {
 		conns := task.Connections
 		if conns <= 0 {
-			conns = s.queueMgr.Config().DefaultConnections
+			conns = s.downloads.Config().DefaultConnections
 		}
 		_, err := s.downloader.Download(ctx, engine.DownloadOptions{
 			URL:           targetURL,
@@ -349,6 +414,14 @@ func (s *server) handleRequest(req rpcRequest) rpcResponse {
 	}
 
 	switch req.Method {
+	case "start_download", "pause_task", "resume_task", "cancel_task", "remove_task", "list_tasks", "set_config":
+		if err := s.openQueue(); err != nil {
+			resp.Error = &rpcError{Code: errCodeInternal, Message: err.Error()}
+			return resp
+		}
+	}
+
+	switch req.Method {
 	case "health":
 		resp.Result = map[string]any{
 			"status":    "ok",
@@ -357,7 +430,7 @@ func (s *server) handleRequest(req rpcRequest) rpcResponse {
 			"pid":       os.Getpid(),
 			"state_dir": s.stateDir,
 			"providers": append([]string(nil), SupportedProviders...),
-			"config":    s.queueMgr.Config(),
+			"config":    s.downloads.Config(),
 		}
 		return resp
 
@@ -587,11 +660,12 @@ func (s *server) handleRequest(req rpcRequest) rpcResponse {
 			cur.DefaultConnections = *p.DefaultConnections
 		}
 		updated := s.queueMgr.SetConfig(cur)
+		s.downloads.SetConfig(cur)
 		resp.Result = updated
 		return resp
 
 	case "shutdown":
-		s.shutdownOnce.Do(func() { close(s.shutdownCh) })
+		s.stop()
 		resp.Result = map[string]any{"status": "shutting_down"}
 		return resp
 
@@ -1088,12 +1162,18 @@ func (s *server) serve(in io.Reader) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 
-	lineCh := make(chan string)
+	lineCh := make(chan string, 4096)
 	errCh := make(chan error, 1)
 	go func() {
 		defer close(lineCh)
 		for scanner.Scan() {
-			lineCh <- scanner.Text()
+			line := scanner.Text()
+			// The loop below is busy during a download, so a request to stop has to cancel it from here.
+			var req rpcRequest
+			if json.Unmarshal([]byte(line), &req) == nil && req.Method == "shutdown" {
+				s.cancel()
+			}
+			lineCh <- line
 		}
 		if err := scanner.Err(); err != nil {
 			errCh <- err
@@ -1129,6 +1209,25 @@ func (s *server) serve(in io.Reader) error {
 			}
 			if req.Method == "shutdown" {
 				return nil
+			}
+		}
+	}
+}
+
+// watchParent stops the server once the process that started it is gone. A silent download
+// writes nothing, so it would not notice a closed pipe.
+func (s *server) watchParent(parent func() int, every time.Duration) {
+	first := parent()
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			if parent() != first {
+				s.stop()
+				return
 			}
 		}
 	}
@@ -1173,10 +1272,18 @@ func main() {
 	}
 
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	// Without SIGPIPE here, a write after the parent exits would kill the process before any cleanup.
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE)
 	go func() {
 		<-sigCh
-		srv.shutdownOnce.Do(func() { close(srv.shutdownCh) })
+		srv.stop()
+	}()
+	go srv.watchParent(os.Getppid, 500*time.Millisecond)
+	go func() {
+		// Nothing can interrupt a write to a pipe nobody reads.
+		<-srv.ctx.Done()
+		time.Sleep(staging.ExitTimeout)
+		os.Exit(1)
 	}()
 
 	serveErr := srv.serve(os.Stdin)
@@ -1184,7 +1291,7 @@ func main() {
 	srv.closeTGSessions()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = srv.queueMgr.Shutdown(ctx)
+	srv.closeQueues(ctx)
 
 	if serveErr != nil {
 		fmt.Fprintf(os.Stderr, "linkget-pan serve error: %v\n", serveErr)

@@ -58,11 +58,37 @@ type IssueRequest struct {
 	TaskID     string
 	RemoteID   string
 	RemotePath string
+	// SourceID is the shared file's own ID. A service that reports it as the copy's ID reported no copy.
+	SourceID string
+	// TaskDir, if set, is the folder made for this task. The copy must lie inside it.
+	TaskDir string
 }
 
 // RemoteDeleter executes the remote cloud deletion after ownership verification succeeds.
 type RemoteDeleter interface {
 	DeleteRemote(ctx context.Context, provider, accountID, remoteID, remotePath string) error
+}
+
+// Limits for making and for deleting a temporary copy. After a stop, a copy that has started may still
+// take both, so ExitTimeout covers them. PanClient waits as long before it kills the engine.
+const (
+	CopyTimeout    = 30 * time.Second
+	CleanupTimeout = 10 * time.Second
+	ExitTimeout    = CopyTimeout + CleanupTimeout + 5*time.Second
+)
+
+// CopyContext lets a copy that has started finish after a cancel, so that it can be found and deleted.
+func CopyContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	copyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CopyTimeout)
+	return copyCtx, cancel, nil
+}
+
+// CleanupContext outlives a cancelled transfer long enough to delete its temporary cloud copy.
+func CleanupContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), CleanupTimeout)
 }
 
 // RemoteDeleterFunc adapts a function to RemoteDeleter.
@@ -261,6 +287,12 @@ func (s *Store) Issue(req IssueRequest) (StagingReceipt, error) {
 	}
 	if err := s.validateRemotePath(req.RemotePath); err != nil {
 		return StagingReceipt{}, err
+	}
+	if req.SourceID != "" && strings.TrimSpace(req.RemoteID) == req.SourceID {
+		return StagingReceipt{}, fmt.Errorf("%w: the copy has the shared file's own ID", ErrUnverifiedOwner)
+	}
+	if req.TaskDir != "" && !strings.HasPrefix(path.Clean("/"+req.RemotePath), path.Clean("/"+req.TaskDir)+"/") {
+		return StagingReceipt{}, fmt.Errorf("%w: remote path %q is outside this task's folder", ErrUnverifiedOwner, req.RemotePath)
 	}
 
 	nonceBytes := make([]byte, 16)

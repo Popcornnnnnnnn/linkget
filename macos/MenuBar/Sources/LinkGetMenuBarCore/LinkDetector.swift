@@ -343,8 +343,8 @@ public enum LinkDetector {
     public static func redactSensitive(_ text: String) -> String {
         var out = text
         let patterns: [(String, String)] = [
-            (#"((?:[?&]|\b)(?:SESSDATA|bili_jct|DedeUserID__ckMd5|BDUSS|STOKEN|api_hash|client_secret|access_token|refresh_token|hy_token|token|auth|sig|signature|key|api_key|pwd|password|cookie)=)[^;&#\s"']+"#, "$1<redacted>"),
-            (#"("(?:hy_token|api_hash|access_token|refresh_token|client_secret|SESSDATA|BDUSS|STOKEN|password|cookie|authorization)"\s*:\s*")[^"]*""#, "$1<redacted>\""),
+            (#"((?:[?&]|\b)(?:SESSDATA|bili_jct|DedeUserID__ckMd5|BDUSS|(?:bd)?STOKEN|BDCLND|randsk|sekey|api_hash|client_secret|access_token|refresh_token|hy_token|token|auth|sig|signature|key|api_key|pwd|password|cookie)=)[^;&#\s"']+"#, "$1<redacted>"),
+            (#"("(?:hy_token|api_hash|access_token|refresh_token|client_secret|SESSDATA|BDUSS|(?:bd)?STOKEN|BDCLND|randsk|sekey|password|cookie|authorization)"\s*:\s*")[^"]*""#, "$1<redacted>\""),
             (#"(https?://)([^:@/\s]+):([^@/\s]+)@"#, "$1<redacted>:<redacted>@"),
             (#"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}"#, "$1 <redacted>"),
         ]
