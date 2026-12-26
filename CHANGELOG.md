@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The browser window for signing in to a site opens like any other app. It could stay gray and ignore clicks and typing. You now have ten minutes to sign in instead of three.
+
 ## 0.5.3 (2026-12-27)
 
 - Paste several links at once in the app and save them with one click. Links to cloud drives, torrents and Telegram stay in the input, so you can choose their files.
