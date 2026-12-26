@@ -1,2 +1,2 @@
 """Release version shared by the CLI, wheel and Homebrew formula."""
-VERSION = "0.5.2"
+VERSION = "0.5.3"

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.3 (2026-12-27)
+
 - Paste several links at once in the app and save them with one click. Links to cloud drives, torrents and Telegram stay in the input, so you can choose their files.
 - The app saves up to three links at the same time. The others wait in line and start on their own, and you can remove one before it starts.
 
