@@ -573,7 +573,7 @@ func (c *Client) StageTransfer(
 		return StagedTransfer{}, err
 	}
 	if resp.RemoteID == "" {
-		return StagedTransfer{}, fmt.Errorf("%w: incomplete restore response", ErrAPIError)
+		return StagedTransfer{}, fmt.Errorf("%w: PikPak did not say which file is the temporary copy, so it stays in %s", ErrAPIError, path.Dir(remotePath))
 	}
 
 	receipt, err := store.Issue(staging.IssueRequest{
