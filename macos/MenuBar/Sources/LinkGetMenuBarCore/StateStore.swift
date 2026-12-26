@@ -4,7 +4,7 @@ import Foundation
 public struct MenuBarState: Equatable, Sendable {
     public private(set) var tasks: [DownloadTaskItem]
     public private(set) var history: [HistoryEntry]
-    public private(set) var pendingClipboardLink: DetectedLink?
+    public private(set) var pendingClipboardLinks: [DetectedLink]
     public private(set) var hasUnreadDetection: Bool
     public var settings: MenuBarSettings
     public let maxRetainedTasks: Int
@@ -17,7 +17,7 @@ public struct MenuBarState: Equatable, Sendable {
     ) {
         self.tasks = tasks
         self.history = history
-        self.pendingClipboardLink = nil
+        self.pendingClipboardLinks = []
         self.hasUnreadDetection = false
         self.settings = settings
         self.maxRetainedTasks = max(5, maxRetainedTasks)
@@ -31,13 +31,23 @@ public struct MenuBarState: Equatable, Sendable {
         tasks.filter { $0.status == .running }.count
     }
 
-    public mutating func recordClipboardDetection(_ link: DetectedLink) {
-        pendingClipboardLink = link
+    public var queuedTaskCount: Int {
+        tasks.filter { $0.status == .queued }.count
+    }
+
+    /// Tasks as the list shows them: running and waiting ones in the order they started, others newest first.
+    public var orderedTasks: [DownloadTaskItem] {
+        func with(_ statuses: TaskStatus...) -> [DownloadTaskItem] { tasks.filter { statuses.contains($0.status) } }
+        return with(.running).reversed() + with(.failed) + with(.queued).reversed() + with(.completed, .cancelled)
+    }
+
+    public mutating func recordClipboardDetection(_ links: [DetectedLink]) {
+        pendingClipboardLinks = links
         hasUnreadDetection = true
     }
 
     public mutating func clearPendingClipboard() {
-        pendingClipboardLink = nil
+        pendingClipboardLinks = []
         hasUnreadDetection = false
     }
 
@@ -73,7 +83,7 @@ public struct MenuBarState: Equatable, Sendable {
             title: resolvedTitle,
             site: resolvedSite,
             mode: mode,
-            status: .running,
+            status: .queued,
             progress: 0,
             replayArguments: replayArguments,
             destinationLabel: destinationLabel,
@@ -85,10 +95,23 @@ public struct MenuBarState: Equatable, Sendable {
             updatedAt: now
         )
         tasks.insert(item, at: 0)
-        if tasks.count > maxRetainedTasks {
-            tasks = Array(tasks.prefix(maxRetainedTasks))
+        // Only finished tasks make room for new ones.
+        while tasks.count > maxRetainedTasks, let oldest = tasks.lastIndex(where: { $0.status.isTerminal }) {
+            tasks.remove(at: oldest)
         }
         return item
+    }
+
+    /// Marks the longest waiting tasks as running while fewer than `limit` run, and returns them.
+    public mutating func startQueuedTasks(limit: Int = 3, now: Date = Date()) -> [DownloadTaskItem] {
+        var started: [DownloadTaskItem] = []
+        while tasks.filter({ $0.status == .running }).count < limit,
+              let next = tasks.lastIndex(where: { $0.status == .queued }) {
+            tasks[next].status = .running
+            tasks[next].updatedAt = now
+            started.append(tasks[next])
+        }
+        return started
     }
 
     public mutating func applyProgress(taskID: String, update: ProgressUpdate, now: Date = Date()) {
@@ -103,7 +126,7 @@ public struct MenuBarState: Equatable, Sendable {
         if let e = update.etaText, !e.isEmpty {
             tasks[idx].etaText = e
         }
-        if let st = update.status {
+        if let st = update.status, st != .queued {
             tasks[idx].status = st
         }
         if let out = update.outputPath, !out.isEmpty {

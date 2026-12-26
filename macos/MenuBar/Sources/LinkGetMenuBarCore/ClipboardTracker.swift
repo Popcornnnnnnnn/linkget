@@ -1,39 +1,33 @@
 import Foundation
 
-/// Pure testable clipboard watcher state: tracks pasteboard `changeCount` and deduplicates URLs.
+/// Pure testable clipboard watcher state: tracks pasteboard `changeCount` and deduplicates links.
 public struct ClipboardTracker: Equatable, Sendable {
     public private(set) var lastChangeCount: Int
-    public private(set) var lastDetectedURL: String?
+    public private(set) var lastDetectedURLs: [String] = []
 
     public init(initialChangeCount: Int = -1) {
         self.lastChangeCount = initialChangeCount
-        self.lastDetectedURL = nil
     }
 
-    /// Inspect a clipboard snapshot; returns a `DetectedLink` only for a newly copied supported link.
+    /// Inspect a clipboard snapshot; returns the supported links only when they were newly copied.
     public mutating func poll(
         changeCount: Int,
         contents: String?,
         includeGenericWeb: Bool = false
-    ) -> DetectedLink? {
+    ) -> [DetectedLink] {
         guard changeCount != lastChangeCount else {
-            return nil
+            return []
         }
         lastChangeCount = changeCount
-        guard let contents, let detected = LinkDetector.detect(in: contents) else {
-            return nil
+        let links = LinkDetector.detectAll(in: contents ?? "").filter { includeGenericWeb || $0.isSupportedByDefault }
+        guard !links.isEmpty, links.map(\.url) != lastDetectedURLs else {
+            return []
         }
-        if !includeGenericWeb && !detected.isSupportedByDefault {
-            return nil
-        }
-        if detected.url == lastDetectedURL {
-            return nil
-        }
-        lastDetectedURL = detected.url
-        return detected
+        lastDetectedURLs = links.map(\.url)
+        return links
     }
 
     public mutating func resetDeduplication() {
-        lastDetectedURL = nil
+        lastDetectedURLs = []
     }
 }

@@ -210,7 +210,7 @@ public enum LinkDetector {
         ("drive.google.com", "Google Drive"),
     ]
 
-    private static let trailingPunctuation = CharacterSet(charactersIn: ".,;:!?)]}>\"'，。；：！？）】》」』")
+    private static let trailingPunctuation = CharacterSet(charactersIn: ".,;:!?)]}>\"'，、。；：！？）】》」』")
 
     /// Detect the first actionable media/share/magnet/pan/channels/telegram link from raw clipboard or pasted text.
     public static func detect(in rawText: String) -> DetectedLink? {
@@ -291,6 +291,28 @@ public enum LinkDetector {
         }
 
         return nil
+    }
+
+    /// Every different link in the text, in order. Each one gets the passcode written after it.
+    public static func detectAll(in rawText: String) -> [DetectedLink] {
+        // A comma or a letter right before the next "https://" ends a link. "/" and "=" do not:
+        // archive and redirect links contain another address.
+        let http = #"https?://(?:(?![,，、;；|]+(?:https?|magnet|thunder):|(?<=[A-Za-z0-9])https?://)[^\s"'<>`])+"#
+        guard let regex = try? NSRegularExpression(pattern: #"magnet:\?[^\s"'<>]+|thunder://[A-Za-z0-9+/=]+|"# + http, options: .caseInsensitive) else { return [] }
+        let starts = regex.matches(in: rawText, range: NSRange(rawText.startIndex..., in: rawText)).compactMap { Range($0.range, in: rawText)?.lowerBound }
+        guard starts.count > 1 else { return detect(in: rawText).map { [$0] } ?? [] }
+        var seen: Set<String> = []
+        return zip(starts, starts.dropFirst() + [rawText.endIndex])
+            .compactMap { detect(in: String(rawText[$0..<$1])) }
+            .filter { seen.insert($0.url).inserted }
+    }
+
+    /// Links as one line of input text.
+    public static func inputText(for links: [DetectedLink]) -> String {
+        links.map { link in
+            guard let code = link.passcode, !link.url.contains(code) else { return link.url }
+            return "\(link.url) 提取码: \(code)"
+        }.joined(separator: " ")
     }
 
     public static func extractPasscode(from text: String, urlComponents: URLComponents? = nil) -> String? {

@@ -156,6 +156,7 @@ struct LinkInput: View {
     }
 
     private var actionLabel: String {
+        if model.isBatch { return model.tr("保存 \(model.batchLinks.count) 个", "Save \(model.batchLinks.count)") }
         switch model.inboxPicker {
         case .pan, .torrent: return model.tr("查看文件", "Show Files")
         case .telegram: return model.t(.tgScanButton)
@@ -240,6 +241,38 @@ private struct ClearOnEscape: ViewModifier {
                 }
             }
         } else { content }
+    }
+}
+
+/// The links that one click saves together.
+struct BatchLinks: View {
+    @Environment(\.lgPalette) private var palette
+    @ObservedObject var model: AppModel
+    var limit = 4
+
+    var body: some View {
+        let links = model.batchLinks
+        let later = model.pickerLinks.count
+        VStack(alignment: .leading, spacing: 7) {
+            Text(model.tr("\(links.count) 个链接", "\(links.count) links")).font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+            ForEach(links.prefix(limit), id: \.url) { link in
+                HStack(spacing: 9) {
+                    Image(systemName: link.symbolName).font(.system(size: 12)).foregroundStyle(palette.textSecondary).frame(width: 18)
+                    Text(link.localizedSiteName(lang: model.lang)).fixedSize()
+                    Text(LinkDetector.compactDisplayToken(for: link.url)).foregroundStyle(palette.textSecondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }.font(.system(size: 12.5)).foregroundStyle(palette.textPrimary)
+            }
+            if links.count > limit {
+                Text(model.tr("还有 \(links.count - limit) 个", "\(links.count - limit) more"))
+                    .font(.system(size: 12)).foregroundStyle(palette.textSecondary).padding(.leading, 27)
+            }
+            if later > 0 {
+                Text(model.tr("另外 \(later) 个链接要先选文件，会留在输入框里", later == 1 ? "1 other link stays in the input, so you can choose its files" : "\(later) other links stay in the input, so you can choose their files"))
+                    .font(.system(size: 12)).foregroundStyle(palette.textSecondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -388,7 +421,7 @@ struct JobList: View {
     var limit = Int.max
 
     private var jobs: [DownloadTaskItem] {
-        model.state.tasks.filter { task in
+        model.state.orderedTasks.filter { task in
             switch task.status {
             case .queued, .running, .failed: return true
             case .completed: return !inWindow || model.state.historyEntry(for: task) == nil
@@ -400,6 +433,7 @@ struct JobList: View {
     var body: some View {
         let jobs = jobs
         let active = model.state.activeTaskCount
+        let queued = model.state.queuedTaskCount
         let failed = jobs.filter { $0.status == .failed }.count
         if !jobs.isEmpty {
             VStack(spacing: 0) {
@@ -407,8 +441,11 @@ struct JobList: View {
                          title: active > 0 ? model.tr("正在保存", "Saving")
                              : failed > 0 ? model.tr("没有保存成功", "Not Saved") : model.tr("已保存", "Saved")) {
                     if active > 0 {
-                        Text(failed > 0 ? model.tr("\(active) 个进行中 · \(failed) 个没成功", "\(active) in progress · \(failed) failed")
-                            : model.tr("\(active) 个", "\(active)")).monospacedDigit()
+                        Text(active == jobs.count && queued == 0 ? model.tr("\(active) 个", "\(active)") : [
+                            model.tr("\(active - queued) 个进行中", "\(active - queued) in progress"),
+                            queued > 0 ? model.tr("\(queued) 个排队", "\(queued) waiting") : "",
+                            failed > 0 ? model.tr("\(failed) 个没成功", "\(failed) failed") : "",
+                        ].filter { !$0.isEmpty }.joined(separator: " · ")).monospacedDigit().lineLimit(1)
                     } else {
                         Button(model.tr("清除", "Clear")) { model.dismissTasks() }.quietButton()
                     }
@@ -449,6 +486,7 @@ struct JobRow: View {
         case .failed: return ErrorDiagnoser.shortFailureReason(for: task.diagnosisCode, lang: model.lang) ?? card.title
         case .completed: return task.destinationLabel.isEmpty ? model.tr("已保存", "Saved")
             : model.tr("已存到\(task.destinationLabel)", "Saved to \(task.destinationLabel)")
+        case .queued: return L10n.taskStatusLabel(.queued, lang: model.lang)
         default:
             let eta = ByteFormatting.remaining(task.etaText, lang: model.lang)
             let parts = (large ? [task.sizeText, task.speedText, eta] : [task.speedText, eta]).filter { !$0.isEmpty }
@@ -469,7 +507,7 @@ struct JobRow: View {
                 Text(detail).font(.system(size: large ? 12 : 11.5)).monospacedDigit().lineLimit(1)
                     .foregroundStyle(failed ? palette.amberText : palette.textSecondary)
                     .help(failed ? card.plainReason : "")
-                if !task.status.isTerminal { LinearProgressBar(progress: task.progress).padding(.top, 1) }
+                if task.status == .running { LinearProgressBar(progress: task.progress).padding(.top, 1) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             trailing(path)
         }
@@ -488,7 +526,9 @@ struct JobRow: View {
 
     @ViewBuilder private func trailing(_ path: String?) -> some View {
         switch task.status {
-        case .queued, .running:
+        case .queued:
+            closeButton(model.tr("不下载了", "Remove from Queue")) { model.cancelTask(task) }
+        case .running:
             if task.progress > 0 {
                 Text("\(Int(task.progress * 100))%").font(.system(size: 12.5, weight: .medium)).monospacedDigit()
                     .foregroundStyle(palette.textSecondary)
@@ -554,9 +594,12 @@ struct Notices: View {
                 model.openSettings(.doctor)
             }
         }
-        if let pending = model.state.pendingClipboardLink, pending.url != model.currentNormalizedURL {
+        let pending = model.state.pendingClipboardLinks
+        if let first = pending.first, pending.map(\.url) != model.inputLinks.map(\.url) {
+            let site = first.localizedSiteName(lang: model.lang)
             NoticeRow(symbol: "doc.on.clipboard",
-                      text: model.tr("剪贴板里有\(pending.localizedSiteName(lang: model.lang))链接", "\(pending.localizedSiteName(lang: model.lang)) link on the clipboard"),
+                      text: pending.count > 1 ? model.tr("剪贴板里有 \(pending.count) 个链接", "\(pending.count) links on the clipboard")
+                          : model.tr("剪贴板里有\(site)链接", "\(site) link on the clipboard"),
                       button: model.tr("填入", "Paste")) { model.applyPendingClipboardLink() }
         }
         if let banner = model.authActivityBanner {

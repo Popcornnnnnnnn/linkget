@@ -220,9 +220,19 @@ struct LinkCard: View {
     var narrow = false
 
     var body: some View {
+        if model.isBatch {
+            let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+            layout {
+                BatchLinks(model: model, limit: 6).frame(maxWidth: narrow ? .infinity : 300)
+                SaveOptionRows(model: model, showsRange: true)
+            }.padding(.horizontal, 12)
+        } else { card }
+    }
+
+    private var card: some View {
         let summary = model.visiblePreview
         let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
-        layout {
+        return layout {
             MediaCover(title: summary?.title ?? "", kind: summary?.kind ?? "", thumbnail: summary?.thumbnailURL,
                        proxy: model.state.settings.proxyOverride, duration: summary?.durationText ?? "",
                        demo: model.isHeadlessCapture && summary != nil ? 0 : nil, radius: 13)

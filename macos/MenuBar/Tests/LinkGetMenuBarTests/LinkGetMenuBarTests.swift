@@ -6,18 +6,18 @@ final class LinkGetMenuBarTests: XCTestCase {
     func testMenuBarBadgeCountsOnlyRunningDownloads() {
         var state = MenuBarState()
         let link = DetectedLink(url: "https://example.org/video", kind: .genericWeb, site: "Example")
-        state.recordClipboardDetection(link)
+        state.recordClipboardDetection([link])
         XCTAssertEqual(state.menuBarBadgeCount, 0)
 
         let statuses: [TaskStatus] = [.queued, .running, .running, .completed, .failed, .cancelled]
         state.replaceTasks(statuses.map {
             DownloadTaskItem(url: link.url, title: "Video", site: link.site, status: $0)
         })
-        state.recordClipboardDetection(link)
+        state.recordClipboardDetection([link])
         XCTAssertEqual(state.menuBarBadgeCount, 2)
         state.markClipboardSeen()
         XCTAssertEqual(state.menuBarBadgeCount, 2)
-        XCTAssertEqual(state.pendingClipboardLink, link)
+        XCTAssertEqual(state.pendingClipboardLinks, [link])
     }
 
     // MARK: - Localization (U05)
@@ -454,10 +454,12 @@ final class LinkGetMenuBarTests: XCTestCase {
 
     func testClipboardTrackerCompactRangesAndSettingsPersistence() throws {
         var tracker = ClipboardTracker(initialChangeCount: 10)
-        XCTAssertNil(tracker.poll(changeCount: 10, contents: "https://www.youtube.com/watch?v=1"))
+        XCTAssertEqual(tracker.poll(changeCount: 10, contents: "https://www.youtube.com/watch?v=1"), [])
         let first = tracker.poll(changeCount: 11, contents: "https://www.youtube.com/watch?v=1")
-        XCTAssertEqual(first?.site, "YouTube")
-        XCTAssertNil(tracker.poll(changeCount: 12, contents: "Watch: https://www.youtube.com/watch?v=1"))
+        XCTAssertEqual(first.map(\.site), ["YouTube"])
+        XCTAssertEqual(tracker.poll(changeCount: 12, contents: "Watch: https://www.youtube.com/watch?v=1"), [])
+        let more = tracker.poll(changeCount: 13, contents: "https://www.youtube.com/watch?v=1\nhttps://example.org/about\nhttps://b23.tv/abc")
+        XCTAssertEqual(more.map(\.url), ["https://www.youtube.com/watch?v=1", "https://b23.tv/abc"])
 
         XCTAssertEqual(ByteFormatting.compactIndexRange([1, 2, 4, 5, 6, 9]), "1-2,4-6,9")
 

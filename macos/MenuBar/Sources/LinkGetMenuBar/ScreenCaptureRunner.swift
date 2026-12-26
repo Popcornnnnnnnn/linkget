@@ -93,6 +93,22 @@ enum ScreenCaptureRunner {
         popErrModel.state.replaceTasks([failed])
         save("03-popover-error-queue.png", width: 360, view: PopoverView(model: popErrModel, forcedPalette: primaryPalette))
 
+        // 03b. Several links at once, with more tasks than run together
+        let batchModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
+        batchModel.state.clearPendingClipboard()
+        batchModel.state.replaceTasks([])
+        for (id, progress) in [("BV1kx411", 0.72), ("BV1mz4y1", 0.35), ("BV1ux411", 0.08), ("BV1qt411", 0), ("BV1hs411", 0)] {
+            batchModel.state.enqueueTask(id: id, url: "https://www.bilibili.com/video/\(id)")
+            _ = batchModel.state.startQueuedTasks()
+            if progress > 0 {
+                batchModel.state.applyProgress(taskID: id, update: ProgressUpdate(progress: progress, speedText: "6.2 MB/s", etaText: "00:12"))
+            }
+        }
+        batchModel.urlInput = "https://b23.tv/CraftLab https://v.douyin.com/iRNBho6/ https://youtu.be/LocalCraft2 https://pan.baidu.com/s/1LinearDemo"
+        save("03-popover-batch.png", width: 360, view: PopoverView(model: batchModel, forcedPalette: primaryPalette))
+        batchModel.workspaceSection = .inbox
+        saveWorkspace("04-workspace-batch.png", model: batchModel)
+
         // 04. Workspace Inbox (driven by real inspect + list CLI JSON fixtures)
         let inboxModel = AppModel.makeSample(lang: config.lang, theme: config.defaultTheme)
         inboxModel.workspaceSection = .inbox

@@ -117,7 +117,7 @@ final class PickerTests: XCTestCase {
 
     @MainActor func testOpeningThePanelFillsTheCopiedLinkOnce() {
         let model = AppModel(isHeadlessCapture: true)
-        model.state.recordClipboardDetection(DetectedLink(url: "https://b23.tv/abc", kind: .socialMedia, site: "Bilibili"))
+        model.state.recordClipboardDetection([DetectedLink(url: "https://b23.tv/abc", kind: .socialMedia, site: "Bilibili")])
         model.onPopoverAppear()
         XCTAssertEqual(model.urlInput, "https://b23.tv/abc")
         XCTAssertFalse(model.previewLoading)
@@ -125,7 +125,7 @@ final class PickerTests: XCTestCase {
         model.onPopoverAppear()
         XCTAssertEqual(model.urlInput, "")
         model.urlInput = "https://youtu.be/abc"
-        model.state.recordClipboardDetection(DetectedLink(url: "https://b23.tv/def", kind: .socialMedia, site: "Bilibili"))
+        model.state.recordClipboardDetection([DetectedLink(url: "https://b23.tv/def", kind: .socialMedia, site: "Bilibili")])
         model.onPopoverAppear()
         XCTAssertEqual(model.urlInput, "https://youtu.be/abc")
     }
