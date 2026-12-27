@@ -93,7 +93,7 @@ jobs:
 
   draft-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [build-python, build-pan-engine]
+    needs: [build-python, build-pan-engine, build-macos-app]
     runs-on: ubuntu-latest
     permissions:
       contents: write
