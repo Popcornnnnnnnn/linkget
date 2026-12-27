@@ -21,7 +21,7 @@ from linkget.version import VERSION  # noqa: E402
 
 REPO = "Popcornnnnnnnn/linkget"
 TAG = f"v{VERSION}"
-APP_FILES = (RELEASE_APP_ZIP, "LinkGet-macOS-arm64.dmg")
+APP_FILES = (RELEASE_APP_ZIP, "LinkGet-macOS-arm64.dmg", "appcast.xml")
 CI_FILES = (f"linkget-{VERSION}-py3-none-any.whl", f"linkget-{VERSION}.tar.gz",
             *(f"linkget-pan-{target}.tar.gz" for target in ("darwin-arm64", "darwin-amd64", "linux-amd64")))
 SUMS = "SHA256SUMS.txt"
@@ -105,6 +105,8 @@ def build(out):
         run("swift", "test", "--package-path", "macos/MenuBar")
         run(sys.executable, "macos/MenuBar/build.py", out, "--arch", "arm64", "--with-pan", "--dmg", "--zip", "--identity",
             match[1], "--notary-profile", os.environ.get("LINKGET_NOTARY_PROFILE", "port-tools-notary"))
+        run(sys.executable, "macos/MenuBar/appcast.py", "macos/MenuBar/.build/artifacts/menubar/Sparkle/bin",
+            out / APP_FILES[1], out / "LinkGet.app/Contents/Info.plist", out / "appcast.xml")
         write(done, json.dumps({name: sha256(out / name) for name in APP_FILES}))
     with tempfile.TemporaryDirectory() as tmp:
         run("/usr/bin/ditto", "-x", "-k", out / RELEASE_APP_ZIP, tmp)

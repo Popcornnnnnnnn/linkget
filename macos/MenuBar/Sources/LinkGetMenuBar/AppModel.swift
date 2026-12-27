@@ -2504,7 +2504,7 @@ final class AppModel: ObservableObject {
     }
 
     func runUpgrade(appOnly: Bool = false) async {
-        guard !isHeadlessCapture, !isUpgrading else { return }
+        guard !isHeadlessCapture, !isUpgrading, !UpdateChecker.shared.sessionInProgress else { return }
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
         isUpgrading = true
         upgradeMessage = tr("正在同步升级 CLI 与 LinkGet.app…", "Upgrading CLI and LinkGet.app…")

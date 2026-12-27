@@ -52,9 +52,12 @@ class PublishTests(unittest.TestCase):
         self.commands.append(command)
         if "macos/MenuBar/build.py" in command:
             self.builds += 1
-            for name in publish_app.APP_FILES:
+            for name in publish_app.APP_FILES[:2]:
                 (command[2] / name).write_bytes(f"signed {name} {self.builds}".encode())
             self.during_build()
+        elif "macos/MenuBar/appcast.py" in command:
+            self.assertEqual(command[-3].name, "LinkGet-macOS-arm64.dmg")
+            command[-1].write_bytes(b"signed feed")
         elif command[0].endswith("ditto"):
             contents = Path(command[-1]) / "LinkGet.app" / "Contents"
             contents.mkdir(parents=True)
@@ -90,7 +93,7 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(self.releases[0]["draft"])
 
     def test_publishes_every_file_and_resumes_after_a_failed_upload(self):
-        for name in (publish_app.APP_FILES[1], "SHA256SUMS.txt"):
+        for name in (publish_app.APP_FILES[1], "appcast.xml", "SHA256SUMS.txt"):
             self.fail_upload = name
             with self.assertRaises(OSError):
                 self.publish()

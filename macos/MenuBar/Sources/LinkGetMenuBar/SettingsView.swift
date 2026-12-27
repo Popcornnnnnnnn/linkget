@@ -4,6 +4,7 @@ import SwiftUI
 /// Accounts, defaults and tools on one page. Each group opens in place.
 struct SettingsView: View {
     @Environment(\.lgPalette) private var palette
+    @ObservedObject private var appUpdates = UpdateChecker.shared
     @ObservedObject var model: AppModel
     @State private var open: Set<SettingsGroup>
     @State private var showsTools = false
@@ -331,6 +332,9 @@ struct SettingsView: View {
     @ViewBuilder private var updateStatusBadge: some View {
         if model.isCheckingUpdates || model.isUpgrading {
             Text(model.tr("处理中…", "Working…"))
+        } else if let version = appUpdates.availableVersion {
+            Text(model.tr("App 有新版 v\(version)", "App v\(version) available"))
+                .foregroundStyle(palette.amberText)
         } else if let check = model.upgradeCheck {
             if check.updateAvailable || check.appUpdateAvailable {
                 Text(model.tr("有新版 v\(check.latestVersion)", "v\(check.latestVersion) available"))
@@ -352,6 +356,18 @@ struct SettingsView: View {
         row("app.badge", model.tr("LinkGet.app 版本", "LinkGet.app Version")) {
             Text("v\(appVer)\(commitSuffix)")
                 .foregroundStyle(palette.textSecondary)
+        }
+        if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil {
+            row("arrow.clockwise", model.tr("每天检查 App 更新", "Check for app updates daily")) {
+                Toggle("", isOn: Binding(get: { appUpdates.automatic }, set: appUpdates.setAutomatic))
+                    .labelsHidden().toggleStyle(.switch)
+                    .accessibilityLabel(model.tr("每天检查 App 更新", "Check for app updates daily"))
+                Button(appUpdates.availableVersion == nil
+                    ? model.tr("检查 App 更新…", "Check App for Updates…")
+                    : model.tr("查看新版…", "Show Update…")) { appUpdates.checkNow() }
+                    .buttonStyle(RowButtonStyle())
+                    .disabled(!appUpdates.canCheck || model.isUpgrading)
+            }
         }
         row("terminal", model.tr("CLI 版本", "CLI Version")) {
             let cliVer = model.upgradeCheck?.currentCLI ?? model.doctorStatus?.version ?? "—"
@@ -393,7 +409,7 @@ struct SettingsView: View {
                 .padding(.vertical, 4)
         }
         HStack(spacing: 8) {
-            Button(model.tr("检查更新", "Check for Updates")) {
+            Button(model.tr("检查 CLI 和 App", "Check CLI and App")) {
                 Task { await model.checkForUpdates(silent: false) }
             }
             .buttonStyle(RowButtonStyle())
@@ -409,7 +425,7 @@ struct SettingsView: View {
                 Task { await model.runUpgrade(appOnly: appOnly) }
             }
             .buttonStyle(RowButtonStyle())
-            .disabled(model.isUpgrading || !canUpgrade)
+            .disabled(model.isUpgrading || appUpdates.sessionInProgress || !canUpgrade)
         }.padding(.vertical, 6)
     }
 

@@ -123,6 +123,8 @@ linkget setup             # optional guided first-run setup (zh/en)
 
 See [docs/INSTALL.md](docs/INSTALL.md) for wheel installation, upgrades, and uninstall instructions.
 
+Starting with 0.5.5, Apple silicon release builds offer app updates in Settings → Version & Updates. Daily checks are optional and installation requires confirmation. Choose **Upgrade CLI + App** to update both together.
+
 ## Quick Start
 
 ```sh

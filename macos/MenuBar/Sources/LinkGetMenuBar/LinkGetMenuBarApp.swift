@@ -17,6 +17,7 @@ final class MenuBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        UpdateChecker.shared.start()
         model.$state.map { $0.settings.language.resolved() }.removeDuplicates()
             .sink { NSApplication.shared.mainMenu = MainMenu.make(lang: $0) }
             .store(in: &cancellables)
