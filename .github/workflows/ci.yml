@@ -3,32 +3,121 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
+
 jobs:
-  test:
-    # Branch protection keys these checks by OS and Python version.
-    name: test (${{ matrix.os }}, ${{ matrix.python }})
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            python: '3.10'
-          - os: macos-15
-            runner: macos-15-intel
-            python: '3.14'
-    runs-on: ${{ matrix.runner || matrix.os }}
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tree: ${{ steps.scope.outputs.tree }}
+      skip-mac: ${{ steps.scope.outputs.skip-mac == 'true' || (steps.reuse.outcome == 'success' && steps.reuse.outputs.result == 'true') }}
+      skip-raycast: ${{ steps.scope.outputs.skip-raycast }}
+      docs-only: ${{ steps.scope.outputs.docs-only }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          # Diff the actual merge tree, including both sides of renames.
+          # Manual runs and incomplete history keep every check.
+          if [[ -z "$BASE" ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "No comparison base. Running all suites."
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push && "$(git rev-parse HEAD^1)" == "$BASE" ]] &&
+             head=$(git rev-parse -q --verify HEAD^2); then
+            echo "head=$head" >> "$GITHUB_OUTPUT"
+          fi
+          diff=(git diff --quiet --no-renames "$BASE" HEAD)
+          if "${diff[@]}" -- ':!docs/*.md' ':!docs/demos/**' ':!site/**' ':!CHANGELOG.md' &&
+             "${diff[@]}" -- docs/AGENT_SKILL.md; then
+            echo "docs-only=true" >> "$GITHUB_OUTPUT"
+          fi
+          if "${diff[@]}" -- raycast .github/workflows/ci.yml; then
+            echo "skip-raycast=true" >> "$GITHUB_OUTPUT"
+          fi
+          # Both READMEs are inputs to the Swift menu bar tests.
+          if ! "${diff[@]}" -- macos pan-engine scripts .github/workflows 'README*.md' \
+               pyproject.toml MANIFEST.in src/linkget/{version,__init__}.py '*.swift' '*.applescript' \
+               '*photos*' '*keychain*' '*secure_store*' '*browser*' '*qr_vision*' '*read_ocr*' \
+               '*livephoto*' '*cloud_sync*' '*macos*' '*darwin*'; then exit 0; fi
+          # A change inside an OS branch need not touch the condition itself.
+          git diff --name-only -z --no-renames "$BASE" HEAD -- src tests > "$RUNNER_TEMP/paths"
+          files=()
+          while IFS= read -r -d '' path; do files+=("$path"); done < "$RUNNER_TEMP/paths"
+          if (( ${#files[@]} )); then
+            status=0
+            git --literal-pathspecs grep -qiE \
+              'darwin|macOS|AppKit|Foundation|osascript|osacompile|/usr/bin/(swift|security)|/Applications/|sys[.]platform|platform[.]system' \
+              "$BASE" HEAD -- "${files[@]}" || status=$?
+            if [[ "$status" != 1 ]]; then exit 0; fi
+          fi
+          echo "skip-mac=true" >> "$GITHUB_OUTPUT"
+
+      - name: Reuse a successful Mac test only for the identical Git tree
+        id: reuse
+        if: steps.scope.outputs.head && steps.scope.outputs.skip-mac != 'true' && github.run_attempt == '1'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/github-script@v9
+        env:
+          HEAD_SHA: ${{ steps.scope.outputs.head }}
+          TREE: ${{ steps.scope.outputs.tree }}
+        with:
+          script: |
+            const { HEAD_SHA, TREE } = process.env
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              ...context.repo, workflow_id: 'ci.yml', event: 'pull_request', head_sha: HEAD_SHA, per_page: 1
+            })
+            const [run] = data.workflow_runs
+            if (run?.conclusion !== 'success' || run.head_sha !== HEAD_SHA ||
+                run.head_repository?.id !== context.payload.repository.id ||
+                !(Date.parse(run.updated_at) > Date.now() - 7 * 86400000)) return false
+            const jobs = await github.rest.actions.listJobsForWorkflowRun({
+              ...context.repo, run_id: run.id, filter: 'latest'
+            })
+            return jobs.data.jobs.some(job => job.name === 'test (macos-15, 3.14)' &&
+              job.conclusion === 'success' && job.steps?.some(step =>
+                step.name === 'Check AppleScript for tree ' + TREE && step.conclusion === 'success'))
+
+  linux:
+    name: test (ubuntu-latest, 3.10)
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      PYTHON_VERSION: '3.10'
+    steps: &python-tests
+      - name: Require a successful change check
+        if: needs.changes.result != 'success'
+        run: exit 1
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
-          python-version: ${{ matrix.python }}
+          python-version: ${{ env.PYTHON_VERSION }}
       - run: python -m pip install build gallery-dl==1.32.14
       - run: python -m unittest discover -s tests -q
+        if: needs.changes.outputs.docs-only != 'true'
         env:
           PYTHONPATH: src
       - run: python -m build
       - name: Verify isolated installed wheel
+        if: needs.changes.outputs.docs-only != 'true'
         shell: bash
         run: |
           python -m venv /tmp/linkget-wheel
@@ -40,11 +129,22 @@ jobs:
       - name: Run menu bar Swift tests
         if: runner.os == 'macOS'
         run: swift test --package-path macos/MenuBar
-      - name: Check AppleScript syntax in the isolated runner
+      - name: Check AppleScript for tree ${{ needs.changes.outputs.tree }}
         if: runner.os == 'macOS'
         run: osacompile -o /tmp/linkget-import.scpt src/linkget/import.applescript
 
+  macos:
+    name: test (macos-15, 3.14)
+    needs: changes
+    if: needs.changes.outputs.skip-mac != 'true'
+    runs-on: macos-15-intel
+    env:
+      PYTHON_VERSION: '3.14'
+    steps: *python-tests
+
   raycast:
+    needs: changes
+    if: needs.changes.outputs.skip-raycast != 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
