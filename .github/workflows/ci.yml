@@ -7,14 +7,17 @@ permissions:
   contents: read
 jobs:
   test:
+    # Branch protection keys these checks by OS and Python version.
+    name: test (${{ matrix.os }}, ${{ matrix.python }})
     strategy:
       matrix:
         include:
           - os: ubuntu-latest
             python: '3.10'
           - os: macos-15
+            runner: macos-15-intel
             python: '3.14'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6

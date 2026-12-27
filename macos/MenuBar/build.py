@@ -209,7 +209,7 @@ def build_bundle(
     sdk = subprocess.run(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"],
                          capture_output=True, text=True, check=True).stdout.strip()
     swift_cmd = ["swift", "build", "-c", "release"]
-    for flag in ("-platform_version", "macos", MINIMUM_MACOS, sdk):
+    for flag in ("-rpath", "@executable_path/../Frameworks", "-platform_version", "macos", MINIMUM_MACOS, sdk):
         swift_cmd += ["-Xlinker", flag]
     if arch == "universal":
         swift_cmd.extend(["--arch", "arm64", "--arch", "x86_64"])
@@ -319,6 +319,29 @@ def build_bundle(
         "NSHighResolutionCapable": True,
         **{key: english for key, (english, _) in USAGE_DESCRIPTIONS.items()},
     }
+    sparkle = ROOT / ".build/artifacts/menubar/Sparkle"
+    framework = app_bundle / "Contents/Frameworks/Sparkle.framework"
+    _run(["/usr/bin/ditto", str(sparkle / "Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"),
+          str(framework)])
+    shutil.copyfile(sparkle / "LICENSE", resources_dir / "Sparkle-LICENSE.txt")
+    current = framework / "Versions/B"
+    for part in ("Headers", "PrivateHeaders", "Modules", "XPCServices"):
+        (framework / part).unlink()
+        shutil.rmtree(current / part)
+    for nested in (current / "Autoupdate", current / "Updater.app", framework):
+        _codesign(nested, identity)
+    if identity and notary_profile and (arch or platform.machine()) == "arm64":
+        info_plist.update({
+            "SUFeedURL": "https://github.com/Popcornnnnnnnn/linkget/releases/latest/download/appcast.xml",
+            "SUPublicEDKey": "GXT/BLexllQHK16t48eV4V1JgTq8/QQzg2CCtV/Kfzc=",
+            "SUEnableAutomaticChecks": False,
+            "SUScheduledCheckInterval": 86400,
+            "SUAllowsAutomaticUpdates": False,
+            "SUVerifyUpdateBeforeExtraction": True,
+            "SURequireSignedFeed": True,
+            "SURequireFeedBundleIdentifier": True,
+            "SUSignedFeedFailureExpirationInterval": 0,
+        })
     _write_plist(app_bundle / "Contents" / "Info.plist", info_plist)
 
     for language, index in (("en", 0), ("zh-Hans", 1)):

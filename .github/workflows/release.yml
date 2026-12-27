@@ -68,7 +68,8 @@ jobs:
           path: release-pan/*.tar.gz
 
   build-macos-app:
-    runs-on: macos-15
+    # Test on Intel and cross-build the Apple silicon package.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -86,6 +87,8 @@ jobs:
         run: |
           mkdir -p release-macos
           python3 macos/MenuBar/build.py release-macos --arch arm64 --with-pan
+          lipo -verify_arch arm64 release-macos/LinkGet.app/Contents/MacOS/LinkGetMenuBar
+          lipo -verify_arch arm64 release-macos/LinkGet.app/Contents/Resources/bin/linkget-pan
           codesign --verify --deep --strict release-macos/LinkGet.app
 
   draft-release:
