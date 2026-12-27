@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.4 (2026-12-27)
+
 - The app shows how far a download is, its speed and the time left. Before, the bar never moved. Until the size is known, it shows that work is going on.
 - `linkget pan get`, `bt get` and `tg get` show the same in the terminal, across all the files you chose.
 - When Baidu Netdisk refuses to copy a shared file to your drive, which free accounts need before a download, the app shows Baidu's own reply and offers a retry. A full drive gets its own message.
