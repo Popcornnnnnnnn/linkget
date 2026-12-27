@@ -3,7 +3,7 @@ import Combine
 import Sparkle
 
 @MainActor
-final class UpdateChecker: NSObject, ObservableObject, @MainActor SPUStandardUserDriverDelegate {
+final class UpdateChecker: NSObject, ObservableObject, @MainActor SPUStandardUserDriverDelegate, @MainActor SPUUpdaterDelegate {
     static let shared = UpdateChecker()
     @Published private(set) var canCheck = false
     @Published private(set) var automatic = false
@@ -11,11 +11,17 @@ final class UpdateChecker: NSObject, ObservableObject, @MainActor SPUStandardUse
     @Published private(set) var sessionInProgress = false
     private var controller: SPUStandardUpdaterController?
 
+    var upgradingCLI = false
+
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        if upgradingCLI { throw CocoaError(.userCancelled) }
+    }
+
     func start() {
         guard controller == nil else { return }
         guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return }
         let driver = SPUStandardUpdaterController(
-            startingUpdater: false, updaterDelegate: nil, userDriverDelegate: self)
+            startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
         controller = driver
         driver.startUpdater()
         driver.updater.publisher(for: \.sessionInProgress).assign(to: &$sessionInProgress)

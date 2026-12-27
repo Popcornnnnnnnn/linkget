@@ -287,8 +287,10 @@ final class AppModel: ObservableObject {
         async let acc: Void = refreshAccountsStatus()
         async let hist: Void = refreshHistory()
         async let sync: Void = refreshCloudSyncStatus(autoSyncIfEnabled: true)
-        async let upd: Void = checkForUpdates(silent: true)
-        _ = await (doc, acc, hist, sync, upd)
+        if Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") == nil {
+            await checkForUpdates(silent: true)
+        }
+        _ = await (doc, acc, hist, sync)
     }
 
     private func invalidateCloudAndTorrentResults() {
@@ -2506,6 +2508,8 @@ final class AppModel: ObservableObject {
     func runUpgrade(appOnly: Bool = false) async {
         guard !isHeadlessCapture, !isUpgrading, !UpdateChecker.shared.sessionInProgress else { return }
         guard let executable = CLIRunner.resolveBinary(overridePath: state.settings.cliPathOverride) else { return }
+        UpdateChecker.shared.upgradingCLI = true
+        defer { UpdateChecker.shared.upgradingCLI = false }
         isUpgrading = true
         upgradeMessage = tr("正在同步升级 CLI 与 LinkGet.app…", "Upgrading CLI and LinkGet.app…")
         defer { isUpgrading = false }
