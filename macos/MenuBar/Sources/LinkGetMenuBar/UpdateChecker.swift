@@ -3,7 +3,7 @@ import Combine
 import Sparkle
 
 @MainActor
-final class UpdateChecker: NSObject, ObservableObject, @MainActor SPUStandardUserDriverDelegate, @MainActor SPUUpdaterDelegate {
+final class UpdateChecker: NSObject, ObservableObject, @preconcurrency SPUStandardUserDriverDelegate, SPUUpdaterDelegate {
     static let shared = UpdateChecker()
     @Published private(set) var canCheck = false
     @Published private(set) var automatic = false
