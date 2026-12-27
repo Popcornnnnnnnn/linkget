@@ -1,6 +1,10 @@
 name: Draft release and app check
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'macos/MenuBar/**'
   push:
     tags:
       - 'v*'
@@ -87,8 +91,8 @@ jobs:
         run: |
           mkdir -p release-macos
           python3 macos/MenuBar/build.py release-macos --arch arm64 --with-pan
-          lipo -verify_arch arm64 release-macos/LinkGet.app/Contents/MacOS/LinkGetMenuBar
-          lipo -verify_arch arm64 release-macos/LinkGet.app/Contents/Resources/bin/linkget-pan
+          lipo release-macos/LinkGet.app/Contents/MacOS/LinkGetMenuBar -verify_arch arm64
+          lipo release-macos/LinkGet.app/Contents/Resources/bin/linkget-pan -verify_arch arm64
           codesign --verify --deep --strict release-macos/LinkGet.app
 
   draft-release:
