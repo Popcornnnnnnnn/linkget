@@ -1432,7 +1432,8 @@ final class AppModel: ObservableObject {
 
     func signIn(_ account: PlatformAccountStatus) {
         switch account.authKind {
-        case .weixinZeroF12, .browserSignIn: signInWithBrowser(account.key)
+        case .weixinZeroF12: signInWithBrowser(account.key)
+        case .browserSignIn: signInWithBrowser(account.key, using: Self.ownBrowser)
         case .qrLogin: startQRLogin(for: account.key)
         case .accountSignIn: Task { await startPikPakAccountSignIn() }
         case .telegramDual:

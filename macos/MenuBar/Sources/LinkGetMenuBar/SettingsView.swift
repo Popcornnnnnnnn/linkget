@@ -182,7 +182,7 @@ struct SettingsView: View {
         if let browser = AppModel.ownBrowser {
             Button(model.tr("用 \(browser.name) 里的登录", "Use My \(browser.name) Login")) { model.signInWithBrowser(account.key, using: browser) }
         }
-        Button(model.tr("在单独窗口登录", "Sign In in a Separate Window")) { model.signIn(account) }
+        Button(model.tr("在单独窗口登录", "Sign In in a Separate Window")) { model.signInWithBrowser(account.key) }
     }
 
     private func checkText(_ account: PlatformAccountStatus) -> String {
