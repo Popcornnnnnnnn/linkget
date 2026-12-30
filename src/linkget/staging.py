@@ -200,7 +200,7 @@ def earlier_photos_copies(row):
     for path in saved_paths(row):
         if any(part.lower().endswith(".photoslibrary") for part in path.parts):
             try:
-                found.append(ownership.FileProof.observe(path))
+                found.append(ownership.ManagedCopyProof.observe(path))
             except (OSError, ValueError, RuntimeError):
                 continue
     return found
@@ -480,7 +480,7 @@ def cleanup(status, folder=None, *, photos_verified=False, sidecar_outputs=None)
                     targets = copies[sibling][:1] if sibling in copies else outputs
                     for target in targets:
                         if (ownership.canonical(target.path) != target.path
-                                or ownership.file_identity(target.path) != target.identity):
+                                or not target.unchanged()):
                             raise ValueError("A saved file was replaced or changed")
                 check_tree()
 

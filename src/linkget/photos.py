@@ -352,7 +352,7 @@ def _verify_managed_copies(files, assets, root):
             with _checking_managed_copy():
                 if target.is_symlink() or not target.is_file() or target.stat().st_size != source_proof.identity[2]:
                     continue
-                candidate = ownership.FileProof.observe(target)
+                candidate = ownership.ManagedCopyProof.observe(target)
                 if candidate.sha256 == source_proof.sha256:
                     candidate.verify(fresh=True)
                     matched = candidate

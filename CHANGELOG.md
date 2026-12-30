@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.8 (2026-12-31)
+
+- Saving to Photos no longer fails now and then with "Media changed during its content check" or "A verified file was replaced or changed" after the file had already arrived in Photos. LinkGet now reads the file again when Photos only updates its metadata.
+
 ## 0.5.4 (2026-12-27)
 
 - The app shows how far a download is, its speed and the time left. Before, the bar never moved. Until the size is known, it shows that work is going on.

@@ -102,7 +102,7 @@ class PhotosSafetyTests(unittest.TestCase):
         managed.parent.mkdir(parents=True)
         managed.write_bytes(source.read_bytes())
         response = CompletedProcess([], 0, "1:0:1\n" + self.identifier, "")
-        observe = photos.ownership.FileProof.observe
+        observe = photos.ownership.ManagedCopyProof.observe
         managed_checks = 0
 
         def observe_after_import(path, *args, **kwargs):
@@ -115,7 +115,7 @@ class PhotosSafetyTests(unittest.TestCase):
 
         with patch.object(cli.subprocess, "run", return_value=response) as importer, \
              patch.object(photos, "library_directory", return_value=library), \
-             patch.object(photos.ownership.FileProof, "observe", side_effect=observe_after_import), \
+             patch.object(photos.ownership.ManagedCopyProof, "observe", side_effect=observe_after_import), \
              patch.object(photos.time, "sleep") as pause:
             self.assertEqual(cli.import_photos([source], False), ([source], 0))
         importer.assert_called_once()

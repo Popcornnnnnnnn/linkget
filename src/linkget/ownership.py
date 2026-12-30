@@ -14,6 +14,7 @@ import re
 import secrets
 import shutil
 import stat
+import time
 
 def _jobs():
     # Persistence is an upper layer; importing it while defining Writer creates
@@ -67,7 +68,9 @@ class FileProof:
                 or len(value) != 5 or any(type(part) is not int for part in value)
                 or not re.fullmatch(r'[a-f0-9]{64}', str(row.get('sha256', '')))):
             raise ValueError('This retained file has no valid ownership evidence; files were kept.')
-        return cls(canonical(row['path']), tuple(value), row['sha256'], row.get('created') is True)
+        created = row.get('created') is True
+        kind = ManagedCopyProof if row.get('managed') is True and not created else FileProof
+        return kind(canonical(row['path']), tuple(value), row['sha256'], created)
 
     def record(self):
         return dict(path=str(self.path), file_identity=list(self.identity), sha256=self.sha256, created=self.created)
@@ -78,6 +81,10 @@ class FileProof:
                 or file_identity(self.path) != self.identity):
             raise RuntimeError('A verified file was replaced or changed; originals were kept.')
         return self
+
+    def unchanged(self):
+        """A cheap check for callers that need no fresh read."""
+        return file_identity(self.path) == self.identity
 
     @contextmanager
     def open(self):
@@ -128,6 +135,62 @@ class FileProof:
                 quarantine.rmdir()
             except OSError:
                 pass
+
+
+def _read_managed(path, expected, fresh):
+    """Hash a file whose ctime alone may move, waiting for one undisturbed read."""
+    for delay in (0.05, 0.2, 0.5, 1.0, None):
+        before = file_identity(path)
+        if before[:4] != expected[:4]:
+            break
+        try:
+            checksum = _jobs().digest(path, fresh=fresh)
+        except RuntimeError:
+            checksum = None
+        after = file_identity(path)
+        if after[:4] != expected[:4]:
+            break
+        if checksum is not None and after == before:
+            return checksum
+        if delay is None:
+            raise RuntimeError('Media changed during its content check; files have been kept: ' + path.name)
+        time.sleep(delay)
+        fresh = True
+    raise RuntimeError('A verified file was replaced or changed; originals were kept.')
+
+
+class ManagedCopyProof(FileProof):
+    """Read-only evidence for a copy inside the Photos library.
+
+    Photos keeps writing extended attributes to a new original for seconds
+    after import, which moves its ctime. The inode, size, mtime and SHA-256
+    stay fixed; a moved ctime only calls for another read of the bytes.
+    """
+    @classmethod
+    def observe(cls, path, expected_hash=None):
+        path = canonical(path)
+        before = file_identity(path)
+        checksum = _read_managed(path, before, False)
+        if expected_hash is not None and checksum != expected_hash:
+            raise RuntimeError('A file failed its content check; originals were kept.')
+        return cls(path, before, checksum)
+
+    def record(self):
+        return dict(super().record(), managed=True)
+
+    def verify(self, *, fresh=False):
+        if _read_managed(self.path, self.identity, fresh) != self.sha256:
+            raise RuntimeError('A verified file was replaced or changed; originals were kept.')
+        return self
+
+    def unchanged(self):
+        if super().unchanged():
+            return True
+        try:
+            self.verify()
+        except RuntimeError:
+            return False
+        return True
 
 
 class Writer:

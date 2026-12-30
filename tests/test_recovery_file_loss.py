@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 from subprocess import CompletedProcess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -43,6 +44,42 @@ PHOTOS_ID = ASSET_ID + "/L0/001"
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def touch_metadata(path):
+    """Move only ctime, as Photos does when it adds extended attributes."""
+    before = os.stat(path).st_ctime_ns
+    while os.stat(path).st_ctime_ns == before:
+        os.chmod(path, 0o640 if os.stat(path).st_mode & 0o777 == 0o600 else 0o600)
+        time.sleep(0.001)
+
+
+@contextlib.contextmanager
+def during_hash(path, action, times=1):
+    """Run `action` inside the next `times` reads of `path`."""
+    digest, factory, left = jobs.digest, hashlib.sha256, [times]
+
+    class Interrupted:
+        def __init__(self):
+            self.value = factory()
+
+        def update(self, data):
+            self.value.update(data)
+            if left[0]:
+                left[0] -= 1
+                action()
+
+        def hexdigest(self):
+            return self.value.hexdigest()
+
+    def read(target, **kwargs):
+        if Path(target).resolve() != path.resolve():
+            return digest(target, **kwargs)
+        with patch.object(hashlib, "sha256", Interrupted):
+            return digest(target, **kwargs)
+
+    with patch.object(jobs, "digest", side_effect=read):
+        yield left
 
 
 class RecoveryFileLossTests(unittest.TestCase):
@@ -351,6 +388,94 @@ class RecoveryFileLossTests(unittest.TestCase):
         self.assertNotIn("Files kept", out + err)
         self.assertFalse(stage.exists())
         self.assertEqual(self.managed.read_bytes(), CONTENT_A)
+
+    def test_photos_metadata_updates_do_not_fail_a_verified_save(self):
+        files = {"a.png": CONTENT_A, "a.png.json": b"{}", "info.json": b"{}"}
+        record, claim = transfers.record_outputs, ownership.FileProof._claim_and_remove
+
+        def touch():
+            touch_metadata(self.managed)
+
+        def record_late(proofs):
+            touch()
+            left[0] = 1
+            record(proofs)
+            self.assertEqual(left, [0])
+
+        def claim_late(proof, recheck):
+            touch()
+            return claim(proof, recheck)
+
+        for recover in (False, True):
+            with self.subTest(recover=recover):
+                self._reset_app()
+                if recover:
+                    stage, code, output = self._engine_save(files, "--photos", gallery=True)
+                    self.assertEqual(code, 1, output)
+                self.managed.write_bytes(CONTENT_A)
+                with patch.object(transfers, "record_outputs", record_late), \
+                        patch.object(ownership.FileProof, "_claim_and_remove", claim_late), \
+                        during_hash(self.managed, touch) as left:
+                    if recover:
+                        code, out, err = self._run_cli("recover", jobs.all_journals()[0].identifier, "--verify")
+                        output = out + err
+                    else:
+                        stage, code, output = self._engine_save(files, "--photos", gallery=True)
+                self.assertEqual(code, 0, output)
+                self.assertNotIn("Files kept", output)
+                self.assertFalse(stage.exists())
+                self.assertEqual(list(photos.originals_directory().iterdir()), [])
+                self.assertEqual(self.managed.read_bytes(), CONTENT_A)
+
+    def test_photos_copy_changed_behind_its_timestamps_keeps_originals(self):
+        edited = CONTENT_A[:-1] + bytes([CONTENT_A[-1] ^ 1])
+        record = transfers.record_outputs
+
+        def edit():
+            info = self.managed.stat()
+            self.managed.write_bytes(edited)
+            os.utime(self.managed, ns=(info.st_atime_ns, info.st_mtime_ns))
+            touch_metadata(self.managed)
+
+        def swap():
+            info = self.managed.stat()
+            other = self.root / "other.png"
+            other.write_bytes(CONTENT_A)
+            os.utime(other, ns=(info.st_atime_ns, info.st_mtime_ns))
+            other.replace(self.managed)
+
+        for moment in ("before", "during", "swap"):
+            def record_late(proofs):
+                if moment != "during":
+                    (edit if moment == "before" else swap)()
+                    return record(proofs)
+                with during_hash(self.managed, edit):
+                    return record(proofs)
+
+            with self.subTest(moment=moment):
+                self._reset_app()
+                self.managed.write_bytes(CONTENT_A)
+                with patch.object(transfers, "record_outputs", record_late):
+                    stage, code, output = self._engine_save({"a.png": CONTENT_A}, "--photos", gallery=True)
+                self.assertEqual(code, 1, output)
+                self.assertEqual(self.managed.read_bytes(), CONTENT_A if moment == "swap" else edited)
+                self.assertEqual((stage / "media/a.png").read_bytes(), CONTENT_A)
+                self.assertEqual(next(photos.originals_directory().iterdir()).read_bytes(), CONTENT_A)
+
+    def test_only_photos_copies_accept_moved_metadata(self):
+        self.managed.write_bytes(CONTENT_A)
+        strict = ownership.FileProof.observe(self.managed)
+        managed = ownership.FileProof.from_record(ownership.ManagedCopyProof.observe(self.managed).record())
+        touch_metadata(self.managed)
+        self.assertFalse(strict.unchanged())
+        with self.assertRaises(RuntimeError):
+            strict.verify()
+        self.assertTrue(managed.unchanged())
+        with self.assertRaises(ValueError):
+            managed.remove()
+        with during_hash(self.managed, lambda: touch_metadata(self.managed), times=100), \
+                patch.object(ownership.time, "sleep"), self.assertRaisesRegex(RuntimeError, "changed during"):
+            managed.verify(fresh=True)
 
     def test_engine_audio_requires_an_identical_source(self):
         for payload in (b"source", b"transcoded"):
