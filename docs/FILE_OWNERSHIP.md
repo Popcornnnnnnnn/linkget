@@ -22,7 +22,12 @@ read as new permission to trust or delete its current pathname.
    observed, never newly owned. Managed-library verification returns fixed target
    proofs as well. Retained proofs are checked before import; the same retained
    proofs and verified managed-target proofs are checked before removal. A verification callback without file evidence authorizes
-   no removal. These are code boundaries; this round invokes only mock importers
+   no removal. Photos keeps adding extended attributes to a new original after
+   import, which moves its ctime. For managed copies only, `ManagedCopyProof`
+   then reads the bytes again and accepts them when the inode, size, mtime and
+   SHA-256 all still match. A read that ctime interrupts is repeated a few
+   times. Every other proof still requires an unchanged ctime.
+   These are code boundaries; this round invokes only mock importers
    and synthetic library directories.
 5. Owner cleanup requires durable creation evidence. It atomically claims the checked
    inode, retains/restores a replacement, and removes only known empty
@@ -64,7 +69,8 @@ read as new permission to trust or delete its current pathname.
    the current verified save so retry cannot mistake leftovers for a ready set.
    Each file moves atomically into a private quarantine. LinkGet hashes the
    claimed file and rechecks its matching saved copy before unlinking. Logs
-   and metadata need only an identity check of the saved outputs. LinkGet
+   and metadata need only an identity check of the saved outputs, plus a
+   content check when Photos has moved a managed copy's ctime. LinkGet
    restores or keeps uncertain claims and removes only empty directories.
    An interruption can leave protected extra files. There is no monitoring
    after cleanup.
