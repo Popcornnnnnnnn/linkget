@@ -56,6 +56,8 @@ linkget recover TASK --verify         # verify Photos managed originals without 
 
 ## Machine / Agent Mode (`--non-interactive`, `--json`, `inspect`)
 
+Use the CLI directly. See [reporting failures](AGENT_SKILL.md#when-a-command-fails) for local drafts with `linkget issue TASK_ID` and authorized GitHub submission.
+
 - `--non-interactive` (or `LINKGET_NON_INTERACTIVE=1`) disables all interactive prompts and progress spinners even on a PTY, failing fast if input is missing.
 - `--json` emits one structured JSON object (`schema_version: 1`) on stdout, implies `--non-interactive`, and suppresses aligned status text on stdout/stderr (`sites`, `config`, `doctor`, `inspect`, `tasks`, `download`, `batch`, `retry`, `recover`, `clean`, `compare`, `logout`, `read`).
 - `linkget inspect URL_OR_PATH [--as TYPE] [--no-network] [--json]` checks routing, tools, saved sessions, destination and optional remote metadata without downloading media. See [AGENT_SKILL.md](AGENT_SKILL.md).
@@ -99,6 +101,24 @@ linkget 'https://www.douyin.com/note/POST_ID' --page-data post.json --browser no
 - **Weibo:** Compares alternate JPEGs with `ffmpeg` only when dimensions are not reduced and watermark heuristics improve ([WEIBO_IMAGE_AUDIT.md](WEIBO_IMAGE_AUDIT.md)).
 - **Kuaishou / Pixiv / Reddit / LOFTER / Pinterest:** Trial channels; see [MEDIA_VALIDATION.md](MEDIA_VALIDATION.md) and [COMPATIBILITY.md](COMPATIBILITY.md).
 - **Photos library:** Ensure **Photos → Settings → General → Copy items to the Photos library** is enabled. Unsupported codecs remain staged rather than being silently transcoded.
+
+## Supported sites
+
+| Source | Supported Content | Notes |
+| --- | --- | --- |
+| **X / Twitter** | Photos, videos, GIFs (`--gif`), **X Articles** | Auto-detects Articles on `/status/ID` & `/article/ID` (Markdown/HTML folder or high-res PNG to Apple Photos via `--photos`) |
+| **WeChat / Toutiao / Zhihu / Web** | Offline articles (`article.md`, `article.html`, `assets/`) | Obsidian-ready output; `--no-assets` skips media |
+| **WeChat Channels** | Short videos & streams | Zero-F12 isolated browser login (`linkget auth weixin --browser-login`) |
+| **Bilibili** | Video (`BV`/`av`), multi-P, spaces/favlists, Opus, Audio (`au`), danmaku, comments | `--no-pcdn` avoids PCDN throttling; QR login (`linkget auth bilibili --qr`); ASS/burned danmaku |
+| **YouTube / YouTube Music** | Videos, Shorts, playlists (`list`), live (`record`), comments, Music tracks | `music.youtube.com` auto-audio; accurate clip, cover & subtitle embed |
+| **Instagram / TikTok / Douyin** | Photos, Live Photos, videos, Reels | Completeness checks; Douyin clean playback & Live Photo pairing |
+| **Xiaohongshu / Weibo / Kuaishou** | Image sets, photos, videos | Keep `xsec_token` for XHS; Weibo watermark-free heuristic ([audit](WEIBO_IMAGE_AUDIT.md)); Kuaishou HEVC preference |
+| **Vimeo / Dailymotion / SoundCloud / Bandcamp** | Videos & single music tracks | Audio tag & cover embedding on music tracks |
+| **Reddit / LOFTER / Pixiv / Pinterest** | Photos, galleries, pins, videos | Via `gallery-dl` (`--items` gallery slicing supported) |
+| **Facebook & other video sites** | Single public videos and audio | Any site your installed yt-dlp knows, such as TED, Twitch clips and Niconico. Each depends on yt-dlp and the site; no sign-in support |
+| **Web Media Sniffer (`sniff`)** | Direct MP4/WebM/audio, HLS (`.m3u8`), DASH (`.mpd`) | Static + dynamic browser sniffing across arbitrary public web pages |
+| **Cloud Drives (`pan`)** | Baidu Pan, Quark Pan, 123Pan, Mega, PikPak | Powered by native Go `pan-engine` |
+| **BitTorrent & Telegram (`bt`, `tg`)** | `.torrent`, `magnet:`, `thunder://`; Telegram channels/groups/Saved | Strict no-upload BT and read-only Telegram |
 
 ## Development & Historical Handoff Notes (2026-09-29)
 
