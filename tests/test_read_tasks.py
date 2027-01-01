@@ -52,7 +52,8 @@ class BackgroundReadTests(unittest.TestCase):
     def stop_workers(self):
         for path in read_tasks.directory().glob('*.json'):
             value = read_tasks.load(path.stem)
-            if read_tasks.active(value):
+            # A worker can still appear in ps after writing its terminal receipt.
+            if value['status'] not in read_tasks.TERMINAL and read_tasks.active(value):
                 try:
                     os.killpg(value['pid'], signal.SIGINT)
                 except ProcessLookupError:
