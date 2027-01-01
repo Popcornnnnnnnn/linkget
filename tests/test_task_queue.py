@@ -71,6 +71,7 @@ class QueueTests(unittest.TestCase):
             cli.record_failure(args, TimeoutError('timed out'), phase)
             self.assertIsNone(getattr(args, '_retry_failure', None))
         error = HTTPError('https://example.com/private?token=secret', 429, 'limit', {'Retry-After': '31'}, None)
+        self.addCleanup(error.close)
         cli.record_failure(args, error, 'download')
         self.assertIsNone(retry_delay(args._retry_failure, 1, operation='read', retry_after=args._retry_after))
         self.assertIsNone(retry_delay(classify('CERTIFICATE_VERIFY_FAILED'), 1, operation='read'))
@@ -80,6 +81,8 @@ class QueueTests(unittest.TestCase):
                              (kuaishou, 'https://www.kuaishou.com/short-video/abc')]:
             for failure in [URLError(TimeoutError('timed out')),
                             HTTPError(url, 429, 'limit', {'Retry-After': '31'}, None)]:
+                if isinstance(failure, HTTPError):
+                    self.addCleanup(failure.close)
                 with patch.object(adapter, 'build_opener') as opener:
                     opener.return_value.open.side_effect = failure
                     with self.assertRaises(RuntimeError) as caught:

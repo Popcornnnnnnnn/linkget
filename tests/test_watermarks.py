@@ -59,7 +59,9 @@ class WatermarkTests(unittest.TestCase):
             self.assertNotIn('selected alternate', ' '.join(notes))
 
     def test_failed_or_invalid_alternative_keeps_original_and_cleans_sidecars(self):
-        for response in [HTTPError('https://wx1.sinaimg.cn/oslarge/example.jpg', 404, 'missing', {}, None),
+        missing = HTTPError('https://wx1.sinaimg.cn/oslarge/example.jpg', 404, 'missing', {}, None)
+        self.addCleanup(missing.close)
+        for response in [missing,
                          Response(b'<html>error</html>'), Response(jpeg(1,1)),
                          Response(jpeg(690,920), {'Content-Length':'9999'}), Response(jpeg(690,920)[:-2])]:
             self.metadata.write_text(json.dumps({'url':'https://wx1.sinaimg.cn/large/example.jpg'}))
