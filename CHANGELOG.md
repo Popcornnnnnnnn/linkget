@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.9 (2027-01-02)
+
+- Both quick starts show a one-line Homebrew install and how an agent can use the CLI without a desktop app or MCP setup.
+- Preview a local bug report from a failed download with `linkget issue TASK_ID` or pass a failed JSON result to `linkget issue -`. Source URLs, paths, cookies and raw logs stay private. Only `--submit` contacts GitHub to find an open issue with the same title or create one.
+
 ## 0.5.8 (2026-12-31)
 
 - Saving to Photos no longer fails now and then with "Media changed during its content check" or "A verified file was replaced or changed" after the file had already arrived in Photos. LinkGet now reads the file again when Photos only updates its metadata.

@@ -129,6 +129,7 @@ class RPCTransportTests(unittest.TestCase):
 
     def test_preflight_session_recovery_does_not_open_a_page(self):
         expired = HTTPError(neo.DEFAULT_ENDPOINT, 404, 'session missing', {}, None)
+        self.addCleanup(expired.close)
         client, opener = self.client([
             response({'serverInfo': {'version': '0.0.69'}}), Response(b'', status=202), expired,
             response({'serverInfo': {'version': '0.0.69'}}, 4), Response(b'', status=202),

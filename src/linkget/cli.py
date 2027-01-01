@@ -1662,6 +1662,12 @@ def _main(argv=None):
         else:
             import update as update_mod
         return update_mod.run_upgrade(['--help'], current_version=VERSION)
+    if tokens[:1] == ['issue'] or tokens == ['help', 'issue']:
+        if __package__:
+            from . import issues
+        else:
+            import issues
+        return issues.main(tokens[1:] if tokens[0] == 'issue' else ['--help'])
     if tokens and tokens[0] == 'tasks':
         if __package__:
             from .tasks import main as task_status
@@ -1737,6 +1743,7 @@ def _main(argv=None):
   config               View or change the default save destination
   batch [LINK ...]     Download all links concurrently; paste one per line if omitted
   tasks [TASK]         View download and background read tasks
+  issue TASK_ID        Preview a bug report locally (--submit to publish on GitHub)
   retry [TASK]         Retry unfinished items from the latest or specified task
   recover [TASK]       List kept files, or save a complete retained task
   clean                Preview or remove old completed temporary staging dirs
@@ -2601,6 +2608,8 @@ Paste sharing text at the prompt to avoid shell quoting and special characters."
             failure_info = journal.data["items"][0].get("failure") or {}
             if code and failure_info.get("category") != "photos_verification_pending":
                 status("Retry", "linkget retry " + journal.identifier, "33")
+            if code == 1 and failure_info:
+                status("Report", "linkget issue " + journal.identifier + " (local preview)")
             if args.report:
                 write_report(args.report, VERSION, records, code)
                 status("Report", str(args.report.expanduser().resolve()))

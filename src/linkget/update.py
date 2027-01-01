@@ -105,7 +105,7 @@ def should_check_updates(
         return False
     if tokens:
         cmd = tokens[0]
-        if cmd in {"upgrade", "version", "help"}:
+        if cmd in {"upgrade", "version", "help", "issue"}:
             return False
         if len(tokens) >= 2 and cmd == "read" and tokens[1] == "show":
             return False
