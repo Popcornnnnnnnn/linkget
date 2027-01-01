@@ -9,7 +9,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
 
 ## Coverage and Sync Record
 
-- `sync_commit`: `be433f6b3cdd7264251109fe758bbf00aab4a9ab`
+- `sync_commit`: `6894b686f6596b75a0f663ef4e094f886ac510bc`
 - **Covered files and symbols:**
   - `src/linkget/photos.py`: `originals_lock`, `referenced_originals`, `retain_originals`, `prune_receipt`
   - `src/linkget/jobs.py`: `Journal.update` (`pending_receipt`, `receipt`)
@@ -28,7 +28,7 @@ Checks the TLA+ model in `formal/LinkgetMediaLifecycle.tla` against the safety a
   - `src/linkget/read_formats.py`: `write_text`
 - **Check for code drift since last sync:**
   ```sh
-  git diff be433f6b3cdd7264251109fe758bbf00aab4a9ab..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/ownership.py src/linkget/staging.py src/linkget/cli.py src/linkget/commands_wave2.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
+  git diff 6894b686f6596b75a0f663ef4e094f886ac510bc..HEAD -- src/linkget/photos.py src/linkget/jobs.py src/linkget/live.py src/linkget/destinations.py src/linkget/recovery.py src/linkget/ownership.py src/linkget/staging.py src/linkget/cli.py src/linkget/commands_wave2.py src/linkget/batch.py src/linkget/runtime.py src/linkget/read_tasks.py src/linkget/read_store.py src/linkget/content.py src/linkget/read_formats.py
   ```
 
 If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecycle.tla` and confirm it accurately models `HEAD` (including a mutation check) before moving `sync_commit` forward.
@@ -52,7 +52,11 @@ If covered files changed after `sync_commit`, update `formal/LinkgetMediaLifecyc
 - **Assumptions:** `fcntl.flock` on `.originals.lock`, `.lock`, and `.worker.lock` provides mutual exclusion on local POSIX filesystems; atomic rename/link (`os.replace` / `os.link`) is indivisible; `FileProof.verify()` detects in-place tampering; the SHA-256 comparison in `protect_unsaved()` is abstracted to `stageGen = "genA"` vs `"genB"`.
 - **Out of scope (not modelled in TLA+):** More than one stage per item (`previous_stages`), cross-task folder checks in `staging.cleanup` and `retention._protected`, content rejected by the format check, `staging.discard_empty()`, receipts without `generation`, missing `ready` files, a partly finished verification followed by a changed Photos copy, files added to or edited in the imported stage, partial `media_progress`, Live Photo tool output, network/extractor retries, cookie/session recovery, Photos database locking, and subprocess internals. `tests/test_recovery_file_loss.py` covers earlier stages, cross-task folders, rejected content, `discard_empty()`, older receipts, missing `ready` files, resumed verification and changed imported stages with synthetic data. Partial `media_progress` during `--verify` has no dedicated test.
 
-## Verified Status at `be433f6b3cdd7264251109fe758bbf00aab4a9ab`
+## Verified Status at `6894b686f6596b75a0f663ef4e094f886ac510bc`
+
+- Since `be433f6`, `cli.py` adds dispatch, help and a failure hint for `linkget issue`. The issue command reads a receipt or JSON without writing task state. No lifecycle transitions changed. TLC generated 264 states, 143 distinct, depth 11. All nine invariants and `NoDeadlock` hold. Removing the `duplicate.intact` guard in a scratch copy violated `VerifiedDuplicateOnly` (exit 12). The destination replacement replay passed in `tests/test_lifecycle_invariants.py`.
+
+### Prior verified status at `be433f6b3cdd7264251109fe758bbf00aab4a9ab`
 
 - Since `2c84f34`, `ManagedCopyProof` in `ownership.py` re-reads a copy inside the Photos library when only its ctime moved, and `photos.py` and `staging.py` use it for those copies. It still rejects in-place tampering, and the model abstracts that check to `duplicate.intact`, so the model stays as it was. `tests/test_recovery_file_loss.py` covers both moved metadata and edits hidden behind an unchanged mtime. TLC generated 264 states, 143 distinct, depth 11, with no errors, and removing `/\ duplicate.intact` in `RemoveDuplicate` still fails with `VerifiedDuplicateOnly` (exit 12).
 
